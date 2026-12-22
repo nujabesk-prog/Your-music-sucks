@@ -9,6 +9,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { errorText, t, tExact } from "../lib/i18n";
 import { saveTrack } from "../lib/saveTrack";
 import { useTrackCover } from "../lib/useTrackCover";
 import {
@@ -104,8 +105,7 @@ export function VinylStage() {
         await apiAddLocalFile(path);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(msg, "error");
+      showToast(errorText(err), "error");
     }
   };
 
@@ -140,12 +140,12 @@ export function VinylStage() {
       <div className="relative z-10 flex w-full max-w-xl items-center justify-between">
         <span className="font-mono text-[11px] uppercase tracking-widest text-zinc-500">
           {isBuffering
-            ? "Synchronisation…"
+            ? t("Synchronisation…")
             : isPlaying
-              ? "Lecture synchronisée"
+              ? t("Lecture synchronisée")
               : track
-                ? "En pause"
-                : "Platine en attente"}
+                ? t("En pause")
+                : t("Platine en attente")}
         </span>
 
         <button
@@ -154,7 +154,7 @@ export function VinylStage() {
           className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#12141A]/80 px-3 py-1.5 text-xs text-zinc-300 backdrop-blur-md transition hover:border-white/[0.16] hover:text-white"
         >
           <FolderPlus className="h-3.5 w-3.5 text-indigo-400" />
-          <span>Ajouter un fichier</span>
+          <span>{t("Ajouter un fichier")}</span>
         </button>
       </div>
 
@@ -198,12 +198,17 @@ export function VinylStage() {
         {/* Métadonnées du morceau */}
         <div className="mt-6 flex max-w-lg flex-col items-center text-center">
           <h2 className="line-clamp-1 text-xl font-semibold tracking-tight text-white">
-            {track ? track.title : "Aucun morceau en lecture"}
+            {track ? track.title : t("Aucun morceau en lecture")}
           </h2>
           <p className="mt-1 line-clamp-1 text-sm text-zinc-400">
             {track
-              ? `${track.artist} · ajouté par ${track.added_by_name}`
-              : "Glissez un fichier FLAC/WAV/MP3 ou tapez !play <titre> dans le chat"}
+              ? t("{artist} · ajouté par {name}", {
+                  artist: tExact(track.artist),
+                  name: track.added_by_name,
+                })
+              : t(
+                  "Glissez un fichier FLAC/WAV/MP3 ou tapez !play <titre> dans le chat",
+                )}
           </p>
 
           {badge && (
@@ -221,11 +226,11 @@ export function VinylStage() {
                 <button
                   type="button"
                   onClick={() => void saveTrack(track)}
-                  title="Enregistrer ce morceau sur cet ordinateur"
+                  title={t("Enregistrer ce morceau sur cet ordinateur")}
                   className="flex cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-zinc-300 transition hover:border-white/[0.2] hover:text-white"
                 >
                   <Download className="h-3 w-3" />
-                  <span>Enregistrer</span>
+                  <span>{t("Enregistrer")}</span>
                 </button>
               )}
             </div>
@@ -248,7 +253,7 @@ export function VinylStage() {
             <input
               ref={scrubberRef}
               type="range"
-              aria-label="Position de lecture"
+              aria-label={t("Position de lecture")}
               min={0}
               max={Math.max(1, durationMs)}
               defaultValue={0}
@@ -271,7 +276,9 @@ export function VinylStage() {
               type="button"
               onClick={() => handleVolumeChange(volume > 0 ? 0 : 0.85)}
               className="cursor-pointer text-zinc-400 transition hover:text-white"
-              aria-label={volume === 0 ? "Réactiver le son" : "Couper le son"}
+              aria-label={
+                volume === 0 ? t("Réactiver le son") : t("Couper le son")
+              }
             >
               {volume === 0 ? (
                 <VolumeX className="h-4 w-4" />
@@ -281,7 +288,7 @@ export function VinylStage() {
             </button>
             <input
               type="range"
-              aria-label="Volume local"
+              aria-label={t("Volume local")}
               min={0}
               max={1}
               step={0.01}
@@ -298,7 +305,7 @@ export function VinylStage() {
               disabled={!track}
               onClick={() => void apiTogglePlayPause()}
               className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-white text-[#0B0C10] shadow-lg transition hover:scale-105 disabled:cursor-not-allowed disabled:opacity-35"
-              aria-label={isPlaying ? "Mettre en pause" : "Lire"}
+              aria-label={isPlaying ? t("Mettre en pause") : t("Lire")}
             >
               {isPlaying ? (
                 <Pause className="h-5 w-5 fill-current" />
@@ -312,7 +319,7 @@ export function VinylStage() {
               disabled={!track}
               onClick={() => void apiRequestSkip()}
               className="flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#12141A] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-white/[0.2] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
-              title="Voter pour passer (!skip)"
+              title={t("Voter pour passer (!skip)")}
             >
               <SkipForward className="h-4 w-4" />
               <span>Skip</span>

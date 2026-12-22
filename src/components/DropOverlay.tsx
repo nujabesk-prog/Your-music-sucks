@@ -1,4 +1,5 @@
 import { UploadCloud } from "lucide-react";
+import { t } from "../lib/i18n";
 
 export function DropOverlay() {
   return (
@@ -8,11 +9,12 @@ export function DropOverlay() {
           <UploadCloud className="h-7 w-7" />
         </div>
         <h3 className="text-lg font-semibold text-white">
-          Déposez vos fichiers audio
+          {t("Déposez vos fichiers audio")}
         </h3>
         <p className="mt-1.5 font-mono text-xs text-zinc-400">
-          FLAC · WAV · AIFF · MP3 · OGG · OPUS · AAC — Qualité d'origine
-          préservée
+          {t(
+            "FLAC · WAV · AIFF · MP3 · OGG · OPUS · AAC — Qualité d'origine préservée",
+          )}
         </p>
       </div>
     </div>

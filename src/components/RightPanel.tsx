@@ -13,6 +13,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { executeChatInput } from "../lib/commands";
+import { errorText, t, tBackend, tExact } from "../lib/i18n";
 import { saveTrack } from "../lib/saveTrack";
 import { useTrackCover } from "../lib/useTrackCover";
 import { apiToggleFavorite } from "../lib/tauri";
@@ -63,7 +64,7 @@ function ChatItem({ entry }: { entry: ChatEntry }) {
     return (
       <div className="flex items-start gap-2 rounded-lg border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
         <SkipForward className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
-        <span>{entry.content}</span>
+        <span>{tBackend(entry.content)}</span>
       </div>
     );
   }
@@ -71,10 +72,10 @@ function ChatItem({ entry }: { entry: ChatEntry }) {
   if (entry.kind === "track_added") {
     return (
       <div className="rounded-lg border border-emerald-400/20 bg-emerald-400/10 px-3 py-2 text-xs text-emerald-200">
-        <div className="font-medium">{entry.content}</div>
+        <div className="font-medium">{tBackend(entry.content)}</div>
         {entry.meta && (
           <div className="mt-0.5 font-mono text-[10px] text-emerald-300/80">
-            {entry.meta}
+            {tBackend(entry.meta)}
           </div>
         )}
       </div>
@@ -84,10 +85,10 @@ function ChatItem({ entry }: { entry: ChatEntry }) {
   if (entry.kind === "system") {
     return (
       <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-xs text-zinc-400">
-        <div>{entry.content}</div>
+        <div>{tBackend(entry.content)}</div>
         {entry.meta && (
           <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
-            {entry.meta}
+            {tBackend(entry.meta)}
           </div>
         )}
       </div>
@@ -139,7 +140,7 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
           {track.title}
         </div>
         <div className="mt-0.5 truncate text-[11px] text-zinc-400">
-          {track.artist} · {track.added_by_name}
+          {tExact(track.artist)} · {track.added_by_name}
         </div>
         <div className="mt-1 flex items-center gap-2">
           <span
@@ -190,8 +191,7 @@ export function RightPanel() {
     try {
       await executeChatInput(raw);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(msg, "error");
+      showToast(errorText(err), "error");
     }
   };
 
@@ -202,20 +202,20 @@ export function RightPanel() {
       const [added, updated] = await apiToggleFavorite(track);
       setFavorites(updated);
       showToast(
-        added ? "Ajouté aux favoris locaux" : "Retiré des favoris",
+        added ? t("Ajouté aux favoris locaux") : t("Retiré des favoris"),
         "info",
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), "error");
+      showToast(errorText(err), "error");
     }
   };
 
   const handleCopyTrack = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      showToast("Copié dans le presse-papiers", "success");
+      showToast(t("Copié dans le presse-papiers"), "success");
     } catch {
-      showToast("Impossible d'accéder au presse-papiers", "error");
+      showToast(t("Impossible d'accéder au presse-papiers"), "error");
     }
   };
 
@@ -233,7 +233,7 @@ export function RightPanel() {
           }`}
         >
           <MessageSquare className="h-3.5 w-3.5" />
-          <span>Chat</span>
+          <span>{t("Chat")}</span>
         </button>
 
         <button
@@ -246,7 +246,7 @@ export function RightPanel() {
           }`}
         >
           <ListMusic className="h-3.5 w-3.5" />
-          <span>File</span>
+          <span>{t("File")}</span>
           <span className="rounded-full bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
             {queue.length}
           </span>
@@ -262,7 +262,7 @@ export function RightPanel() {
           }`}
         >
           <History className="h-3.5 w-3.5" />
-          <span>Historique</span>
+          <span>{t("Historique")}</span>
         </button>
       </div>
 
@@ -273,7 +273,7 @@ export function RightPanel() {
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
                 <Terminal className="mb-2 h-5 w-5 text-zinc-600" />
-                <p>Tapez un message ou une commande.</p>
+                <p>{t("Tapez un message ou une commande.")}</p>
                 <p className="mt-1 font-mono text-[11px] text-zinc-600">
                   !help · !play · !skip · !np · !queue
                 </p>
@@ -293,12 +293,12 @@ export function RightPanel() {
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Message ou !play, !skip, !help..."
+                placeholder={t("Message ou !play, !skip, !help...")}
                 className="w-full bg-transparent font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none"
               />
               <button
                 type="submit"
-                aria-label="Envoyer"
+                aria-label={t("Envoyer")}
                 className="cursor-pointer text-zinc-400 transition hover:text-indigo-400"
               >
                 <Send className="h-3.5 w-3.5" />
@@ -313,9 +313,9 @@ export function RightPanel() {
           {queue.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
               <ListMusic className="mb-2 h-5 w-5 text-zinc-600" />
-              <p>La file d'attente est vide.</p>
+              <p>{t("La file d'attente est vide.")}</p>
               <p className="mt-1 font-mono text-[11px] text-zinc-600">
-                Glissez un fichier audio ou utilisez !play
+                {t("Glissez un fichier audio ou utilisez !play")}
               </p>
             </div>
           ) : (
@@ -338,7 +338,7 @@ export function RightPanel() {
                   : "text-zinc-500 hover:text-zinc-300"
               }`}
             >
-              Session ({sessionHistory.length})
+              {t("Session ({count})", { count: sessionHistory.length })}
             </button>
             <button
               type="button"
@@ -349,7 +349,7 @@ export function RightPanel() {
                   : "text-zinc-500 hover:text-zinc-300"
               }`}
             >
-              Favoris ({favorites.length})
+              {t("Favoris ({count})", { count: favorites.length })}
             </button>
           </div>
 
@@ -358,7 +358,7 @@ export function RightPanel() {
               sessionHistory.length === 0 ? (
                 <div className="flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
                   <History className="mb-2 h-5 w-5 text-zinc-600" />
-                  <p>Aucun morceau joué dans cette session.</p>
+                  <p>{t("Aucun morceau joué dans cette session.")}</p>
                 </div>
               ) : (
                 sessionHistory.map((item) => {
@@ -383,7 +383,7 @@ export function RightPanel() {
                           {item.title}
                         </div>
                         <div className="mt-0.5 truncate text-[11px] text-zinc-400">
-                          {item.artist} · {item.added_by_name}
+                          {tExact(item.artist)} · {item.added_by_name}
                         </div>
                         <div className="mt-1 flex items-center gap-2 font-mono text-[10px] text-zinc-500">
                           <span>{item.quality_badge}</span>
@@ -394,8 +394,8 @@ export function RightPanel() {
                         <button
                           type="button"
                           onClick={() => void saveTrack(item)}
-                          title="Enregistrer ce morceau sur cet ordinateur"
-                          aria-label={`Enregistrer ${item.title}`}
+                          title={t("Enregistrer ce morceau sur cet ordinateur")}
+                          aria-label={t("Enregistrer {title}", { title: item.title })}
                           className="cursor-pointer rounded-md p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200"
                         >
                           <Download className="h-3.5 w-3.5" />
@@ -405,7 +405,7 @@ export function RightPanel() {
                           onClick={() =>
                             void handleCopyTrack(`${item.title} - ${item.artist}`)
                           }
-                          title="Copier le titre"
+                          title={t("Copier le titre")}
                           className="cursor-pointer rounded-md p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200"
                         >
                           <Copy className="h-3.5 w-3.5" />
@@ -415,8 +415,8 @@ export function RightPanel() {
                           onClick={() => void handleToggleFav(favPayload)}
                           title={
                             isFav
-                              ? "Retirer des favoris"
-                              : "Sauvegarder en favoris"
+                              ? t("Retirer des favoris")
+                              : t("Sauvegarder en favoris")
                           }
                           className={`cursor-pointer rounded-md p-1.5 transition ${
                             isFav
@@ -436,9 +436,9 @@ export function RightPanel() {
             ) : favorites.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
                 <Heart className="mb-2 h-5 w-5 text-zinc-600" />
-                <p>Aucun favori enregistré.</p>
+                <p>{t("Aucun favori enregistré.")}</p>
                 <p className="mt-1 font-mono text-[11px] text-zinc-600">
-                  Cliquez sur le cœur dans l'historique
+                  {t("Cliquez sur le cœur dans l'historique")}
                 </p>
               </div>
             ) : (
@@ -452,7 +452,7 @@ export function RightPanel() {
                       {fav.title}
                     </div>
                     <div className="mt-0.5 truncate text-[11px] text-zinc-400">
-                      {fav.artist} · {fav.added_by_name}
+                      {tExact(fav.artist)} · {fav.added_by_name}
                     </div>
                     <div className="mt-1 flex items-center gap-2 font-mono text-[10px] text-zinc-500">
                       <span>{fav.quality_badge}</span>
@@ -467,7 +467,7 @@ export function RightPanel() {
                           fav.source_url || `${fav.title} - ${fav.artist}`,
                         )
                       }
-                      title="Copier"
+                      title={t("Copier")}
                       className="cursor-pointer rounded-md p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200"
                     >
                       <Copy className="h-3.5 w-3.5" />
@@ -475,7 +475,7 @@ export function RightPanel() {
                     <button
                       type="button"
                       onClick={() => void handleToggleFav(fav)}
-                      title="Retirer des favoris"
+                      title={t("Retirer des favoris")}
                       className="cursor-pointer rounded-md p-1.5 text-rose-400 transition hover:bg-rose-500/15"
                     >
                       <Heart className="h-3.5 w-3.5 fill-current" />

@@ -94,16 +94,16 @@ Then start again from step 3.
 
 ## Use
 
-The app's interface is in French.
+The interface comes in English and French. It follows your system language; to change it, open **Settings**, then **Langue / Language**.
 
-1. **Create a room**: pick a display name and a room name, leave **Privé** (private) selected, then click **Ouvrir en Privé**.
-2. **Invite**: click **Copier le ticket** (copy the ticket) and send it to your friends.
-3. **Join**: paste the ticket under **Rejoindre avec un ticket**, then click **Rejoindre**.
+1. **Create a room**: pick a nickname and a room name, leave **Private** selected, then click **Open as private**.
+2. **Invite**: click **Copy ticket** and send it to your friends.
+3. **Join**: paste the ticket under **Join with a ticket**, then click **Join**.
 4. **Add music**: drop a file into the window (FLAC, WAV, AIFF, ALAC, MP3, OGG, AAC) or type `!play` in the chat.
 
 Received tracks are deleted when you leave the room, unless you choose to keep them.
 
-On a modest computer, turn on **Mode sobre** (plain mode) in **Réglages** (settings): it removes animations and decorative effects without touching the sound.
+On a modest computer, turn on **Plain mode** in **Settings**: it removes animations and decorative effects without touching the sound.
 
 | Command | Effect |
 | :--- | :--- |

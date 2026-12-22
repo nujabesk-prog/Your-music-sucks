@@ -14,6 +14,7 @@ import {
   User,
   Users,
 } from "lucide-react";
+import { errorText, t } from "../lib/i18n";
 import {
   apiCreateRoom,
   apiDeleteSavedChannel,
@@ -81,7 +82,7 @@ export function Lobby() {
     const cleanUser = username.trim();
     const cleanRoom = roomName.trim();
     if (!cleanUser || !cleanRoom) {
-      setError("Veuillez renseigner votre pseudo et le nom du salon.");
+      setError(t("Veuillez renseigner votre pseudo et le nom du salon."));
       return;
     }
     setBusyMode("create");
@@ -97,9 +98,9 @@ export function Lobby() {
       setTicket(snapshot.ticket);
       setP2pStatus(snapshot.p2p_status);
       refreshSavedChannels();
-      showToast(`Salon « ${snapshot.state.room_name} » ouvert`, "success");
+      showToast(t("Salon « {room} » ouvert", { room: snapshot.state.room_name }), "success");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setBusyMode(null);
     }
@@ -109,7 +110,7 @@ export function Lobby() {
     setError(null);
     const cleanUser = username.trim();
     if (!cleanUser || !ticket.trim()) {
-      setError("Veuillez renseigner votre pseudo et un ticket valide.");
+      setError(t("Veuillez renseigner votre pseudo et un ticket valide."));
       return;
     }
     setBusyMode("join");
@@ -121,7 +122,7 @@ export function Lobby() {
       setP2pStatus(snapshot.p2p_status);
       refreshSavedChannels();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setBusyMode(null);
     }
@@ -135,7 +136,7 @@ export function Lobby() {
   const handleLaunchSavedChannel = async (ch: SavedChannel) => {
     const cleanUser = username.trim();
     if (!cleanUser) {
-      setError("Veuillez renseigner votre pseudo.");
+      setError(t("Veuillez renseigner votre pseudo."));
       return;
     }
     if (ch.is_host) {
@@ -148,7 +149,7 @@ export function Lobby() {
         setP2pStatus(snapshot.p2p_status);
         refreshSavedChannels();
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(errorText(err));
       } finally {
         setBusyMode(null);
       }
@@ -161,9 +162,9 @@ export function Lobby() {
     try {
       const updated = await apiDeleteSavedChannel(channelId);
       setSavedChannels(updated);
-      showToast("Salon retiré du carnet", "info");
+      showToast(t("Salon retiré du carnet"), "info");
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), "error");
+      showToast(errorText(err), "error");
     }
   };
 
@@ -187,7 +188,7 @@ export function Lobby() {
               <Shield className="h-3.5 w-3.5 text-emerald-400" />
             )}
             <Sliders className="h-3.5 w-3.5 text-zinc-400" />
-            <span>Réglages</span>
+            <span>{t("Réglages")}</span>
           </button>
 
           <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#12141A] shadow-lg">
@@ -203,9 +204,7 @@ export function Lobby() {
           <div className="flex items-center gap-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
             <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
             <span>
-              <code className="font-mono font-medium">yt-dlp</code> non détecté
-              dans le PATH : le partage de fichiers locaux FLAC/WAV/MP3 reste
-              pleinement disponible.
+              {t("yt-dlp non détecté dans le PATH : le partage de fichiers locaux FLAC/WAV/MP3 reste pleinement disponible.")}
             </span>
           </div>
         )}
@@ -217,7 +216,7 @@ export function Lobby() {
             className="mb-1.5 flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-zinc-400"
           >
             <User className="h-3.5 w-3.5 text-zinc-500" />
-            Votre pseudo
+            {t("Votre pseudo")}
           </label>
           <input
             id="lobby-username"
@@ -225,7 +224,7 @@ export function Lobby() {
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             maxLength={32}
-            placeholder="Ex: nomaiden"
+            placeholder={t("Ex: nomaiden")}
             className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3.5 py-2 text-sm text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
           />
         </div>
@@ -240,7 +239,7 @@ export function Lobby() {
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-sm font-medium text-white">
                   <Plus className="h-4 w-4 text-indigo-400" />
-                  Créer un salon
+                  {t("Créer un salon")}
                 </div>
                 <div className="flex rounded-lg border border-white/[0.08] bg-[#0B0C10] p-0.5 font-mono text-[10px]">
                   <button
@@ -253,7 +252,7 @@ export function Lobby() {
                     }`}
                   >
                     <Lock className="h-3 w-3" />
-                    Privé
+                    {t("Privé")}
                   </button>
                   <button
                     type="button"
@@ -265,7 +264,7 @@ export function Lobby() {
                     }`}
                   >
                     <Globe className="h-3 w-3" />
-                    Public
+                    {t("Public")}
                   </button>
                 </div>
               </div>
@@ -275,7 +274,7 @@ export function Lobby() {
                 value={roomName}
                 onChange={(e) => setRoomName(e.target.value)}
                 maxLength={48}
-                placeholder="Nom du salon"
+                placeholder={t("Nom du salon")}
                 className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
               />
 
@@ -284,7 +283,7 @@ export function Lobby() {
                   type="password"
                   value={createPassword}
                   onChange={(e) => setCreatePassword(e.target.value)}
-                  placeholder="Mot de passe (optionnel)"
+                  placeholder={t("Mot de passe (optionnel)")}
                   className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3 py-1.5 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
                 />
               )}
@@ -296,10 +295,10 @@ export function Lobby() {
               className="mt-4 w-full cursor-pointer rounded-lg bg-indigo-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {busyMode === "create"
-                ? "Initialisation..."
+                ? t("Initialisation...")
                 : isPublic
-                  ? "Ouvrir en Public"
-                  : "Ouvrir en Privé"}
+                  ? t("Ouvrir en Public")
+                  : t("Ouvrir en Privé")}
             </button>
           </form>
 
@@ -310,7 +309,7 @@ export function Lobby() {
             <div className="space-y-3">
               <div className="flex items-center gap-2 text-sm font-medium text-white">
                 <Ticket className="h-4 w-4 text-emerald-400" />
-                Rejoindre avec un ticket
+                {t("Rejoindre avec un ticket")}
               </div>
               <input
                 type="text"
@@ -323,7 +322,7 @@ export function Lobby() {
                 type="password"
                 value={joinPassword}
                 onChange={(e) => setJoinPassword(e.target.value)}
-                placeholder="Mot de passe du salon (si privé protégé)"
+                placeholder={t("Mot de passe du salon (si privé protégé)")}
                 className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3 py-1.5 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-emerald-500/60"
               />
             </div>
@@ -333,7 +332,7 @@ export function Lobby() {
               disabled={busyMode !== null}
               className="mt-4 w-full cursor-pointer rounded-lg border border-white/[0.12] bg-white/[0.05] px-4 py-2 text-sm font-medium text-zinc-100 transition hover:bg-white/[0.1] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {busyMode === "join" ? "Connexion..." : "Rejoindre"}
+              {busyMode === "join" ? t("Connexion...") : t("Rejoindre")}
             </button>
           </form>
         </div>
@@ -357,7 +356,7 @@ export function Lobby() {
               }`}
             >
               <Radio className="h-3.5 w-3.5 text-emerald-400" />
-              <span>Salons Publics en direct</span>
+              <span>{t("Salons Publics en direct")}</span>
               <span className="rounded-full bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px]">
                 {publicRooms.length}
               </span>
@@ -373,7 +372,7 @@ export function Lobby() {
               }`}
             >
               <Bookmark className="h-3.5 w-3.5 text-indigo-400" />
-              <span>Mes Salons</span>
+              <span>{t("Mes Salons")}</span>
               <span className="rounded-full bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px]">
                 {savedChannels.length}
               </span>
@@ -384,8 +383,7 @@ export function Lobby() {
             {directoryTab === "public" ? (
               publicRooms.length === 0 ? (
                 <p className="py-6 text-center font-mono text-xs text-zinc-500">
-                  Recherche de salons publics en cours… Aucun salon public
-                  détecté pour l'instant.
+                  {t("Recherche de salons publics en cours… Aucun salon public détecté pour l'instant.")}
                 </p>
               ) : (
                 <div className="space-y-2">
@@ -405,7 +403,7 @@ export function Lobby() {
                           </span>
                         </div>
                         <div className="truncate font-mono text-[11px] text-zinc-500">
-                          {r.current_track_title || "En attente de lecture"}
+                          {r.current_track_title || t("En attente de lecture")}
                         </div>
                       </div>
                       <button
@@ -414,7 +412,7 @@ export function Lobby() {
                         onClick={() => void handleJoinPublic(r)}
                         className="shrink-0 cursor-pointer rounded-md bg-indigo-500/20 px-3 py-1.5 text-xs font-medium text-indigo-200 transition hover:bg-indigo-500/35"
                       >
-                        Rejoindre
+                        {t("Rejoindre")}
                       </button>
                     </div>
                   ))}
@@ -422,8 +420,7 @@ export function Lobby() {
               )
             ) : savedChannels.length === 0 ? (
               <p className="py-6 text-center font-mono text-xs text-zinc-500">
-                Aucun salon enregistré dans votre carnet. Créez ou rejoignez un
-                salon pour le retrouver ici.
+                {t("Aucun salon enregistré dans votre carnet. Créez ou rejoignez un salon pour le retrouver ici.")}
               </p>
             ) : (
               <div className="space-y-2">
@@ -438,8 +435,8 @@ export function Lobby() {
                           {ch.name}
                         </span>
                         <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9px] text-zinc-400">
-                          {ch.is_public ? "PUBLIC" : "PRIVÉ"} ·{" "}
-                          {ch.is_host ? "HÔTE" : "INVITÉ"}
+                          {ch.is_public ? t("PUBLIC") : t("PRIVÉ")} ·{" "}
+                          {ch.is_host ? t("HÔTE") : t("INVITÉ")}
                         </span>
                       </div>
                     </div>
@@ -450,12 +447,12 @@ export function Lobby() {
                         onClick={() => void handleLaunchSavedChannel(ch)}
                         className="cursor-pointer rounded-md bg-white/[0.07] px-2.5 py-1 text-xs text-zinc-200 transition hover:bg-white/[0.14]"
                       >
-                        {ch.is_host ? "Relancer" : "Rejoindre"}
+                        {ch.is_host ? t("Relancer") : t("Rejoindre")}
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleDeleteSaved(ch.id)}
-                        aria-label="Supprimer du carnet"
+                        aria-label={t("Supprimer du carnet")}
                         className="cursor-pointer rounded-md p-1 text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-300"
                       >
                         <Trash2 className="h-3.5 w-3.5" />

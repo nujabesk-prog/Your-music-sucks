@@ -1,3 +1,4 @@
+import { t, tExact } from "./i18n";
 import { useRoomStore } from "../store/useRoomStore";
 import {
   formatDuration,
@@ -77,15 +78,17 @@ export async function executeChatInput(rawInput: string): Promise<void> {
     case "help": {
       pushLocalCard(
         "help_local",
-        "Commandes disponibles (préfixes ! ou m!)",
+        t("Commandes disponibles (préfixes ! ou m!)"),
         [
-          "!play <URL ou recherche> — Ajoute YouTube, SoundCloud ou lien Spotify",
-          "!skip — Passe votre morceau ou lance un vote de majorité stricte",
-          "!pause / !resume — Met en pause ou reprend pour tout le salon",
-          "!queue — Affiche la file d'attente (local)",
-          "!np — Affiche le morceau en cours et son format réel (local)",
-          "!help — Affiche cette aide (local uniquement)",
-          "Glisser-déposer — Partage un fichier audio dans le salon",
+          t(
+            "!play <URL ou recherche> — Ajoute YouTube, SoundCloud ou lien Spotify",
+          ),
+          t("!skip — Passe votre morceau ou lance un vote de majorité stricte"),
+          t("!pause / !resume — Met en pause ou reprend pour tout le salon"),
+          t("!queue — Affiche la file d'attente (local)"),
+          t("!np — Affiche le morceau en cours et son format réel (local)"),
+          t("!help — Affiche cette aide (local uniquement)"),
+          t("Glisser-déposer — Partage un fichier audio dans le salon"),
         ].join("\n"),
       );
       return;
@@ -98,21 +101,23 @@ export async function executeChatInput(rawInput: string): Promise<void> {
       if (room.playback.current_track) {
         const cur = room.playback.current_track;
         lines.push(
-          `▶ En cours : ${cur.title} — ${cur.artist} [${formatQualityBadge(cur.quality, cur.source)}]`,
+          t("▶ En cours : {track}", {
+            track: `${cur.title} — ${tExact(cur.artist)} [${formatQualityBadge(cur.quality, cur.source)}]`,
+          }),
         );
       }
       if (room.queue.length === 0) {
-        lines.push("Aucun morceau en attente dans la file.");
+        lines.push(t("Aucun morceau en attente dans la file."));
       } else {
-        room.queue.forEach((t, idx) => {
+        room.queue.forEach((track, idx) => {
           lines.push(
-            `${idx + 1}. ${t.title} — ${t.artist} (${formatDuration(t.duration_ms)}) · ${t.added_by_name}`,
+            `${idx + 1}. ${track.title} — ${tExact(track.artist)} (${formatDuration(track.duration_ms)}) · ${track.added_by_name}`,
           );
         });
       }
       pushLocalCard(
         "queue_local",
-        `File d'attente (${room.queue.length} à venir)`,
+        t("File d'attente ({count} à venir)", { count: room.queue.length }),
         lines.join("\n"),
       );
       return;
@@ -121,22 +126,26 @@ export async function executeChatInput(rawInput: string): Promise<void> {
     case "np": {
       const current = store.room?.playback.current_track;
       if (!current) {
-        pushLocalCard("np_local", "Aucun morceau en cours de lecture.");
+        pushLocalCard("np_local", t("Aucun morceau en cours de lecture."));
         return;
       }
       const badge = formatQualityBadge(current.quality, current.source);
-      const src = formatSourceLabel(current.source);
+      const src = tExact(formatSourceLabel(current.source));
       pushLocalCard(
         "np_local",
-        `${current.title} — ${current.artist}`,
-        `Format : ${badge} · Source : ${src} · Ajouté par ${current.added_by_name}`,
+        `${current.title} — ${tExact(current.artist)}`,
+        t("Format : {format} · Source : {source} · Ajouté par {name}", {
+          format: badge,
+          source: src,
+          name: current.added_by_name,
+        }),
       );
       return;
     }
 
     case "play": {
       if (!cmd.args) {
-        store.showToast("Usage : !play <URL ou recherche>", "error");
+        store.showToast(t("Usage : !play <URL ou recherche>"), "error");
         return;
       }
       await apiSendChatMessage(trimmed);
@@ -165,8 +174,8 @@ export async function executeChatInput(rawInput: string): Promise<void> {
     default: {
       pushLocalCard(
         "system",
-        `Commande inconnue : !${cmd.name}`,
-        "Tapez !help pour voir la liste des commandes.",
+        t("Commande inconnue : !{name}", { name: cmd.name }),
+        t("Tapez !help pour voir la liste des commandes."),
       );
     }
   }

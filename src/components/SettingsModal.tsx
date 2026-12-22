@@ -1,7 +1,23 @@
-import { Download, Image, Leaf, Shield, Sliders, Volume2, X } from "lucide-react";
+import {
+  Download,
+  Image,
+  Languages,
+  Leaf,
+  Shield,
+  Sliders,
+  Volume2,
+  X,
+} from "lucide-react";
+import { currentLanguage, errorText, t } from "../lib/i18n";
 import { chooseSaveFolder } from "../lib/saveTrack";
 import { apiUpdateUserSettings } from "../lib/tauri";
 import { useRoomStore } from "../store/useRoomStore";
+import type { Language } from "../types/room";
+
+const LANGUAGES: [Language, string][] = [
+  ["fr", "Français"],
+  ["en", "English"],
+];
 
 export function SettingsModal() {
   const settingsOpen = useRoomStore((s) => s.settingsOpen);
@@ -28,40 +44,47 @@ export function SettingsModal() {
       if (key === "privacy_relay_only") {
         showToast(
           saved.privacy_relay_only
-            ? "Connexion protégée activée (effectif au prochain salon)"
-            : "Connexion directe autorisée (effectif au prochain salon)",
+            ? t("Connexion protégée activée (effectif au prochain salon)")
+            : t("Connexion directe autorisée (effectif au prochain salon)"),
           "info",
         );
       } else if (key === "audio_normalization") {
         showToast(
           saved.audio_normalization
-            ? "Normalisation audio activée"
-            : "Normalisation audio désactivée",
+            ? t("Normalisation audio activée")
+            : t("Normalisation audio désactivée"),
           "info",
         );
       } else if (key === "plain_mode") {
         showToast(
-          saved.plain_mode ? "Mode sobre activé" : "Mode sobre désactivé",
+          saved.plain_mode ? t("Mode sobre activé") : t("Mode sobre désactivé"),
           "info",
         );
       } else if (key === "keep_tracks") {
         showToast(
           saved.keep_tracks
-            ? "Les prochains morceaux joués seront gardés"
-            : "Les morceaux seront effacés à la sortie du salon",
+            ? t("Les prochains morceaux joués seront gardés")
+            : t("Les morceaux seront effacés à la sortie du salon"),
           "info",
         );
       } else {
         showToast(
           saved.online_cover_lookup
-            ? "Recherche de pochettes activée"
-            : "Recherche de pochettes désactivée",
+            ? t("Recherche de pochettes activée")
+            : t("Recherche de pochettes désactivée"),
           "info",
         );
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(msg, "error");
+      showToast(errorText(err), "error");
+    }
+  };
+
+  const changeLanguage = async (language: Language) => {
+    try {
+      setSettings(await apiUpdateUserSettings({ ...settings, language }));
+    } catch (err) {
+      showToast(errorText(err), "error");
     }
   };
 
@@ -69,10 +92,10 @@ export function SettingsModal() {
   const pickFolder = async (keepTracks: boolean) => {
     try {
       if ((await chooseSaveFolder({ keep_tracks: keepTracks })) && keepTracks) {
-        showToast("Les prochains morceaux joués seront gardés", "info");
+        showToast(t("Les prochains morceaux joués seront gardés"), "info");
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), "error");
+      showToast(errorText(err), "error");
     }
   };
 
@@ -87,12 +110,12 @@ export function SettingsModal() {
         <div className="mb-4 flex items-center justify-between border-b border-white/[0.08] pb-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
             <Sliders className="h-4 w-4 text-indigo-400" />
-            <span>Réglages — Your music sucks</span>
+            <span>{t("Réglages — Your music sucks")}</span>
           </div>
           <button
             type="button"
             onClick={() => setSettingsOpen(false)}
-            aria-label="Fermer les réglages"
+            aria-label={t("Fermer les réglages")}
             className="cursor-pointer rounded-md p-1 text-zinc-400 transition hover:bg-white/[0.06] hover:text-white"
           >
             <X className="h-4 w-4" />
@@ -100,16 +123,43 @@ export function SettingsModal() {
         </div>
 
         <div className="space-y-4">
+          {/* Langue : libellé dans les deux langues pour rester trouvable */}
+          <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0B0C10] p-3.5">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-white">
+              <Languages className="h-4 w-4 text-indigo-400" />
+              <span>Langue / Language</span>
+            </div>
+            <div className="flex rounded-lg border border-white/[0.08] p-0.5 text-[11px]">
+              {LANGUAGES.map(([code, label]) => (
+                <button
+                  key={code}
+                  type="button"
+                  lang={code}
+                  aria-pressed={currentLanguage() === code}
+                  onClick={() => void changeLanguage(code)}
+                  className={`cursor-pointer rounded-md px-2.5 py-1 transition ${
+                    currentLanguage() === code
+                      ? "bg-white/[0.1] text-white"
+                      : "text-zinc-500 hover:text-zinc-300"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Confidentialité IP */}
           <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0B0C10] p-3.5">
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-medium text-white">
                 <Shield className="h-4 w-4 text-emerald-400" />
-                <span>Connexion protégée</span>
+                <span>{t("Connexion protégée")}</span>
               </div>
               <p className="text-[11px] leading-relaxed text-zinc-400">
-                Masque votre adresse IP en passant par une connexion chiffrée
-                avec les autres auditeurs du salon.
+                {t(
+                  "Masque votre adresse IP en passant par une connexion chiffrée avec les autres auditeurs du salon.",
+                )}
               </p>
             </div>
             <button
@@ -136,12 +186,12 @@ export function SettingsModal() {
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-medium text-white">
                 <Volume2 className="h-4 w-4 text-indigo-400" />
-                <span>Normalisation audio</span>
+                <span>{t("Normalisation audio")}</span>
               </div>
               <p className="text-[11px] leading-relaxed text-zinc-400">
-                Égalise automatiquement le volume entre les fichiers locaux
-                (FLAC/WAV) et les flux YouTube / SoundCloud sans altérer le
-                signal.
+                {t(
+                  "Égalise automatiquement le volume entre les fichiers locaux (FLAC/WAV) et les flux YouTube / SoundCloud sans altérer le signal.",
+                )}
               </p>
             </div>
             <button
@@ -168,11 +218,12 @@ export function SettingsModal() {
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-medium text-white">
                 <Image className="h-4 w-4 text-indigo-400" />
-                <span>Rechercher les pochettes manquantes</span>
+                <span>{t("Rechercher les pochettes manquantes")}</span>
               </div>
               <p className="text-[11px] leading-relaxed text-zinc-400">
-                Complète automatiquement la pochette des fichiers locaux qui
-                n'en contiennent pas.
+                {t(
+                  "Complète automatiquement la pochette des fichiers locaux qui n'en contiennent pas.",
+                )}
               </p>
             </div>
             <button
@@ -199,12 +250,12 @@ export function SettingsModal() {
             <div className="min-w-0 space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-medium text-white">
                 <Download className="h-4 w-4 text-indigo-400" />
-                <span>Garder les morceaux joués</span>
+                <span>{t("Garder les morceaux joués")}</span>
               </div>
               <p className="text-[11px] leading-relaxed text-zinc-400">
-                Activé : chaque morceau joué est copié dans votre dossier.
-                Désactivé : les morceaux reçus sont effacés à la sortie du
-                salon, sauf ceux que vous enregistrez vous-même.
+                {t(
+                  "Activé : chaque morceau joué est copié dans votre dossier. Désactivé : les morceaux reçus sont effacés à la sortie du salon, sauf ceux que vous enregistrez vous-même.",
+                )}
               </p>
               <button
                 type="button"
@@ -213,15 +264,15 @@ export function SettingsModal() {
                 className="block max-w-full cursor-pointer truncate font-mono text-[11px] text-indigo-300 transition hover:text-indigo-200"
               >
                 {settings.save_folder
-                  ? `Dossier : ${settings.save_folder}`
-                  : "Choisir un dossier…"}
+                  ? t("Dossier : {folder}", { folder: settings.save_folder })
+                  : t("Choisir un dossier…")}
               </button>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={settings.keep_tracks === true}
-              aria-label="Garder les morceaux joués"
+              aria-label={t("Garder les morceaux joués")}
               onClick={() => void toggleKeepTracks()}
               className={`relative mt-0.5 h-5 w-9 shrink-0 cursor-pointer rounded-full transition ${
                 settings.keep_tracks ? "bg-indigo-500" : "bg-zinc-700"
@@ -240,18 +291,19 @@ export function SettingsModal() {
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-medium text-white">
                 <Leaf className="h-4 w-4 text-indigo-400" />
-                <span>Mode sobre</span>
+                <span>{t("Mode sobre")}</span>
               </div>
               <p className="text-[11px] leading-relaxed text-zinc-400">
-                Retire les animations et les effets décoratifs pour ménager le
-                processeur. Le son ne change pas.
+                {t(
+                  "Retire les animations et les effets décoratifs pour ménager le processeur. Le son ne change pas.",
+                )}
               </p>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={settings.plain_mode}
-              aria-label="Mode sobre"
+              aria-label={t("Mode sobre")}
               onClick={() => void toggleSetting("plain_mode")}
               className={`relative mt-0.5 h-5 w-9 shrink-0 cursor-pointer rounded-full transition ${
                 settings.plain_mode ? "bg-indigo-500" : "bg-zinc-700"

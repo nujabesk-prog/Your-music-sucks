@@ -11,6 +11,7 @@ import {
   Users,
 } from "lucide-react";
 import { useState } from "react";
+import { errorText, t, tBackend } from "../lib/i18n";
 import { apiLeaveRoom, apiSelectAudioDevice } from "../lib/tauri";
 import { useRoomStore } from "../store/useRoomStore";
 
@@ -34,7 +35,7 @@ export function TopBar() {
 
   const isConnected =
     p2pStatus === "connected_direct" || p2pStatus === "connected_relay";
-  const statusLabel = isConnected ? "Connecté" : "En attente";
+  const statusLabel = isConnected ? t("Connecté") : t("En attente");
   const statusDotClass = isConnected
     ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]"
     : p2pStatus === "connecting"
@@ -43,16 +44,16 @@ export function TopBar() {
 
   const handleCopyTicket = async () => {
     if (!ticket) {
-      showToast("Aucun ticket disponible pour ce salon", "info");
+      showToast(t("Aucun ticket disponible pour ce salon"), "info");
       return;
     }
     try {
       await navigator.clipboard.writeText(ticket);
       setCopied(true);
-      showToast("Ticket de salon copié dans le presse-papiers", "success");
+      showToast(t("Ticket de salon copié dans le presse-papiers"), "success");
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      showToast("Impossible d'accéder au presse-papiers", "error");
+      showToast(t("Impossible d'accéder au presse-papiers"), "error");
     }
   };
 
@@ -62,11 +63,13 @@ export function TopBar() {
       await apiSelectAudioDevice(deviceId);
       const chosen = devices.find((d) => d.id === deviceId);
       if (chosen) {
-        showToast(`Sortie audio : ${chosen.name}`, "info");
+        showToast(
+          t("Sortie audio : {device}", { device: tBackend(chosen.name) }),
+          "info",
+        );
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(msg, "error");
+      showToast(errorText(err), "error");
     }
   };
 
@@ -92,14 +95,14 @@ export function TopBar() {
           </span>
           <span
             className="hidden items-center gap-1 rounded border border-white/[0.08] bg-[#0B0C10] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 sm:inline-flex"
-            title={room.is_public ? "Salon public" : "Salon privé"}
+            title={room.is_public ? t("Salon public") : t("Salon privé")}
           >
             {room.is_public ? (
               <Globe className="h-2.5 w-2.5 text-indigo-400" />
             ) : (
               <Lock className="h-2.5 w-2.5 text-zinc-500" />
             )}
-            {room.is_public ? "PUBLIC" : "PRIVÉ"}
+            {room.is_public ? t("PUBLIC") : t("PRIVÉ")}
           </span>
         </div>
 
@@ -113,7 +116,7 @@ export function TopBar() {
           ) : (
             <Copy className="h-3.5 w-3.5 text-zinc-400" />
           )}
-          <span>{copied ? "Copié" : "Copier le ticket"}</span>
+          <span>{copied ? t("Copié") : t("Copier le ticket")}</span>
         </button>
       </div>
 
@@ -145,19 +148,19 @@ export function TopBar() {
         <div className="flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#0B0C10] px-2 py-1">
           <Speaker className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
           <select
-            aria-label="Périphérique de sortie audio"
+            aria-label={t("Périphérique de sortie audio")}
             value={selectedDeviceId}
             onChange={(e) => void handleDeviceChange(e.target.value)}
             className="max-w-40 cursor-pointer bg-transparent font-mono text-[11px] text-zinc-200 outline-none"
           >
             {devices.length === 0 ? (
               <option value="default" className="bg-[#12141A]">
-                Sortie par défaut
+                {t("Sortie par défaut")}
               </option>
             ) : (
               devices.map((dev) => (
                 <option key={dev.id} value={dev.id} className="bg-[#12141A]">
-                  {dev.name}
+                  {tBackend(dev.name)}
                 </option>
               ))
             )}
@@ -178,8 +181,8 @@ export function TopBar() {
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            title="Connexion protégée"
-            aria-label="Connexion protégée"
+            title={t("Connexion protégée")}
+            aria-label={t("Connexion protégée")}
             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/[0.08] text-emerald-400 transition hover:border-white/[0.16] hover:text-emerald-300"
           >
             <Shield className="h-3.5 w-3.5" />
@@ -189,7 +192,7 @@ export function TopBar() {
         <button
           type="button"
           onClick={() => setSettingsOpen(true)}
-          title="Réglages"
+          title={t("Réglages")}
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/[0.08] text-zinc-400 transition hover:border-white/[0.16] hover:text-white"
         >
           <Sliders className="h-3.5 w-3.5" />
@@ -198,7 +201,7 @@ export function TopBar() {
         <button
           type="button"
           onClick={() => void handleLeave()}
-          title="Quitter le salon"
+          title={t("Quitter le salon")}
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/[0.08] text-zinc-400 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
         >
           <LogOut className="h-3.5 w-3.5" />

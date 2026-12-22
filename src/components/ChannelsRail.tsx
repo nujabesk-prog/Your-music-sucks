@@ -1,4 +1,5 @@
 import { Bookmark, Globe, Lock, Trash2 } from "lucide-react";
+import { errorText, t } from "../lib/i18n";
 import {
   apiCreateRoom,
   apiDeleteSavedChannel,
@@ -36,9 +37,9 @@ export function ChannelsRail() {
       setP2pStatus(snapshot.p2p_status);
       const updated = await apiGetSavedChannels();
       setSavedChannels(updated);
-      showToast(`Basculé vers « ${ch.name} »`, "success");
+      showToast(t("Basculé vers « {room} »", { room: ch.name }), "success");
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), "error");
+      showToast(errorText(err), "error");
     }
   };
 
@@ -48,7 +49,7 @@ export function ChannelsRail() {
       const updated = await apiDeleteSavedChannel(id);
       setSavedChannels(updated);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), "error");
+      showToast(errorText(err), "error");
     }
   };
 
@@ -57,7 +58,7 @@ export function ChannelsRail() {
       <div className="flex h-11 items-center gap-2 border-b border-white/[0.08] px-3.5">
         <Bookmark className="h-3.5 w-3.5 text-indigo-400" />
         <span className="font-mono text-[11px] uppercase tracking-wider text-zinc-400">
-          Mes Salons
+          {t("Mes Salons")}
         </span>
       </div>
 
@@ -93,7 +94,7 @@ export function ChannelsRail() {
               <button
                 type="button"
                 onClick={(e) => void handleDelete(e, ch.id)}
-                title="Supprimer du carnet"
+                title={t("Supprimer du carnet")}
                 className="cursor-pointer opacity-0 transition hover:text-rose-300 group-hover:opacity-100"
               >
                 <Trash2 className="h-3 w-3" />

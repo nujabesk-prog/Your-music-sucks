@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
+import { t } from "./i18n";
 import type {
   AudioDeviceInfo,
   ChatEntry,
@@ -221,7 +222,7 @@ export async function apiListPublicRooms(): Promise<PublicRoomAnnouncement[]> {
 export async function openAudioFileDialog(): Promise<string[] | null> {
   const selected = await open({
     multiple: true,
-    title: "Ajouter des fichiers audio au salon",
+    title: t("Ajouter des fichiers audio au salon"),
     filters: [
       {
         name: "Audio (FLAC, WAV, AIFF, MP3, OGG, Opus, AAC)",
@@ -237,7 +238,7 @@ export async function openAudioFileDialog(): Promise<string[] | null> {
 export async function openSaveFolderDialog(): Promise<string | null> {
   return open({
     directory: true,
-    title: "Choisir le dossier où enregistrer les morceaux",
+    title: t("Choisir le dossier où enregistrer les morceaux"),
   });
 }
 

@@ -94,6 +94,8 @@ Puis reprenez à l'étape 3.
 
 ## Utiliser
 
+L'interface existe en français et en anglais. Elle suit la langue de votre système ; pour en changer, ouvrez les **Réglages**, puis **Langue / Language**.
+
 1. **Créer un salon** : choisissez un pseudo et un nom de salon, laissez **Privé**, puis cliquez sur **Ouvrir en Privé**.
 2. **Inviter** : cliquez sur **Copier le ticket** et envoyez-le à vos amis.
 3. **Rejoindre** : collez le ticket dans **Rejoindre avec un ticket**, puis cliquez sur **Rejoindre**.

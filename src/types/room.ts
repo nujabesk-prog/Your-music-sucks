@@ -69,6 +69,8 @@ export interface RoomState {
   skip_votes: string[];
 }
 
+export type Language = "fr" | "en";
+
 export interface UserSettings {
   privacy_relay_only: boolean;
   audio_normalization: boolean;
@@ -78,6 +80,8 @@ export interface UserSettings {
   save_folder: string | null;
   plain_mode: boolean;
   username: string | null;
+  /** `null` : langue du système. */
+  language: Language | null;
 }
 
 export interface SavedChannel {

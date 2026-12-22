@@ -7,6 +7,7 @@ import { RightPanel } from "./components/RightPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { TopBar } from "./components/TopBar";
 import { VinylStage } from "./components/VinylStage";
+import { currentLanguage, errorText, t } from "./lib/i18n";
 import {
   apiAddLocalFile,
   apiGetFavorites,
@@ -63,6 +64,13 @@ function App() {
     document.documentElement.toggleAttribute("data-plain", plainMode);
   }, [plainMode]);
 
+  // Changer de langue réaffiche App et tous ses enfants : `t()` y lit la nouvelle langue.
+  useRoomStore((s) => s.settings.language);
+  const language = currentLanguage();
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
+
   // Abonnement unique aux événements backend Tauri + nettoyage garanti au démontage.
   useEffect(() => {
     const store = useRoomStore.getState();
@@ -94,13 +102,12 @@ function App() {
         if (!current.inRoom) return;
         const audioPaths = paths.filter(isSupportedAudioPath);
         if (audioPaths.length === 0) {
-          current.showToast("Aucun fichier audio pris en charge détecté", "error");
+          current.showToast(t("Aucun fichier audio pris en charge détecté"), "error");
           return;
         }
         for (const path of audioPaths) {
           void apiAddLocalFile(path).catch((err) => {
-            const msg = err instanceof Error ? err.message : String(err);
-            useRoomStore.getState().showToast(msg, "error");
+            useRoomStore.getState().showToast(errorText(err), "error");
           });
         }
       },

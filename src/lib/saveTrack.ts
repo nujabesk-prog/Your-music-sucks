@@ -1,3 +1,4 @@
+import { errorText, t } from "./i18n";
 import { useRoomStore } from "../store/useRoomStore";
 import type { UserSettings } from "../types/room";
 import {
@@ -29,8 +30,8 @@ export async function saveTrack(track: {
   try {
     if (!settings.save_folder && !(await chooseSaveFolder())) return;
     const fileName = await apiSaveTrack(track.id, track.artist, track.title);
-    showToast(`Enregistré : ${fileName}`, "success");
+    showToast(t("Enregistré : {file}", { file: fileName }), "success");
   } catch (err) {
-    showToast(err instanceof Error ? err.message : String(err), "error");
+    showToast(errorText(err), "error");
   }
 }

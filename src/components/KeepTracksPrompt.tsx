@@ -1,4 +1,5 @@
 import { Download, FolderOpen, Trash2 } from "lucide-react";
+import { errorText, t } from "../lib/i18n";
 import { chooseSaveFolder } from "../lib/saveTrack";
 import { apiUpdateUserSettings } from "../lib/tauri";
 import { useRoomStore } from "../store/useRoomStore";
@@ -22,7 +23,7 @@ export function KeepTracksPrompt() {
         );
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), "error");
+      showToast(errorText(err), "error");
     }
   };
 
@@ -39,7 +40,7 @@ export function KeepTracksPrompt() {
           className="flex items-center gap-2 text-sm font-semibold text-white"
         >
           <Download className="h-4 w-4 text-indigo-400" />
-          Garder les morceaux écoutés ?
+          {t("Garder les morceaux écoutés ?")}
         </h2>
         <div className="mt-4 space-y-2.5">
           <button
@@ -50,10 +51,10 @@ export function KeepTracksPrompt() {
             <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-indigo-400" />
             <span>
               <span className="block text-xs font-medium text-white">
-                Oui, choisir un dossier
+                {t("Oui, choisir un dossier")}
               </span>
               <span className="mt-1 block text-[11px] leading-relaxed text-zinc-400">
-                Chaque morceau joué y est copié automatiquement.
+                {t("Chaque morceau joué y est copié automatiquement.")}
               </span>
             </span>
           </button>
@@ -65,17 +66,18 @@ export function KeepTracksPrompt() {
             <Trash2 className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
             <span>
               <span className="block text-xs font-medium text-white">
-                Non, les effacer
+                {t("Non, les effacer")}
               </span>
               <span className="mt-1 block text-[11px] leading-relaxed text-zinc-400">
-                Les morceaux reçus sont effacés à la sortie du salon. Le bouton
-                « Enregistrer » permet de garder ceux qui vous plaisent.
+                {t(
+                  "Les morceaux reçus sont effacés à la sortie du salon. Le bouton « Enregistrer » permet de garder ceux qui vous plaisent.",
+                )}
               </span>
             </span>
           </button>
         </div>
         <p className="mt-3 text-[11px] text-zinc-500">
-          Vous pourrez changer d'avis dans les réglages.
+          {t("Vous pourrez changer d'avis dans les réglages.")}
         </p>
       </div>
     </div>

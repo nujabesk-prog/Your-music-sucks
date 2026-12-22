@@ -87,6 +87,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
     save_folder: null,
     plain_mode: false,
     username: null,
+    language: null,
   },
   savedChannels: [],
   publicRooms: [],
