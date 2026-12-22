@@ -20,6 +20,7 @@
 - **Fichiers locaux en qualité d'origine** : Glissez-déposez vos fichiers **FLAC, WAV, AIFF, ALAC, MP3, OGG, Opus ou AAC** dans la fenêtre — ils sont partagés sans recompression. Les badges reflètent toujours le vrai format (`LOSSLESS FLAC 44.1kHz`, `MP3 320k`, `YOUTUBE`, etc.).
 - **YouTube, SoundCloud & Spotify sans pub** : Ajoutez n'importe quel lien ou recherche via `!play` (résolution automatique via `yt-dlp` et diffusion unifiée à tous les auditeurs du salon).
 - **Moteur Audio Natif Rust** : Décodage `symphonia`, rééchantillonnage `rubato`, tampon circulaire temps réel `ringbuf`, normalisation audio optionnelle, préchargement automatique de la file (cache local LRU 2 Go), touches multimédia système et changement de sortie audio à chaud (WASAPI / PipeWire-ALSA / CoreAudio).
+- **Garder ou effacer les morceaux** : Les morceaux reçus sont effacés à la sortie du salon, ou avant si la musique du salon dépasse 2 Go. Au premier lancement, choisissez de les garder pour les copier dans le dossier de votre choix, ou enregistrez-les un par un avec le bouton « Enregistrer ».
 - **Synchronisation précise & continuité du salon** : Synchronisation horloge monotone, recalage automatique en cas de dérive, vote-to-skip à majorité stricte (ou skip immédiat pour l'auteur du morceau) et reprise automatique si l'hôte se déconnecte.
 - **Mes Salons, Historique & Favoris** : Retrouvez vos salons récents dans le carnet dédié, consultez l'historique de session et sauvegardez vos morceaux favoris en un clic.
 
@@ -106,6 +107,7 @@ npm run tauri build
 - **Original-Quality Local Files**: Drag & drop **FLAC, WAV, AIFF, ALAC, MP3, OGG, Opus, or AAC** files directly into the window — shared with zero recompression. Quality badges always reflect the true format (`LOSSLESS FLAC 44.1kHz`, `MP3 320k`, `YOUTUBE`, etc.).
 - **Ad-Free YouTube, SoundCloud & Spotify**: Queue any link or search query via `!play` (resolved via `yt-dlp` and distributed identically to every listener in the room).
 - **Native Rust Audio Engine**: `symphonia` decoding, `rubato` resampling, lock-free `ringbuf` ring buffer, optional audio normalization, automatic queue prefetching (2 GB local LRU cache), OS media keys, and hot audio device switching (WASAPI / PipeWire-ALSA / CoreAudio).
+- **Keep or Discard Tracks**: Received tracks are erased when you leave the room, or earlier if the room's music exceeds 2 GB. Choose to keep them on first launch to copy them to a folder of your choice, or save them one by one with the "Enregistrer" button.
 - **Tight Sync & Host Failover**: Monotonic clock synchronization, automatic drift correction, strict majority vote-to-skip (or instant skip for the track owner), and automatic host failover if the host disconnects.
 - **Saved Channels, History & Favorites**: Jump back into recent rooms from **Mes Salons**, browse session history, and bookmark favorite tracks locally.
 

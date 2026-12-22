@@ -1,4 +1,5 @@
-import { Image, Shield, Sliders, Volume2, X } from "lucide-react";
+import { Download, Image, Shield, Sliders, Volume2, X } from "lucide-react";
+import { chooseSaveFolder } from "../lib/saveTrack";
 import { apiUpdateUserSettings } from "../lib/tauri";
 import { useRoomStore } from "../store/useRoomStore";
 
@@ -12,7 +13,11 @@ export function SettingsModal() {
   if (!settingsOpen) return null;
 
   const toggleSetting = async (
-    key: "privacy_relay_only" | "audio_normalization" | "online_cover_lookup",
+    key:
+      | "privacy_relay_only"
+      | "audio_normalization"
+      | "online_cover_lookup"
+      | "keep_tracks",
   ) => {
     const next = { ...settings, [key]: !settings[key] };
     setSettings(next);
@@ -33,6 +38,13 @@ export function SettingsModal() {
             : "Normalisation audio désactivée",
           "info",
         );
+      } else if (key === "keep_tracks") {
+        showToast(
+          saved.keep_tracks
+            ? "Les prochains morceaux joués seront gardés"
+            : "Les morceaux seront effacés à la sortie du salon",
+          "info",
+        );
       } else {
         showToast(
           saved.online_cover_lookup
@@ -46,6 +58,22 @@ export function SettingsModal() {
       showToast(msg, "error");
     }
   };
+
+  // Garder les morceaux demande un dossier : sans choix, le réglage reste désactivé.
+  const pickFolder = async (keepTracks: boolean) => {
+    try {
+      if ((await chooseSaveFolder({ keep_tracks: keepTracks })) && keepTracks) {
+        showToast("Les prochains morceaux joués seront gardés", "info");
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  };
+
+  const toggleKeepTracks = () =>
+    settings.keep_tracks || settings.save_folder
+      ? toggleSetting("keep_tracks")
+      : pickFolder(true);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 backdrop-blur-sm">
@@ -155,6 +183,47 @@ export function SettingsModal() {
                   settings.online_cover_lookup
                     ? "translate-x-4.5"
                     : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Garder ou effacer les morceaux joués */}
+          <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0B0C10] p-3.5">
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-white">
+                <Download className="h-4 w-4 text-indigo-400" />
+                <span>Garder les morceaux joués</span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-zinc-400">
+                Activé : chaque morceau joué est copié dans votre dossier.
+                Désactivé : les morceaux reçus sont effacés à la sortie du
+                salon, sauf ceux que vous enregistrez vous-même.
+              </p>
+              <button
+                type="button"
+                onClick={() => void pickFolder(settings.keep_tracks === true)}
+                title={settings.save_folder ?? undefined}
+                className="block max-w-full cursor-pointer truncate font-mono text-[11px] text-indigo-300 transition hover:text-indigo-200"
+              >
+                {settings.save_folder
+                  ? `Dossier : ${settings.save_folder}`
+                  : "Choisir un dossier…"}
+              </button>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.keep_tracks === true}
+              aria-label="Garder les morceaux joués"
+              onClick={() => void toggleKeepTracks()}
+              className={`relative mt-0.5 h-5 w-9 shrink-0 cursor-pointer rounded-full transition ${
+                settings.keep_tracks ? "bg-indigo-500" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                  settings.keep_tracks ? "translate-x-4.5" : "translate-x-1"
                 }`}
               />
             </button>

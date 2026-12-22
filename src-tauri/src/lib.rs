@@ -13,6 +13,7 @@ pub mod p2p_sync;
 pub mod room;
 pub mod storage;
 pub mod track_budget;
+pub mod track_export;
 pub mod ytdlp;
 
 use commands::AppState;
@@ -78,6 +79,7 @@ pub fn run() {
             commands::request_play,
             commands::add_local_file,
             commands::get_track_cover,
+            commands::save_track,
             commands::toggle_play_pause,
             commands::pause_playback,
             commands::resume_playback,

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   Copy,
+  Download,
   Heart,
   HelpCircle,
   History,
@@ -12,6 +13,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { executeChatInput } from "../lib/commands";
+import { saveTrack } from "../lib/saveTrack";
 import { useTrackCover } from "../lib/useTrackCover";
 import { apiToggleFavorite } from "../lib/tauri";
 import { useRoomStore } from "../store/useRoomStore";
@@ -389,6 +391,15 @@ export function RightPanel() {
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void saveTrack(item)}
+                          title="Enregistrer ce morceau sur cet ordinateur"
+                          aria-label={`Enregistrer ${item.title}`}
+                          className="cursor-pointer rounded-md p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </button>
                         <button
                           type="button"
                           onClick={() =>

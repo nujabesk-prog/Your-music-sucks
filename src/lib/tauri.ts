@@ -127,6 +127,15 @@ export async function apiGetTrackCover(trackId: string): Promise<Blob | null> {
   }
 }
 
+/** Enregistre un morceau dans le dossier choisi et retourne le nom du fichier. */
+export async function apiSaveTrack(
+  trackId: string,
+  artist: string,
+  title: string,
+): Promise<string> {
+  return invoke<string>("save_track", { trackId, artist, title });
+}
+
 export async function apiTogglePlayPause(): Promise<void> {
   return invoke("toggle_play_pause");
 }
@@ -223,6 +232,13 @@ export async function openAudioFileDialog(): Promise<string[] | null> {
 
   if (!selected) return null;
   return Array.isArray(selected) ? selected : [selected];
+}
+
+export async function openSaveFolderDialog(): Promise<string | null> {
+  return open({
+    directory: true,
+    title: "Choisir le dossier où enregistrer les morceaux",
+  });
 }
 
 export type OsMediaAction = "play" | "pause" | "toggle" | "next";

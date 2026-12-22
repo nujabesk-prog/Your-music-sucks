@@ -83,6 +83,8 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
     privacy_relay_only: true,
     audio_normalization: false,
     online_cover_lookup: false,
+    keep_tracks: false,
+    save_folder: null,
     username: null,
   },
   savedChannels: [],

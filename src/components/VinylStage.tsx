@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import {
   Disc3,
+  Download,
   FolderPlus,
   Pause,
   Play,
@@ -8,6 +9,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { saveTrack } from "../lib/saveTrack";
 import { useTrackCover } from "../lib/useTrackCover";
 import {
   apiAddLocalFile,
@@ -202,6 +204,17 @@ export function VinylStage() {
               >
                 {badge}
               </span>
+              {track && (
+                <button
+                  type="button"
+                  onClick={() => void saveTrack(track)}
+                  title="Enregistrer ce morceau sur cet ordinateur"
+                  className="flex cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-zinc-300 transition hover:border-white/[0.2] hover:text-white"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>Enregistrer</span>
+                </button>
+              )}
             </div>
           )}
         </div>

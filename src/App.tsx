@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { ChannelsRail } from "./components/ChannelsRail";
 import { DropOverlay } from "./components/DropOverlay";
+import { KeepTracksPrompt } from "./components/KeepTracksPrompt";
 import { Lobby } from "./components/Lobby";
 import { RightPanel } from "./components/RightPanel";
 import { SettingsModal } from "./components/SettingsModal";
@@ -142,6 +143,7 @@ function App() {
 
       {isDraggingFile && <DropOverlay />}
       <SettingsModal />
+      <KeepTracksPrompt />
       <ToastBanner />
     </>
   );

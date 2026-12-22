@@ -73,6 +73,9 @@ export interface UserSettings {
   privacy_relay_only: boolean;
   audio_normalization: boolean;
   online_cover_lookup: boolean;
+  /** `null` tant que l'utilisateur n'a pas répondu à la question du premier lancement. */
+  keep_tracks: boolean | null;
+  save_folder: string | null;
   username: string | null;
 }
 

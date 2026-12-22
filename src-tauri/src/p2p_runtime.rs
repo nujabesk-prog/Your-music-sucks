@@ -479,6 +479,22 @@ pub fn spawn_online_cover_lookup(
     });
 }
 
+/// Garde une copie du morceau joué si l'utilisateur l'a demandé dans ses réglages.
+/// Ne concerne pas ses propres fichiers, déjà sur son disque.
+fn keep_played_track(app: AppHandle, track: &Track) {
+    let (id, artist, title) = (track.id, track.artist.clone(), track.title.clone());
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let keep = state.storage.load_settings().keep_tracks == Some(true);
+        if !keep || !state.is_received_track(id).await {
+            return;
+        }
+        if let Err(err) = state.save_track(id, artist, title).await {
+            emit_system_chat(&app, ChatEntryKind::System, err, None);
+        }
+    });
+}
+
 /// Prépare un morceau actif (téléchargement `iroh-blobs` si nécessaire, chargement en pause
 /// dans `AudioManager`, envoi de `ReadyForTrack`, et timeout 5s côté hôte).
 ///
@@ -596,6 +612,10 @@ pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
                 }
                 None => state.tracker().abandon(track_id),
             }
+        }
+
+        if loaded {
+            keep_played_track(app.clone(), &track);
         }
 
         // Met à jour MPRIS / SMTC / macOS Now Playing

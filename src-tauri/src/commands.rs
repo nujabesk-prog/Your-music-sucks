@@ -34,6 +34,7 @@ use crate::storage::{
     UserSettings, COVER_CACHE_MAX_BYTES,
 };
 use crate::track_budget::{take_tracks_over_budget, StoredTrack, ROOM_TRACKS_MAX_BYTES};
+use crate::track_export::save_track_file;
 use crate::ytdlp::{classify_query, MediaResolver, YtDlpStatus};
 
 pub const EVENT_ROOM_STATE: &str = "room:state-updated";
@@ -111,6 +112,8 @@ pub struct AppState {
     pub ytdlp_semaphore: Arc<tokio::sync::Semaphore>,
     /// Service de recherche en ligne asynchrone des pochettes manquantes.
     pub cover_lookup: CoverLookupService,
+    /// Un seul enregistrement à la fois : deux copies du même morceau se gêneraient.
+    save_lock: tokio::sync::Mutex<()>,
 }
 
 impl AppState {
@@ -139,6 +142,7 @@ impl AppState {
                 MAX_CONCURRENT_YTDLP_DOWNLOADS,
             )),
             cover_lookup: CoverLookupService::new(),
+            save_lock: tokio::sync::Mutex::default(),
         }
     }
 
@@ -229,6 +233,47 @@ impl AppState {
                 let _ = std::fs::remove_file(copy);
             }
         }
+    }
+
+    /// Vrai si ce morceau du salon n'est pas un fichier personnel de l'utilisateur.
+    pub async fn is_received_track(&self, track_id: Uuid) -> bool {
+        let path = self.track_files.lock().await.get(&track_id).cloned();
+        path.is_some_and(|path| self.is_app_copy(&path))
+    }
+
+    /// Copie un morceau du salon dans le dossier d'enregistrement de l'utilisateur.
+    pub async fn save_track(
+        &self,
+        track_id: Uuid,
+        artist: String,
+        title: String,
+    ) -> Result<PathBuf, String> {
+        let source = self.track_files.lock().await.get(&track_id).cloned();
+        let source = source
+            .filter(|path| path.is_file())
+            .ok_or("Ce morceau n'est plus disponible : il a été effacé pour libérer de la place.")?;
+        if !self.is_app_copy(&source) {
+            return Err("Ce morceau vient déjà de votre ordinateur.".to_string());
+        }
+        let folder = self
+            .storage
+            .load_settings()
+            .save_folder
+            .ok_or("Choisissez d'abord un dossier d'enregistrement dans les réglages.")?;
+        if !folder.is_dir() {
+            return Err(
+                "Dossier d'enregistrement introuvable. Choisissez-en un autre dans les réglages."
+                    .to_string(),
+            );
+        }
+        let _guard = self.save_lock.lock().await;
+        tokio::task::spawn_blocking(move || save_track_file(&source, &folder, &artist, &title))
+            .await
+            .unwrap_or_else(|err| Err(anyhow::anyhow!("Copie interrompue: {err}")))
+            .map_err(|err| {
+                tracing::warn!("Enregistrement du morceau échoué: {err:#}");
+                "Impossible d'enregistrer ce morceau.".to_string()
+            })
     }
 
     /// Accès aux transferts de fichiers sans garder le verrou réseau.
@@ -923,6 +968,22 @@ pub async fn get_track_cover(
     .unwrap_or_default();
 
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Enregistre un morceau du salon et retourne le nom du fichier créé.
+#[tauri::command]
+pub async fn save_track(
+    track_id: Uuid,
+    artist: String,
+    title: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let path = state.save_track(track_id, artist, title).await?;
+    Ok(path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned())
 }
 
 #[tauri::command]

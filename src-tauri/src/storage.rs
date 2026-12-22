@@ -102,6 +102,13 @@ pub struct UserSettings {
     /// Recherche en ligne asynchrone des pochettes manquantes pour les fichiers locaux.
     #[serde(default)]
     pub online_cover_lookup: bool,
+    /// Garde une copie de chaque morceau joué dans `save_folder`. Sinon, tout est effacé.
+    /// `None` : l'utilisateur n'a pas encore choisi, la question lui est posée au démarrage.
+    #[serde(default)]
+    pub keep_tracks: Option<bool>,
+    /// Dossier d'enregistrement choisi par l'utilisateur.
+    #[serde(default)]
+    pub save_folder: Option<PathBuf>,
     /// Dernier pseudo utilisé dans le Lobby.
     #[serde(default)]
     pub username: Option<String>,
@@ -117,6 +124,8 @@ impl Default for UserSettings {
             privacy_relay_only: true,
             audio_normalization: false,
             online_cover_lookup: false,
+            keep_tracks: None,
+            save_folder: None,
             username: None,
         }
     }
@@ -509,6 +518,8 @@ mod tests {
             privacy_relay_only: false,
             audio_normalization: true,
             online_cover_lookup: true,
+            keep_tracks: Some(true),
+            save_folder: Some(PathBuf::from("/home/nomaiden/Musique")),
             username: Some("nomaiden".to_string()),
         };
         storage.save_settings(&updated).expect("save settings");
@@ -531,6 +542,8 @@ mod tests {
         assert!(loaded.privacy_relay_only);
         assert!(loaded.audio_normalization);
         assert!(!loaded.online_cover_lookup);
+        assert!(loaded.keep_tracks.is_none());
+        assert!(loaded.save_folder.is_none());
         assert_eq!(loaded.username.as_deref(), Some("nomaiden"));
         let _ = fs::remove_dir_all(storage.data_dir());
     }
