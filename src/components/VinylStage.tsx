@@ -8,6 +8,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { useTrackCover } from "../lib/useTrackCover";
 import {
   apiAddLocalFile,
   apiRequestSkip,
@@ -78,6 +79,7 @@ export function VinylStage() {
 
   const badge = track ? formatQualityBadge(track.quality, track.source) : null;
   const lossless = track ? isTrackLossless(track.quality) : false;
+  const safeCoverUrl = useTrackCover(track);
 
   const handleOpenFiles = async () => {
     try {
@@ -106,11 +108,12 @@ export function VinylStage() {
     <section className="relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-[#0B0C10] px-8 py-7">
       {/* Ambiance dynamique subtile derrière le vinyle */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        {track?.cover_url ? (
+        {safeCoverUrl ? (
           <img
-            src={track.cover_url}
+            src={safeCoverUrl}
             alt=""
             aria-hidden="true"
+            referrerPolicy="no-referrer"
             className="absolute left-1/2 top-1/2 h-[30rem] w-[30rem] -translate-x-1/2 -translate-y-1/2 scale-125 rounded-full object-cover opacity-20 blur-[110px] saturate-150 transition-opacity duration-700"
           />
         ) : (
@@ -161,10 +164,11 @@ export function VinylStage() {
 
             {/* Macaron central (pochette du morceau) */}
             <div className="relative z-10 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 border-[#0B0C10] bg-[#171A22] shadow-inner sm:h-28 sm:w-28">
-              {track?.cover_url ? (
+              {safeCoverUrl ? (
                 <img
-                  src={track.cover_url}
-                  alt={track.title}
+                  src={safeCoverUrl}
+                  alt={track?.title ?? ""}
+                  referrerPolicy="no-referrer"
                   className="h-full w-full object-cover"
                 />
               ) : (

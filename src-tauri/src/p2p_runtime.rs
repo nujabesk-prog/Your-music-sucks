@@ -5,7 +5,8 @@
 //! - Heartbeat Sync toutes les 5 secondes avec recalage silencieux (> 100 ms)
 
 use std::str::FromStr;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use futures_lite::StreamExt;
 use iroh::EndpointId;
@@ -16,13 +17,21 @@ use uuid::Uuid;
 use crate::audio::compute_normalization_gain;
 use crate::commands::{
     emit_system_chat, AppState, ChatEntry, ChatEntryKind, EVENT_AUTH_REJECTED,
-    EVENT_CHAT_MESSAGE, EVENT_P2P_STATUS, EVENT_ROOM_STATE, EVENT_ROOM_TICKET,
+    EVENT_CHAT_MESSAGE, EVENT_COVER_READY, EVENT_P2P_STATUS, EVENT_ROOM_STATE, EVENT_ROOM_TICKET,
 };
-use crate::p2p::P2pStatus;
+use crate::cover_art::store_validated_cover;
+use crate::cover_lookup::CoverLookupQuery;
+use crate::p2p::{build_safe_cache_track_path, P2pStatus};
 use crate::p2p_directory::spawn_public_room_announcer;
+use crate::p2p_guards::{
+    decode_gossip_payload, is_authorized_play_request, sanitize_cover_url_option,
+};
 use crate::p2p_sync::compute_heartbeat_correction;
 use crate::room::{DisconnectOutcome, GossipMessage, PlaybackStatus, RoomManager, RoomState, SkipOutcome, Track};
-use crate::storage::{enforce_lru_cache_limit, BLOB_CACHE_MAX_BYTES};
+use crate::storage::{
+    enforce_lru_cache_limit, BLOB_CACHE_MAX_BYTES, COVER_CACHE_MAX_BYTES,
+};
+use crate::ytdlp::classify_query;
 
 /// Diffuse un `GossipMessage` via la session Iroh active sans retenir le verrou longtemps.
 pub async fn broadcast_gossip(state: &AppState, msg: &GossipMessage) {
@@ -152,8 +161,15 @@ pub fn prefetch_next_queued_track(app: AppHandle) {
         }
 
         let cache_dir = state.storage.blobs_cache_dir();
-        let ext = track.file_ext.as_deref().unwrap_or("bin");
-        let dest = cache_dir.join(format!("{}.{ext}", track.id));
+        if let Err(err) =
+            build_safe_cache_track_path(&cache_dir, track.id, track.file_ext.as_deref())
+        {
+            tracing::warn!(
+                "Prefetch ignoré pour {} (extension invalide) : {err}",
+                track.id
+            );
+            return;
+        }
 
         let mut providers = Vec::new();
         if let Ok(ep) = EndpointId::from_str(&track.added_by) {
@@ -169,7 +185,13 @@ pub fn prefetch_next_queued_track(app: AppHandle) {
             .p2p
             .lock()
             .await
-            .download_blob_to_file(hash_str, providers, &dest)
+            .download_blob_to_file(
+                hash_str,
+                providers,
+                &cache_dir,
+                track.id,
+                track.file_ext.as_deref(),
+            )
             .await
         {
             Ok(path) => {
@@ -184,9 +206,159 @@ pub fn prefetch_next_queued_track(app: AppHandle) {
     });
 }
 
+/// Télécharge et valide en arrière-plan la pochette d'un morceau via `iroh-blobs`
+/// sans jamais bloquer la lecture audio ni la synchronisation du salon.
+pub fn ensure_track_cover_downloaded(app: AppHandle, track: Track) {
+    let (Some(hash_str), Some(ext_str)) = (track.cover_hash.clone(), track.cover_ext.clone())
+    else {
+        return;
+    };
+
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let track_id = track.id;
+
+        let already_cached = state
+            .track_covers
+            .lock()
+            .await
+            .get(&track_id)
+            .is_some_and(|p| p.is_file());
+        if already_cached {
+            return;
+        }
+
+        if !state.in_flight_covers.lock().await.insert(track_id) {
+            return;
+        }
+
+        let mut providers = Vec::new();
+        if let Ok(ep) = EndpointId::from_str(&track.added_by) {
+            providers.push(ep);
+        }
+        if let Some(host_ep) = state.p2p.lock().await.host_endpoint_id() {
+            if !providers.contains(&host_ep) {
+                providers.push(host_ep);
+            }
+        }
+
+        let covers_dir = state.storage.covers_cache_dir();
+        let res = state
+            .p2p
+            .lock()
+            .await
+            .download_cover_blob(
+                &hash_str,
+                providers,
+                &covers_dir,
+                track_id,
+                Some(ext_str.as_str()),
+            )
+            .await;
+
+        state.in_flight_covers.lock().await.remove(&track_id);
+
+        match res {
+            Ok(path) => {
+                state.track_covers.lock().await.insert(track_id, path);
+                let _ = enforce_lru_cache_limit(&covers_dir, COVER_CACHE_MAX_BYTES);
+                let _ = app.emit(EVENT_COVER_READY, track_id.to_string());
+            }
+            Err(err) => {
+                tracing::debug!("Pochette ignorée pour {track_id}: {err}");
+            }
+        }
+    });
+}
+
+/// Recherche en tâche de fond une pochette de repli pour un fichier local sans image intégrée,
+/// la valide, la stocke dans le cache confiné, la publie via `iroh-blobs` et propage uniquement
+/// `(track_id, cover_hash, cover_ext)` aux autres membres du salon.
+pub fn spawn_online_cover_lookup(
+    app: AppHandle,
+    track_id: Uuid,
+    query: CoverLookupQuery,
+    expected_topic: Option<iroh_gossip::TopicId>,
+) {
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let Some(validated) = state.cover_lookup.lookup_cover(&query).await else {
+            return;
+        };
+
+        // Vérifie que nous sommes toujours dans le même salon et que le morceau attend une pochette
+        let still_eligible = {
+            let current_topic = state.p2p.lock().await.topic_id();
+            if current_topic != expected_topic {
+                false
+            } else {
+                let room = state.room.lock().await;
+                let rs = room.state();
+                let target = rs
+                    .playback
+                    .current_track
+                    .iter()
+                    .chain(rs.queue.iter())
+                    .find(|t| t.id == track_id);
+                target.is_some_and(|t| t.cover_hash.is_none() && t.cover_url.is_none())
+            }
+        };
+        if !still_eligible {
+            return;
+        }
+
+        let cover_ext = validated.format.ext().to_string();
+        let covers_dir = state.storage.covers_cache_dir();
+        let stored_path = match tokio::task::spawn_blocking(move || {
+            let path = store_validated_cover(&covers_dir, track_id, &validated)?;
+            let _ = enforce_lru_cache_limit(&covers_dir, COVER_CACHE_MAX_BYTES);
+            Ok::<_, anyhow::Error>(path)
+        })
+        .await
+        {
+            Ok(Ok(path)) => path,
+            _ => return,
+        };
+
+        let cover_hash = match state.p2p.lock().await.share_file(&stored_path).await {
+            Ok(hash) => hash,
+            Err(_) => return,
+        };
+
+        // Re-vérifie l'identité du salon et applique la mise à jour de façon atomique
+        if state.p2p.lock().await.topic_id() != expected_topic {
+            return;
+        }
+
+        let snapshot = {
+            let mut room = state.room.lock().await;
+            let updated = room.update_track_cover(track_id, cover_hash.clone(), cover_ext.clone());
+            updated.map(|_| room.state().clone())
+        };
+        let Some(snapshot) = snapshot else {
+            return;
+        };
+
+        state.track_covers.lock().await.insert(track_id, stored_path);
+        let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
+        let _ = app.emit(EVENT_COVER_READY, track_id.to_string());
+
+        broadcast_gossip(
+            &state,
+            &GossipMessage::TrackCoverUpdated {
+                track_id,
+                cover_hash,
+                cover_ext,
+            },
+        )
+        .await;
+    });
+}
+
 /// Prépare un morceau actif (téléchargement `iroh-blobs` si nécessaire, chargement en pause
 /// dans `AudioManager`, envoi de `ReadyForTrack`, et timeout 5s côté hôte).
 pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
+    ensure_track_cover_downloaded(app.clone(), track.clone());
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
         let track_id = track.id;
@@ -198,40 +370,63 @@ pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
             _ => {
                 if let Some(ref hash_str) = track.blob_hash {
                     let cache_dir = state.storage.blobs_cache_dir();
-                    let ext = track.file_ext.as_deref().unwrap_or("bin");
-                    let dest = cache_dir.join(format!("{track_id}.{ext}"));
-
-                    let mut providers = Vec::new();
-                    if let Ok(ep) = EndpointId::from_str(&track.added_by) {
-                        providers.push(ep);
-                    }
-                    if let Some(host_ep) = state.p2p.lock().await.host_endpoint_id() {
-                        if !providers.contains(&host_ep) {
-                            providers.push(host_ep);
+                    if let Err(err) =
+                        build_safe_cache_track_path(&cache_dir, track_id, track.file_ext.as_deref())
+                    {
+                        tracing::warn!(
+                            "Téléchargement blob rejeté pour {track_id} (extension invalide) : {err}"
+                        );
+                        emit_system_chat(
+                            &app,
+                            ChatEntryKind::System,
+                            "Fichier audio non pris en charge.".to_string(),
+                            None,
+                        );
+                        None
+                    } else {
+                        let mut providers = Vec::new();
+                        if let Ok(ep) = EndpointId::from_str(&track.added_by) {
+                            providers.push(ep);
                         }
-                    }
-
-                    let res = state
-                        .p2p
-                        .lock()
-                        .await
-                        .download_blob_to_file(hash_str, providers, &dest)
-                        .await;
-                    match res {
-                        Ok(path) => {
-                            state.track_files.lock().await.insert(track_id, path.clone());
-                            let _ = enforce_lru_cache_limit(&cache_dir, BLOB_CACHE_MAX_BYTES);
-                            Some(path)
+                        if let Some(host_ep) = state.p2p.lock().await.host_endpoint_id() {
+                            if !providers.contains(&host_ep) {
+                                providers.push(host_ep);
+                            }
                         }
-                        Err(err) => {
-                            tracing::error!("Téléchargement blob échoué pour {track_id}: {err}");
-                            emit_system_chat(
-                                &app,
-                                ChatEntryKind::System,
-                                format!("Impossible de récupérer le fichier audio : {err}"),
-                                None,
-                            );
-                            None
+
+                        let res = state
+                            .p2p
+                            .lock()
+                            .await
+                            .download_blob_to_file(
+                                hash_str,
+                                providers,
+                                &cache_dir,
+                                track_id,
+                                track.file_ext.as_deref(),
+                            )
+                            .await;
+                        match res {
+                            Ok(path) => {
+                                state.track_files.lock().await.insert(track_id, path.clone());
+                                let _ = enforce_lru_cache_limit(&cache_dir, BLOB_CACHE_MAX_BYTES);
+                                Some(path)
+                            }
+                            Err(err) => {
+                                tracing::error!("Téléchargement blob échoué pour {track_id}: {err}");
+                                let user_msg = if err.to_string().contains("Fichier trop volumineux.") {
+                                    "Fichier trop volumineux.".to_string()
+                                } else {
+                                    "Impossible de récupérer le fichier audio.".to_string()
+                                };
+                                emit_system_chat(
+                                    &app,
+                                    ChatEntryKind::System,
+                                    user_msg,
+                                    None,
+                                );
+                                None
+                            }
                         }
                     }
                 } else {
@@ -322,9 +517,17 @@ pub fn spawn_gossip_loop(
                     tracing::warn!("File de réception iroh-gossip saturée (Event::Lagged)");
                 }
                 Event::Received(msg) => {
-                    match serde_json::from_slice::<GossipMessage>(&msg.content) {
-                        Ok(gossip_msg) => handle_gossip_message(&app, gossip_msg).await,
-                        Err(err) => tracing::warn!("Message gossip invalide ignoré: {err}"),
+                    let delivered_from = msg.delivered_from;
+                    match decode_gossip_payload(&msg.content) {
+                        Ok(gossip_msg) => {
+                            handle_gossip_message(&app, delivered_from, gossip_msg).await
+                        }
+                        Err(err) => {
+                            tracing::warn!(
+                                "Message gossip rejeté depuis {delivered_from} ({} octets): {err}",
+                                msg.content.len()
+                            );
+                        }
                     }
                 }
                 _ => {}
@@ -413,23 +616,40 @@ async fn handle_disconnect(app: &AppHandle, peer_id: String) {
     }
 }
 
-async fn handle_gossip_message(app: &AppHandle, msg: GossipMessage) {
+async fn handle_gossip_message(
+    app: &AppHandle,
+    delivered_from: EndpointId,
+    msg: GossipMessage,
+) {
     let state = app.state::<AppState>();
 
     match msg {
-        GossipMessage::PeerHello {
-            peer,
-            password_hash,
-        } => {
-            let (is_host, auth_ok, snapshot) = {
-                let mut room = state.room.lock().await;
+        GossipMessage::PeerHello { peer, password } => {
+            let (is_host, requires_password, stored_hash) = {
+                let room = state.room.lock().await;
                 let host = room.state().is_host;
-                if host && !room.verify_peer_password(password_hash.as_deref()) {
-                    (true, false, room.state().clone())
+                let req_pw = room.state().requires_password;
+                let hash = if host && req_pw {
+                    room.host_password_hash().map(str::to_string)
                 } else {
-                    room.upsert_peer(peer.clone());
-                    (host, true, room.state().clone())
+                    None
+                };
+                (host, req_pw, hash)
+            };
+
+            let auth_ok = if is_host && requires_password {
+                match (stored_hash, password) {
+                    (Some(expected_hash), Some(candidate)) => {
+                        tokio::task::spawn_blocking(move || {
+                            crate::room::verify_room_password(&expected_hash, &candidate)
+                        })
+                        .await
+                        .unwrap_or(false)
+                    }
+                    _ => false,
                 }
+            } else {
+                true
             };
 
             if is_host && !auth_ok {
@@ -437,12 +657,18 @@ async fn handle_gossip_message(app: &AppHandle, msg: GossipMessage) {
                     &state,
                     &GossipMessage::AuthRejected {
                         target_id: peer.id,
-                        reason: "Mot de passe du salon privé incorrect.".to_string(),
+                        reason: "Mot de passe incorrect.".to_string(),
                     },
                 )
                 .await;
                 return;
             }
+
+            let snapshot = {
+                let mut room = state.room.lock().await;
+                room.upsert_peer(peer.clone());
+                room.state().clone()
+            };
 
             let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
             emit_system_chat(
@@ -487,7 +713,12 @@ async fn handle_gossip_message(app: &AppHandle, msg: GossipMessage) {
             let snapshot = state.room.lock().await.state().clone();
             let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
 
+            for queued in &snapshot.queue {
+                ensure_track_cover_downloaded(app.clone(), queued.clone());
+            }
+
             if let Some(track) = active_track {
+                ensure_track_cover_downloaded(app.clone(), track.clone());
                 let has_file = state.track_files.lock().await.contains_key(&track.id);
                 if !has_file {
                     prepare_track_for_playback(app.clone(), track);
@@ -524,15 +755,72 @@ async fn handle_gossip_message(app: &AppHandle, msg: GossipMessage) {
             query,
         } => {
             // Stratégie de distribution unifiée : seul l'hôte télécharge via yt-dlp et distribue en iroh-blobs.
-            let is_host = state.room.lock().await.state().is_host;
+            let delivered_from_id = delivered_from.to_string();
+            let (is_host, authorized, queue_full) = {
+                let room = state.room.lock().await;
+                let rs = room.state();
+                let auth = is_authorized_play_request(&rs.peers, &requester_id, &delivered_from_id);
+                (rs.is_host, auth, room.is_queue_full())
+            };
             if !is_host {
                 return;
             }
+            if !authorized {
+                tracing::warn!(
+                    "PlayRequest rejeté : pair non membre du salon (requester={requester_id}, delivered_from={delivered_from_id})"
+                );
+                return;
+            }
+            if queue_full {
+                emit_system_chat(
+                    app,
+                    ChatEntryKind::System,
+                    "La file d'attente est pleine.".to_string(),
+                    None,
+                );
+                return;
+            }
+            if let Err(reason) = classify_query(&query) {
+                tracing::warn!("PlayRequest rejeté depuis {requester_id} : {reason}");
+                return;
+            }
+
+            let allowed = state
+                .play_request_limiter
+                .lock()
+                .await
+                .check_and_record(&requester_id, Instant::now());
+            if !allowed {
+                tracing::warn!("PlayRequest limité par débit pour {requester_id}");
+                emit_system_chat(
+                    app,
+                    ChatEntryKind::System,
+                    "Patiente un instant avant d'ajouter un autre titre.".to_string(),
+                    None,
+                );
+                return;
+            }
+
+            let Ok(download_permit) = Arc::clone(&state.ytdlp_semaphore).try_acquire_owned() else {
+                tracing::warn!(
+                    "PlayRequest refusé depuis {requester_id} : téléchargements simultanés saturés"
+                );
+                emit_system_chat(
+                    app,
+                    ChatEntryKind::System,
+                    "Patiente un instant avant d'ajouter un autre titre.".to_string(),
+                    None,
+                );
+                return;
+            };
+
             let app_clone = app.clone();
             tauri::async_runtime::spawn(async move {
+                let _permit = download_permit;
                 let st = app_clone.state::<AppState>();
                 match st.media.resolve_and_download(&query).await {
                     Ok(resolved) => {
+                        let _ = enforce_lru_cache_limit(st.media.cache_dir(), BLOB_CACHE_MAX_BYTES);
                         let blob_hash = st.p2p.lock().await.share_file(&resolved.file_path).await.ok();
                         let track = Track {
                             id: Uuid::new_v4(),
@@ -541,22 +829,38 @@ async fn handle_gossip_message(app: &AppHandle, msg: GossipMessage) {
                             duration_ms: resolved.duration_ms,
                             source: resolved.source,
                             quality: resolved.quality,
-                            cover_url: resolved.cover_url,
+                            cover_url: sanitize_cover_url_option(resolved.cover_url),
+                            cover_hash: None,
+                            cover_ext: None,
                             blob_hash,
                             file_ext: resolved.file_ext,
                             added_by: requester_id,
                             added_by_name: requester_name,
                         };
+
+                        let enqueue_res = {
+                            let mut room = st.room.lock().await;
+                            room.enqueue_track(track.clone())
+                                .map(|active| (active, room.state().clone()))
+                        };
+                        let (became_active, snapshot) = match enqueue_res {
+                            Ok(res) => res,
+                            Err(msg) => {
+                                emit_system_chat(
+                                    &app_clone,
+                                    ChatEntryKind::System,
+                                    msg.to_string(),
+                                    None,
+                                );
+                                return;
+                            }
+                        };
+
                         st.track_files
                             .lock()
                             .await
                             .insert(track.id, resolved.file_path);
 
-                        let (became_active, snapshot) = {
-                            let mut room = st.room.lock().await;
-                            let active = room.enqueue_track(track.clone());
-                            (active, room.state().clone())
-                        };
                         let _ = app_clone.emit(EVENT_ROOM_STATE, &snapshot);
                         broadcast_gossip(&st, &GossipMessage::TrackAdded { track: track.clone() })
                             .await;
@@ -566,10 +870,11 @@ async fn handle_gossip_message(app: &AppHandle, msg: GossipMessage) {
                         }
                     }
                     Err(err) => {
+                        tracing::warn!("Échec résolution « {query} » : {err:#}");
                         emit_system_chat(
                             &app_clone,
                             ChatEntryKind::System,
-                            format!("Échec résolution « {query} » : {err}"),
+                            format!("Impossible de charger « {query} » : {err}"),
                             None,
                         );
                     }
@@ -577,11 +882,13 @@ async fn handle_gossip_message(app: &AppHandle, msg: GossipMessage) {
             });
         }
 
-        GossipMessage::TrackAdded { track } => {
+        GossipMessage::TrackAdded { mut track } => {
+            track.sanitize_cover_url();
+            track.sanitize_cover_blob();
             let badge = track.quality.badge_label(&track.source);
             let summary = format!("{} — {}", track.title, track.artist);
             let added_by = track.added_by_name.clone();
-            let (became_active, snapshot) = {
+            let enqueue_res = {
                 let mut room = state.room.lock().await;
                 let already_known = room
                     .state()
@@ -593,8 +900,15 @@ async fn handle_gossip_message(app: &AppHandle, msg: GossipMessage) {
                 if already_known {
                     return;
                 }
-                let active = room.enqueue_track(track.clone());
-                (active, room.state().clone())
+                room.enqueue_track(track.clone())
+                    .map(|active| (active, room.state().clone()))
+            };
+            let (became_active, snapshot) = match enqueue_res {
+                Ok(res) => res,
+                Err(msg) => {
+                    tracing::warn!("TrackAdded ignoré : {msg}");
+                    return;
+                }
             };
             let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
             emit_system_chat(
@@ -606,7 +920,30 @@ async fn handle_gossip_message(app: &AppHandle, msg: GossipMessage) {
             if became_active {
                 prepare_track_for_playback(app.clone(), track);
             } else {
+                ensure_track_cover_downloaded(app.clone(), track);
                 prefetch_next_queued_track(app.clone());
+            }
+        }
+
+        GossipMessage::TrackCoverUpdated {
+            track_id,
+            cover_hash,
+            cover_ext,
+        } => {
+            let delivered_from_id = delivered_from.to_string();
+            let updated = {
+                let mut room = state.room.lock().await;
+                if !room.state().peers.contains_key(&delivered_from_id) {
+                    None
+                } else {
+                    room.update_track_cover(track_id, cover_hash, cover_ext)
+                        .map(|track| (track, room.state().clone()))
+                }
+            };
+
+            if let Some((updated_track, snapshot)) = updated {
+                let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
+                ensure_track_cover_downloaded(app.clone(), updated_track);
             }
         }
 

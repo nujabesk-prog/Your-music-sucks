@@ -3,8 +3,13 @@
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
+use argon2::password_hash::rand_core::OsRng;
+use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::{Algorithm, Argon2, Params, Version};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use crate::p2p_guards::sanitize_cover_url_option;
 
 /// Identifiant de pair logique (adossé à l'`EndpointId` Iroh).
 pub type PeerId = String;
@@ -12,14 +17,30 @@ pub type PeerId = String;
 /// Identifiant unique d'un morceau dans la file d'attente.
 pub type TrackId = Uuid;
 
-/// Calcule un hash BLAKE3 déterministe pour protéger un salon privé par mot de passe.
-pub fn hash_room_password(topic_id_hex: &str, password: &str) -> String {
-    let mut input = Vec::with_capacity(topic_id_hex.len() + password.len() + 32);
-    input.extend_from_slice(b"los-rodillos-room-pw-v1:");
-    input.extend_from_slice(topic_id_hex.as_bytes());
-    input.push(b':');
-    input.extend_from_slice(password.as_bytes());
-    iroh_blobs::Hash::new(input).to_hex().to_string()
+/// Taille maximale autorisée de la file d'attente d'un salon.
+pub const MAX_QUEUE_LEN: usize = 100;
+
+/// Calcule un hash Argon2id avec un sel aléatoire unique pour protéger un salon privé.
+pub fn hash_room_password(password: &str) -> Result<String, String> {
+    let salt = SaltString::generate(&mut OsRng);
+    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, Params::default());
+    argon2
+        .hash_password(password.as_bytes(), &salt)
+        .map(|hash| hash.to_string())
+        .map_err(|_| "Impossible de sécuriser le mot de passe du salon.".to_string())
+}
+
+/// Vérifie un mot de passe candidat contre un hash Argon2id en temps constant.
+pub fn verify_room_password(stored_hash: &str, candidate_password: &str) -> bool {
+    let Ok(parsed_hash) = PasswordHash::new(stored_hash) else {
+        return false;
+    };
+    if parsed_hash.algorithm != Algorithm::Argon2id.ident() {
+        return false;
+    }
+    Argon2::default()
+        .verify_password(candidate_password.as_bytes(), &parsed_hash)
+        .is_ok()
 }
 
 /// Provenance d'un morceau dans le salon.
@@ -132,10 +153,47 @@ pub struct Track {
     pub source: TrackSource,
     pub quality: AudioQuality,
     pub cover_url: Option<String>,
+    #[serde(default)]
+    pub cover_hash: Option<String>,
+    #[serde(default)]
+    pub cover_ext: Option<String>,
     pub blob_hash: Option<String>,
     pub file_ext: Option<String>,
     pub added_by: PeerId,
     pub added_by_name: String,
+}
+
+impl Track {
+    /// Sanitise `cover_url` selon la liste blanche CDN ; remplace toute URL invalide par `None`.
+    pub fn sanitize_cover_url(&mut self) {
+        self.cover_url = sanitize_cover_url_option(self.cover_url.take());
+    }
+
+    /// Sanitise `cover_hash` et `cover_ext` (`jpg`, `png`, `webp` uniquement).
+    pub fn sanitize_cover_blob(&mut self) {
+        let valid_ext = self
+            .cover_ext
+            .as_deref()
+            .and_then(|ext| crate::cover_art::sanitize_cover_ext(ext).ok())
+            .map(str::to_string);
+        let valid_hash = self
+            .cover_hash
+            .as_deref()
+            .map(str::trim)
+            .filter(|h| !h.is_empty() && h.len() <= 128 && !h.chars().any(|c| c.is_control()))
+            .map(str::to_string);
+
+        match (valid_hash, valid_ext) {
+            (Some(hash), Some(ext)) => {
+                self.cover_hash = Some(hash);
+                self.cover_ext = Some(ext);
+            }
+            _ => {
+                self.cover_hash = None;
+                self.cover_ext = None;
+            }
+        }
+    }
 }
 
 /// Pair connecté au salon.
@@ -178,9 +236,6 @@ pub struct RoomState {
     pub is_public: bool,
     #[serde(default)]
     pub requires_password: bool,
-    /// Hash BLAKE3 du mot de passe (conservé pour la vérification et le Host Failover).
-    #[serde(default)]
-    pub password_hash: Option<String>,
     pub peers: BTreeMap<PeerId, PeerInfo>,
     pub queue: VecDeque<Track>,
     pub playback: PlaybackState,
@@ -266,8 +321,8 @@ pub enum DisconnectOutcome {
 pub enum GossipMessage {
     PeerHello {
         peer: PeerInfo,
-        #[serde(default)]
-        password_hash: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        password: Option<String>,
     },
     AuthRejected {
         target_id: PeerId,
@@ -292,6 +347,11 @@ pub enum GossipMessage {
     },
     TrackAdded {
         track: Track,
+    },
+    TrackCoverUpdated {
+        track_id: TrackId,
+        cover_hash: String,
+        cover_ext: String,
     },
     VoteSkip {
         requester_id: PeerId,
@@ -344,6 +404,8 @@ pub enum GossipMessage {
 #[derive(Debug, Default)]
 pub struct RoomManager {
     state: RoomState,
+    /// Hash Argon2id du mot de passe, conservé exclusivement en mémoire côté hôte.
+    password_hash: Option<String>,
 }
 
 impl RoomManager {
@@ -377,13 +439,13 @@ impl RoomManager {
                 is_host: true,
                 is_public,
                 requires_password,
-                password_hash,
                 peers,
                 queue: VecDeque::new(),
                 playback: PlaybackState::default(),
                 skip_vote_track_id: None,
                 skip_votes: HashSet::new(),
             },
+            password_hash,
         }
     }
 
@@ -400,6 +462,7 @@ impl RoomManager {
                 is_host: false,
                 ..RoomState::default()
             },
+            password_hash: None,
         }
     }
 
@@ -407,13 +470,20 @@ impl RoomManager {
         &self.state
     }
 
-    /// Vérifie le hash de mot de passe présenté par un pair lors d'un `PeerHello`.
-    pub fn verify_peer_password(&self, provided_hash: Option<&str>) -> bool {
+    /// Retourne le hash Argon2id local (disponible uniquement côté hôte).
+    pub fn host_password_hash(&self) -> Option<&str> {
+        self.password_hash.as_deref()
+    }
+
+    /// Vérifie le mot de passe présenté par un pair lors d'un `PeerHello`.
+    pub fn verify_peer_password(&self, provided_password: Option<&str>) -> bool {
         if !self.state.requires_password {
             return true;
         }
-        match (&self.state.password_hash, provided_hash) {
-            (Some(expected), Some(given)) => expected == given,
+        match (&self.password_hash, provided_password) {
+            (Some(expected_hash), Some(candidate)) => {
+                verify_room_password(expected_hash, candidate)
+            }
             _ => false,
         }
     }
@@ -423,6 +493,15 @@ impl RoomManager {
         let local_id = self.state.local_peer_id.clone();
         remote.is_host = !local_id.is_empty() && remote.host_id == local_id;
         remote.local_peer_id = local_id;
+        remote.queue.truncate(MAX_QUEUE_LEN);
+        if let Some(track) = remote.playback.current_track.as_mut() {
+            track.sanitize_cover_url();
+            track.sanitize_cover_blob();
+        }
+        for track in &mut remote.queue {
+            track.sanitize_cover_url();
+            track.sanitize_cover_blob();
+        }
         self.state = remote;
     }
 
@@ -431,15 +510,67 @@ impl RoomManager {
         self.state.peers.insert(peer.id.clone(), peer);
     }
 
-    /// Ajoute un morceau à la file d'attente.
-    pub fn enqueue_track(&mut self, track: Track) -> bool {
+    /// Indique si la file d'attente a atteint sa capacité maximale.
+    pub fn is_queue_full(&self) -> bool {
+        self.state.playback.current_track.is_some() && self.state.queue.len() >= MAX_QUEUE_LEN
+    }
+
+    /// Ajoute un morceau à la file d'attente (refuse au-delà de `MAX_QUEUE_LEN`).
+    pub fn enqueue_track(&mut self, mut track: Track) -> Result<bool, &'static str> {
+        track.sanitize_cover_url();
+        track.sanitize_cover_blob();
         if self.state.playback.current_track.is_none() {
             self.activate_track(track);
-            true
+            Ok(true)
+        } else if self.state.queue.len() >= MAX_QUEUE_LEN {
+            Err("La file d'attente est pleine.")
         } else {
             self.state.queue.push_back(track);
-            false
+            Ok(false)
         }
+    }
+
+    /// Met à jour `cover_hash` et `cover_ext` d'un morceau existant (actif ou en file)
+    /// uniquement s'il ne possède pas déjà de pochette (`cover_hash` et `cover_url` absents).
+    pub fn update_track_cover(
+        &mut self,
+        track_id: TrackId,
+        cover_hash: String,
+        cover_ext: String,
+    ) -> Option<Track> {
+        let valid_ext = crate::cover_art::sanitize_cover_ext(&cover_ext).ok()?.to_string();
+        let trimmed_hash = cover_hash.trim();
+        if trimmed_hash.is_empty()
+            || trimmed_hash.len() > 128
+            || trimmed_hash.chars().any(|c| c.is_control())
+        {
+            return None;
+        }
+        let valid_hash = trimmed_hash.to_string();
+
+        if let Some(current) = self.state.playback.current_track.as_mut() {
+            if current.id == track_id {
+                if current.cover_hash.is_some() || current.cover_url.is_some() {
+                    return None;
+                }
+                current.cover_hash = Some(valid_hash);
+                current.cover_ext = Some(valid_ext);
+                return Some(current.clone());
+            }
+        }
+
+        for queued in &mut self.state.queue {
+            if queued.id == track_id {
+                if queued.cover_hash.is_some() || queued.cover_url.is_some() {
+                    return None;
+                }
+                queued.cover_hash = Some(valid_hash);
+                queued.cover_ext = Some(valid_ext);
+                return Some(queued.clone());
+            }
+        }
+
+        None
     }
 
     /// Enregistre la confirmation `ReadyForTrack` d'un pair pour le morceau actif.

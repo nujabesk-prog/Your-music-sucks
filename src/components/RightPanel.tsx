@@ -12,6 +12,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { executeChatInput } from "../lib/commands";
+import { useTrackCover } from "../lib/useTrackCover";
 import { apiToggleFavorite } from "../lib/tauri";
 import { useRoomStore } from "../store/useRoomStore";
 import {
@@ -20,6 +21,7 @@ import {
   isTrackLossless,
   type ChatEntry,
   type FavoriteTrack,
+  type Track,
 } from "../types/room";
 
 function ChatItem({ entry }: { entry: ChatEntry }) {
@@ -103,6 +105,55 @@ function ChatItem({ entry }: { entry: ChatEntry }) {
       ) : (
         <span className="text-zinc-200">{entry.content}</span>
       )}
+    </div>
+  );
+}
+
+function QueueTrackItem({ track, index }: { track: Track; index: number }) {
+  const badge = formatQualityBadge(track.quality, track.source);
+  const lossless = isTrackLossless(track.quality);
+  const safeCoverUrl = useTrackCover(track);
+
+  return (
+    <div className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-[#0B0C10]/70 p-2.5 transition hover:border-white/[0.12]">
+      <div className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#171A22]">
+        {safeCoverUrl ? (
+          <img
+            src={safeCoverUrl}
+            alt={track.title}
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <Music2 className="h-4 w-4 text-zinc-600" />
+        )}
+        <span className="absolute bottom-0.5 right-0.5 rounded bg-black/75 px-1 font-mono text-[9px] text-zinc-300">
+          {index + 1}
+        </span>
+      </div>
+
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-xs font-medium text-zinc-100">
+          {track.title}
+        </div>
+        <div className="mt-0.5 truncate text-[11px] text-zinc-400">
+          {track.artist} · {track.added_by_name}
+        </div>
+        <div className="mt-1 flex items-center gap-2">
+          <span
+            className={`rounded px-1.5 py-0.5 font-mono text-[9px] ${
+              lossless
+                ? "bg-amber-400/15 text-amber-300"
+                : "bg-white/[0.06] text-zinc-400"
+            }`}
+          >
+            {badge}
+          </span>
+          <span className="font-mono text-[10px] text-zinc-500">
+            {formatDuration(track.duration_ms)}
+          </span>
+        </div>
+      </div>
     </div>
   );
 }
@@ -266,54 +317,9 @@ export function RightPanel() {
               </p>
             </div>
           ) : (
-            queue.map((track, idx) => {
-              const badge = formatQualityBadge(track.quality, track.source);
-              const lossless = isTrackLossless(track.quality);
-              return (
-                <div
-                  key={track.id}
-                  className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-[#0B0C10]/70 p-2.5 transition hover:border-white/[0.12]"
-                >
-                  <div className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#171A22]">
-                    {track.cover_url ? (
-                      <img
-                        src={track.cover_url}
-                        alt={track.title}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <Music2 className="h-4 w-4 text-zinc-600" />
-                    )}
-                    <span className="absolute bottom-0.5 right-0.5 rounded bg-black/75 px-1 font-mono text-[9px] text-zinc-300">
-                      {idx + 1}
-                    </span>
-                  </div>
-
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-medium text-zinc-100">
-                      {track.title}
-                    </div>
-                    <div className="mt-0.5 truncate text-[11px] text-zinc-400">
-                      {track.artist} · {track.added_by_name}
-                    </div>
-                    <div className="mt-1 flex items-center gap-2">
-                      <span
-                        className={`rounded px-1.5 py-0.5 font-mono text-[9px] ${
-                          lossless
-                            ? "bg-amber-400/15 text-amber-300"
-                            : "bg-white/[0.06] text-zinc-400"
-                        }`}
-                      >
-                        {badge}
-                      </span>
-                      <span className="font-mono text-[10px] text-zinc-500">
-                        {formatDuration(track.duration_ms)}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              );
-            })
+            queue.map((track, idx) => (
+              <QueueTrackItem key={track.id} track={track} index={idx} />
+            ))
           )}
         </div>
       )}

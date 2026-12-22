@@ -1,4 +1,4 @@
-import { Shield, Sliders, Volume2, X } from "lucide-react";
+import { Image, Shield, Sliders, Volume2, X } from "lucide-react";
 import { apiUpdateUserSettings } from "../lib/tauri";
 import { useRoomStore } from "../store/useRoomStore";
 
@@ -12,7 +12,7 @@ export function SettingsModal() {
   if (!settingsOpen) return null;
 
   const toggleSetting = async (
-    key: "privacy_relay_only" | "audio_normalization",
+    key: "privacy_relay_only" | "audio_normalization" | "online_cover_lookup",
   ) => {
     const next = { ...settings, [key]: !settings[key] };
     setSettings(next);
@@ -26,11 +26,18 @@ export function SettingsModal() {
             : "Connexion directe autorisée (effectif au prochain salon)",
           "info",
         );
-      } else {
+      } else if (key === "audio_normalization") {
         showToast(
           saved.audio_normalization
             ? "Normalisation audio activée"
             : "Normalisation audio désactivée",
+          "info",
+        );
+      } else {
+        showToast(
+          saved.online_cover_lookup
+            ? "Recherche de pochettes activée"
+            : "Recherche de pochettes désactivée",
           "info",
         );
       }
@@ -115,6 +122,37 @@ export function SettingsModal() {
               <span
                 className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
                   settings.audio_normalization
+                    ? "translate-x-4.5"
+                    : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Recherche de pochettes manquantes */}
+          <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0B0C10] p-3.5">
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-white">
+                <Image className="h-4 w-4 text-indigo-400" />
+                <span>Rechercher les pochettes manquantes</span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-zinc-400">
+                Complète automatiquement la pochette des fichiers locaux qui
+                n'en contiennent pas.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.online_cover_lookup}
+              onClick={() => void toggleSetting("online_cover_lookup")}
+              className={`relative mt-0.5 h-5 w-9 shrink-0 cursor-pointer rounded-full transition ${
+                settings.online_cover_lookup ? "bg-indigo-500" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                  settings.online_cover_lookup
                     ? "translate-x-4.5"
                     : "translate-x-1"
                 }`}

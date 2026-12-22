@@ -31,6 +31,8 @@ export interface Track {
   source: TrackSource;
   quality: AudioQuality;
   cover_url: string | null;
+  cover_hash?: string | null;
+  cover_ext?: string | null;
   blob_hash: string | null;
   file_ext: string | null;
   added_by: string;
@@ -70,6 +72,7 @@ export interface RoomState {
 export interface UserSettings {
   privacy_relay_only: boolean;
   audio_normalization: boolean;
+  online_cover_lookup: boolean;
   username: string | null;
 }
 

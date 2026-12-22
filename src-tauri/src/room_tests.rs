@@ -14,6 +14,8 @@ fn sample_track(
         source,
         quality: AudioQuality::new(format, Some(44_100), Some(16), Some(320)),
         cover_url: None,
+        cover_hash: None,
+        cover_ext: None,
         blob_hash: Some("deadbeef".to_string()),
         file_ext: Some("flac".to_string()),
         added_by: added_by.to_string(),
@@ -63,14 +65,41 @@ fn enqueue_activates_first_track_and_queues_subsequent() {
     let t1 = sample_track("Track 1", "host", AudioFormat::Flac, TrackSource::LocalFile);
     let t2 = sample_track("Track 2", "alice", AudioFormat::Mp3, TrackSource::LocalFile);
 
-    assert!(room.enqueue_track(t1.clone()));
+    assert_eq!(room.enqueue_track(t1.clone()), Ok(true));
     assert_eq!(room.state().playback.status, PlaybackStatus::Buffering);
     assert_eq!(room.state().playback.current_track.as_ref(), Some(&t1));
     assert!(room.state().queue.is_empty());
 
-    assert!(!room.enqueue_track(t2.clone()));
+    assert_eq!(room.enqueue_track(t2.clone()), Ok(false));
     assert_eq!(room.state().queue.len(), 1);
     assert_eq!(room.state().queue.front(), Some(&t2));
+}
+
+#[test]
+fn enqueue_rejects_tracks_beyond_max_queue_len() {
+    let mut room = setup_room_with_peers(&["alice"]);
+    let active = sample_track("Active", "host", AudioFormat::Flac, TrackSource::LocalFile);
+    assert_eq!(room.enqueue_track(active), Ok(true));
+    assert!(!room.is_queue_full());
+
+    for i in 0..MAX_QUEUE_LEN {
+        let track = sample_track(
+            &format!("Queued-{i}"),
+            "alice",
+            AudioFormat::Flac,
+            TrackSource::LocalFile,
+        );
+        assert_eq!(room.enqueue_track(track), Ok(false));
+    }
+    assert!(room.is_queue_full());
+    assert_eq!(room.state().queue.len(), MAX_QUEUE_LEN);
+
+    let overflow = sample_track("Overflow", "alice", AudioFormat::Flac, TrackSource::LocalFile);
+    assert_eq!(
+        room.enqueue_track(overflow),
+        Err("La file d'attente est pleine.")
+    );
+    assert_eq!(room.state().queue.len(), MAX_QUEUE_LEN);
 }
 
 #[test]
@@ -78,8 +107,8 @@ fn owner_skip_bypasses_vote_and_advances_queue() {
     let mut room = setup_room_with_peers(&["alice", "bob", "charlie"]);
     let t1 = sample_track("Alice Song", "alice", AudioFormat::Flac, TrackSource::LocalFile);
     let t2 = sample_track("Bob Song", "bob", AudioFormat::Wav, TrackSource::LocalFile);
-    room.enqueue_track(t1.clone());
-    room.enqueue_track(t2.clone());
+    let _ = room.enqueue_track(t1.clone());
+    let _ = room.enqueue_track(t2.clone());
 
     let outcome = room.request_skip(&"alice".to_string(), t1.id);
     assert_eq!(
@@ -102,8 +131,8 @@ fn vote_skip_requires_strict_majority_including_host_and_deduplicates_votes() {
 
     let t1 = sample_track("Host Track", "host", AudioFormat::Flac, TrackSource::LocalFile);
     let t2 = sample_track("Next Track", "alice", AudioFormat::Flac, TrackSource::LocalFile);
-    room.enqueue_track(t1.clone());
-    room.enqueue_track(t2.clone());
+    let _ = room.enqueue_track(t1.clone());
+    let _ = room.enqueue_track(t2.clone());
 
     // Vote 1 : alice -> 1/3
     assert_eq!(
@@ -153,8 +182,8 @@ fn late_vote_for_previous_track_cannot_affect_next_track() {
     let mut room = setup_room_with_peers(&["alice", "bob"]);
     let t1 = sample_track("Track 1", "host", AudioFormat::Flac, TrackSource::LocalFile);
     let t2 = sample_track("Track 2", "host", AudioFormat::Flac, TrackSource::LocalFile);
-    room.enqueue_track(t1.clone());
-    room.enqueue_track(t2.clone());
+    let _ = room.enqueue_track(t1.clone());
+    let _ = room.enqueue_track(t2.clone());
 
     // Host skippe t1 -> t2 devient actif
     let _ = room.request_skip(&"host".to_string(), t1.id);
@@ -178,8 +207,8 @@ fn peer_disconnect_recomputes_quorum_and_triggers_skip_immediately() {
     let mut room = setup_room_with_peers(&["alice", "bob", "charlie"]);
     let t1 = sample_track("Host Track", "host", AudioFormat::Flac, TrackSource::LocalFile);
     let t2 = sample_track("Next Track", "alice", AudioFormat::Flac, TrackSource::LocalFile);
-    room.enqueue_track(t1.clone());
-    room.enqueue_track(t2.clone());
+    let _ = room.enqueue_track(t1.clone());
+    let _ = room.enqueue_track(t2.clone());
 
     // alice et bob votent (2/3)
     let _ = room.request_skip(&"alice".to_string(), t1.id);
@@ -213,7 +242,7 @@ fn disconnecting_voter_removes_their_vote_and_does_not_skip() {
     // 3 pairs (host, alice, bob) -> quorum = 2
     let mut room = setup_room_with_peers(&["alice", "bob"]);
     let t1 = sample_track("Host Track", "host", AudioFormat::Flac, TrackSource::LocalFile);
-    room.enqueue_track(t1.clone());
+    let _ = room.enqueue_track(t1.clone());
 
     // alice vote (1/2)
     let _ = room.request_skip(&"alice".to_string(), t1.id);
@@ -235,7 +264,7 @@ fn disconnecting_voter_removes_their_vote_and_does_not_skip() {
 fn ready_check_tracks_all_peers_and_cleans_up_on_disconnect() {
     let mut room = setup_room_with_peers(&["alice", "bob"]);
     let t1 = sample_track("Track 1", "host", AudioFormat::Flac, TrackSource::LocalFile);
-    room.enqueue_track(t1.clone());
+    let _ = room.enqueue_track(t1.clone());
 
     assert!(room.mark_peer_ready(&"host".to_string(), t1.id));
     assert!(room.mark_peer_ready(&"alice".to_string(), t1.id));
@@ -299,7 +328,45 @@ fn host_failover_elects_lexicographically_smallest_peer_id() {
 
 #[test]
 fn private_room_password_verification_rejects_wrong_or_missing_password() {
-    let pw_hash = hash_room_password("topic-123", "secret-rodillos");
+    let pw_hash = hash_room_password("secret-rodillos").expect("argon2id hash should succeed");
+    assert!(pw_hash.starts_with("$argon2id$"));
+
+    let room = RoomManager::create_room_with_options(
+        "Privé".to_string(),
+        "host".to_string(),
+        "Host".to_string(),
+        false,
+        Some(pw_hash),
+    );
+
+    assert!(room.state().requires_password);
+    assert!(room.verify_peer_password(Some("secret-rodillos")));
+    assert!(!room.verify_peer_password(None));
+    assert!(!room.verify_peer_password(Some("mauvais")));
+    assert!(!room.verify_peer_password(Some("")));
+}
+
+#[test]
+fn password_hashing_uses_unique_random_salt_per_room() {
+    let hash_a = hash_room_password("same-secret").expect("first hash should succeed");
+    let hash_b = hash_room_password("same-secret").expect("second hash should succeed");
+
+    assert_ne!(hash_a, hash_b);
+
+    let salt_a = hash_a.split('$').nth(4);
+    let salt_b = hash_b.split('$').nth(4);
+    assert!(salt_a.is_some() && salt_b.is_some());
+    assert_ne!(salt_a, salt_b);
+
+    assert!(verify_room_password(&hash_a, "same-secret"));
+    assert!(verify_room_password(&hash_b, "same-secret"));
+    assert!(!verify_room_password(&hash_a, "wrong-secret"));
+}
+
+#[test]
+fn state_sync_and_frontend_state_never_serialize_password_or_hash() {
+    let secret = "super-secret-rodillos-42";
+    let pw_hash = hash_room_password(secret).expect("argon2id hash should succeed");
     let room = RoomManager::create_room_with_options(
         "Privé".to_string(),
         "host".to_string(),
@@ -308,9 +375,135 @@ fn private_room_password_verification_rejects_wrong_or_missing_password() {
         Some(pw_hash.clone()),
     );
 
-    assert!(room.state().requires_password);
-    assert!(room.verify_peer_password(Some(&pw_hash)));
-    assert!(!room.verify_peer_password(None));
-    let wrong = hash_room_password("topic-123", "mauvais");
-    assert!(!room.verify_peer_password(Some(&wrong)));
+    let frontend_json =
+        serde_json::to_string(room.state()).expect("RoomState should serialize to JSON");
+    assert!(!frontend_json.contains(&pw_hash));
+    assert!(!frontend_json.contains("$argon2id$"));
+    assert!(!frontend_json.contains("password_hash"));
+    assert!(!frontend_json.contains(secret));
+    assert!(frontend_json.contains("\"requires_password\":true"));
+
+    let sync_msg = GossipMessage::StateSync {
+        state: room.state().clone(),
+    };
+    let sync_json = serde_json::to_string(&sync_msg).expect("StateSync should serialize to JSON");
+    assert!(!sync_json.contains(&pw_hash));
+    assert!(!sync_json.contains("$argon2id$"));
+    assert!(!sync_json.contains("password_hash"));
+    assert!(!sync_json.contains(secret));
+    assert!(sync_json.contains("\"requires_password\":true"));
+}
+
+#[test]
+fn enqueue_and_state_sync_sanitize_cover_urls_without_rejecting_tracks() {
+    let mut host = RoomManager::create_room(
+        "Salon".to_string(),
+        "host".to_string(),
+        "Host".to_string(),
+    );
+
+    let mut bad_track = sample_track("Malicious Cover", "host", AudioFormat::Opus, TrackSource::YouTube);
+    bad_track.cover_url = Some("https://evil.com/tracker.png".to_string());
+    assert_eq!(host.enqueue_track(bad_track), Ok(true));
+    assert_eq!(
+        host.state()
+            .playback
+            .current_track
+            .as_ref()
+            .and_then(|t| t.cover_url.as_deref()),
+        None
+    );
+
+    let mut good_track = sample_track("Valid Cover", "host", AudioFormat::Opus, TrackSource::YouTube);
+    good_track.cover_url = Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg".to_string());
+    assert_eq!(host.enqueue_track(good_track), Ok(false));
+    assert_eq!(
+        host.state()
+            .queue
+            .front()
+            .and_then(|t| t.cover_url.as_deref()),
+        Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
+    );
+
+    // Simule un StateSync forgé avec des cover_url malveillantes sur current_track et queue
+    let mut forged = host.state().clone();
+    if let Some(cur) = forged.playback.current_track.as_mut() {
+        cur.cover_url = Some("http://i.ytimg.com/vi/abc/hqdefault.jpg".to_string());
+    }
+    if let Some(queued) = forged.queue.front_mut() {
+        queued.cover_url = Some("javascript:alert(1)".to_string());
+    }
+
+    let mut guest = RoomManager::join_room("guest".to_string());
+    guest.apply_state_sync(forged);
+    assert_eq!(
+        guest
+            .state()
+            .playback
+            .current_track
+            .as_ref()
+            .map(|t| (t.title.as_str(), t.cover_url.as_deref())),
+        Some(("Malicious Cover", None))
+    );
+    assert_eq!(
+        guest
+            .state()
+            .queue
+            .front()
+            .map(|t| (t.title.as_str(), t.cover_url.as_deref())),
+        Some(("Valid Cover", None))
+    );
+}
+
+#[test]
+fn state_sync_and_track_added_carry_cover_blob_id_only_without_raw_image_data() {
+    let mut host = setup_room_with_peers(&["guest"]);
+    let mut track = sample_track("Local Art", "host", AudioFormat::Flac, TrackSource::LocalFile);
+    let cover_hash = iroh_blobs::Hash::new(b"synthetic-cover-bytes").to_string();
+    track.cover_hash = Some(cover_hash.clone());
+    track.cover_ext = Some("PNG".to_string());
+
+    assert_eq!(host.enqueue_track(track.clone()), Ok(true));
+    let active = host
+        .state()
+        .playback
+        .current_track
+        .as_ref()
+        .expect("active track");
+    assert_eq!(active.cover_hash.as_deref(), Some(cover_hash.as_str()));
+    assert_eq!(active.cover_ext.as_deref(), Some("png"));
+
+    let sync_msg = GossipMessage::StateSync {
+        state: host.state().clone(),
+    };
+    let sync_json = serde_json::to_string(&sync_msg).expect("serialize StateSync");
+    assert!(sync_json.contains(&cover_hash));
+    assert!(sync_json.contains("\"cover_ext\":\"png\""));
+    assert!(!sync_json.contains("data:image/"));
+    assert!(!sync_json.contains(";base64,"));
+    assert!(sync_json.len() < crate::p2p_guards::MAX_GOSSIP_PAYLOAD_BYTES);
+
+    let added_msg = GossipMessage::TrackAdded {
+        track: active.clone(),
+    };
+    let added_json = serde_json::to_string(&added_msg).expect("serialize TrackAdded");
+    assert!(added_json.contains(&cover_hash));
+    assert!(!added_json.contains("data:image/"));
+    assert!(added_json.len() < crate::p2p_guards::MAX_GOSSIP_PAYLOAD_BYTES);
+
+    // Un cover_ext invalide dans un StateSync forgé est neutralisé
+    let mut forged = host.state().clone();
+    if let Some(cur) = forged.playback.current_track.as_mut() {
+        cur.cover_ext = Some("svg".to_string());
+    }
+    let mut guest = RoomManager::join_room("guest".to_string());
+    guest.apply_state_sync(forged);
+    let guest_cur = guest
+        .state()
+        .playback
+        .current_track
+        .as_ref()
+        .expect("guest track");
+    assert_eq!(guest_cur.cover_hash, None);
+    assert_eq!(guest_cur.cover_ext, None);
 }

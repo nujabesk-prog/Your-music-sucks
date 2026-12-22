@@ -37,6 +37,7 @@ use crate::room::{AudioFormat, AudioQuality};
 pub struct ProbedAudioMetadata {
     pub title: String,
     pub artist: String,
+    pub album: Option<String>,
     pub duration_ms: u64,
     pub quality: AudioQuality,
     pub file_ext: Option<String>,
@@ -114,6 +115,7 @@ pub fn probe_audio_metadata(path: &Path) -> Result<ProbedAudioMetadata> {
 
     let mut title: Option<String> = None;
     let mut artist: Option<String> = None;
+    let mut album: Option<String> = None;
 
     if let Some(meta) = probed.metadata.get() {
         if let Some(rev) = meta.current() {
@@ -124,6 +126,9 @@ pub fn probe_audio_metadata(path: &Path) -> Result<ProbedAudioMetadata> {
                     }
                     Some(StandardTagKey::Artist) if artist.is_none() => {
                         artist = Some(tag.value.to_string());
+                    }
+                    Some(StandardTagKey::Album) if album.is_none() => {
+                        album = Some(tag.value.to_string());
                     }
                     _ => {}
                 }
@@ -138,6 +143,9 @@ pub fn probe_audio_metadata(path: &Path) -> Result<ProbedAudioMetadata> {
                 }
                 Some(StandardTagKey::Artist) if artist.is_none() => {
                     artist = Some(tag.value.to_string());
+                }
+                Some(StandardTagKey::Album) if album.is_none() => {
+                    album = Some(tag.value.to_string());
                 }
                 _ => {}
             }
@@ -177,6 +185,7 @@ pub fn probe_audio_metadata(path: &Path) -> Result<ProbedAudioMetadata> {
         artist: artist
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "Artiste inconnu".to_string()),
+        album: album.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
         duration_ms,
         quality,
         file_ext: ext,

@@ -1,19 +1,26 @@
 //! Frontière Tauri — Commandes `#[tauri::command]` et émission d'événements backend -> frontend.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
 use crate::audio::{compute_normalization_gain, probe_audio_metadata, AudioDeviceInfo, AudioManager};
+use crate::cover_art::{extract_embedded_cover, read_validated_cover, store_validated_cover};
+use crate::cover_lookup::{build_lookup_query, CoverLookupService};
 use crate::media_keys::MediaKeysManager;
 use crate::p2p::{P2pManager, P2pStatus};
 use crate::p2p_directory::{spawn_public_room_announcer, PublicDirectoryListener};
+use crate::p2p_guards::{
+    sanitize_cover_url_option, PlayRequestRateLimiter, MAX_CONCURRENT_YTDLP_DOWNLOADS,
+};
 use crate::p2p_runtime::{
     broadcast_gossip, prefetch_next_queued_track, prepare_track_for_playback, schedule_local_play,
     spawn_gossip_loop, spawn_guest_clock_sync_loop, spawn_host_heartbeat_loop,
+    spawn_online_cover_lookup,
 };
 use crate::p2p_sync::PublicRoomAnnouncement;
 use crate::room::{
@@ -22,18 +29,18 @@ use crate::room::{
 };
 use crate::storage::{
     enforce_lru_cache_limit, now_unix_secs, FavoriteTrack, SavedChannel, StorageManager,
-    UserSettings, BLOB_CACHE_MAX_BYTES,
+    UserSettings, BLOB_CACHE_MAX_BYTES, COVER_CACHE_MAX_BYTES,
 };
-use crate::ytdlp::{MediaResolver, YtDlpStatus};
+use crate::ytdlp::{classify_query, MediaResolver, YtDlpStatus};
 
 pub const EVENT_ROOM_STATE: &str = "room:state-updated";
 pub const EVENT_ROOM_TICKET: &str = "room:ticket-updated";
 pub const EVENT_P2P_STATUS: &str = "p2p:status-updated";
 pub const EVENT_CHAT_MESSAGE: &str = "chat:message";
 pub const EVENT_AUTH_REJECTED: &str = "room:auth-rejected";
+pub const EVENT_COVER_READY: &str = "track:cover-ready";
 
 /// État applicatif partagé injecté dans Tauri (`tauri::State`).
-#[derive(Default)]
 pub struct AppState {
     pub room: tokio::sync::Mutex<RoomManager>,
     pub p2p: tokio::sync::Mutex<P2pManager>,
@@ -45,14 +52,41 @@ pub struct AppState {
     pub ticket: tokio::sync::Mutex<Option<String>>,
     /// Associe chaque `TrackId` à son chemin local sur disque (local, cache yt-dlp ou blob Iroh).
     pub track_files: tokio::sync::Mutex<HashMap<Uuid, PathBuf>>,
+    /// Associe chaque `TrackId` à sa pochette validée dans le cache confiné.
+    pub track_covers: tokio::sync::Mutex<HashMap<Uuid, PathBuf>>,
+    /// Suivi des téléchargements de pochettes en cours pour éviter les doublons.
+    pub in_flight_covers: tokio::sync::Mutex<HashSet<Uuid>>,
+    /// Limiteur de débit par pair pour les `PlayRequest` reçus par l'hôte.
+    pub play_request_limiter: tokio::sync::Mutex<PlayRequestRateLimiter>,
+    /// Borne le nombre de téléchargements `yt-dlp` simultanés côté hôte.
+    pub ytdlp_semaphore: Arc<tokio::sync::Semaphore>,
+    /// Service de recherche en ligne asynchrone des pochettes manquantes.
+    pub cover_lookup: CoverLookupService,
 }
 
 impl AppState {
-    pub fn new(storage: StorageManager, media_keys: MediaKeysManager) -> Self {
+    pub fn new(
+        storage: StorageManager,
+        media: MediaResolver,
+        media_keys: MediaKeysManager,
+    ) -> Self {
         Self {
-            storage,
+            room: tokio::sync::Mutex::default(),
+            p2p: tokio::sync::Mutex::default(),
+            directory: tokio::sync::Mutex::default(),
+            audio: tokio::sync::Mutex::default(),
+            media,
             media_keys,
-            ..Self::default()
+            storage,
+            ticket: tokio::sync::Mutex::default(),
+            track_files: tokio::sync::Mutex::default(),
+            track_covers: tokio::sync::Mutex::default(),
+            in_flight_covers: tokio::sync::Mutex::default(),
+            play_request_limiter: tokio::sync::Mutex::default(),
+            ytdlp_semaphore: Arc::new(tokio::sync::Semaphore::new(
+                MAX_CONCURRENT_YTDLP_DOWNLOADS,
+            )),
+            cover_lookup: CoverLookupService::new(),
         }
     }
 }
@@ -132,19 +166,21 @@ async fn enqueue_and_broadcast_track(
     file_path: PathBuf,
     app: &AppHandle,
     state: &AppState,
-) {
+) -> Result<(), String> {
     let track_id = track.id;
     let badge = track.quality.badge_label(&track.source);
     let summary = format!("{} — {}", track.title, track.artist);
     let added_by = track.added_by_name.clone();
 
-    state.track_files.lock().await.insert(track_id, file_path);
-
     let (became_active, is_host, snapshot) = {
         let mut room = state.room.lock().await;
-        let active = room.enqueue_track(track.clone());
+        let active = room
+            .enqueue_track(track.clone())
+            .map_err(|msg| msg.to_string())?;
         (active, room.state().is_host, room.state().clone())
     };
+
+    state.track_files.lock().await.insert(track_id, file_path);
 
     let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
     emit_system_chat(
@@ -164,6 +200,7 @@ async fn enqueue_and_broadcast_track(
     } else {
         prefetch_next_queued_track(app.clone());
     }
+    Ok(())
 }
 
 #[tauri::command]
@@ -228,12 +265,16 @@ pub async fn create_room(
 
     state.audio.lock().await.stop();
     state.track_files.lock().await.clear();
+    state.track_covers.lock().await.clear();
+    state.in_flight_covers.lock().await.clear();
+    state.play_request_limiter.lock().await.clear();
 
     let settings = state.storage.load_settings();
-    let secret_key = state
-        .storage
-        .load_or_create_secret_key()
-        .map_err(|e| format!("{e:#}"))?;
+    let secret_key = state.storage.load_or_create_secret_key().map_err(|e| {
+        tracing::error!("Impossible de charger l'identité locale: {e:#}");
+        "Impossible d'initialiser le profil local.".to_string()
+    })?;
+    let sessions_dir = state.storage.blobs_sessions_dir();
 
     let (host_id, topic_id, ticket, gossip_rx) = state
         .p2p
@@ -245,12 +286,20 @@ pub async fn create_room(
             settings.privacy_relay_only,
             is_public,
             requires_password,
+            &sessions_dir,
         )
         .await
         .map_err(|e| format!("{e:#}"))?;
 
     let password_hash = if requires_password {
-        clean_password.map(|pw| hash_room_password(&topic_id.to_string(), &pw))
+        if let Some(pw) = clean_password {
+            let hashed = tokio::task::spawn_blocking(move || hash_room_password(&pw))
+                .await
+                .map_err(|_| "Impossible de sécuriser le mot de passe du salon.".to_string())??;
+            Some(hashed)
+        } else {
+            None
+        }
     } else {
         None
     };
@@ -294,7 +343,7 @@ pub async fn create_room(
     let _ = app.emit(EVENT_ROOM_TICKET, Some(ticket.clone()));
     let _ = app.emit(EVENT_P2P_STATUS, p2p_status);
     let visibility = if is_public {
-        "Public (annuaire Iroh)"
+        "Public"
     } else if requires_password {
         "Privé (protégé par mot de passe)"
     } else {
@@ -330,26 +379,34 @@ pub async fn join_room(
 
     state.audio.lock().await.stop();
     state.track_files.lock().await.clear();
+    state.track_covers.lock().await.clear();
+    state.in_flight_covers.lock().await.clear();
+    state.play_request_limiter.lock().await.clear();
 
     let settings = state.storage.load_settings();
-    let secret_key = state
-        .storage
-        .load_or_create_secret_key()
-        .map_err(|e| format!("{e:#}"))?;
+    let secret_key = state.storage.load_or_create_secret_key().map_err(|e| {
+        tracing::error!("Impossible de charger l'identité locale: {e:#}");
+        "Impossible d'initialiser le profil local.".to_string()
+    })?;
+    let sessions_dir = state.storage.blobs_sessions_dir();
 
     let (local_id, parsed_ticket, gossip_rx) = state
         .p2p
         .lock()
         .await
-        .join_with_ticket(trimmed_ticket, secret_key, settings.privacy_relay_only)
+        .join_with_ticket(
+            trimmed_ticket,
+            secret_key,
+            settings.privacy_relay_only,
+            &sessions_dir,
+        )
         .await
         .map_err(|e| format!("{e:#}"))?;
 
     let topic_hex = parsed_ticket.topic_id().to_string();
-    let password_hash = password
+    let clean_password = password
         .map(|p| p.trim().to_string())
-        .filter(|p| !p.is_empty())
-        .map(|pw| hash_room_password(&topic_hex, &pw));
+        .filter(|p| !p.is_empty());
 
     let _ = state.storage.upsert_channel(SavedChannel {
         id: topic_hex,
@@ -392,7 +449,7 @@ pub async fn join_room(
         &state,
         &GossipMessage::PeerHello {
             peer: local_peer,
-            password_hash,
+            password: clean_password,
         },
     )
     .await;
@@ -404,7 +461,7 @@ pub async fn join_room(
     emit_system_chat(
         &app,
         ChatEntryKind::System,
-        format!("Connexion au salon « {} » via Iroh P2P…", parsed_ticket.room_name),
+        format!("Connexion au salon « {} »…", parsed_ticket.room_name),
         None,
     );
 
@@ -428,6 +485,9 @@ pub async fn leave_room(app: AppHandle, state: State<'_, AppState>) -> Result<()
     *state.room.lock().await = RoomManager::new();
     *state.ticket.lock().await = None;
     state.track_files.lock().await.clear();
+    state.track_covers.lock().await.clear();
+    state.in_flight_covers.lock().await.clear();
+    state.play_request_limiter.lock().await.clear();
 
     let _ = app.emit(EVENT_ROOM_STATE, RoomState::default());
     let _ = app.emit(EVENT_ROOM_TICKET, Option::<String>::None);
@@ -485,6 +545,7 @@ pub async fn request_play(
     if trimmed.is_empty() {
         return Err("Indiquez une URL ou un titre à rechercher.".to_string());
     }
+    classify_query(&trimmed).map_err(|msg| msg.to_string())?;
 
     let (requester_id, requester_name, is_host) = local_peer_identity(&state).await;
 
@@ -507,6 +568,14 @@ pub async fn request_play(
         .await;
         return Ok(());
     }
+
+    if state.room.lock().await.is_queue_full() {
+        return Err("La file d'attente est pleine.".to_string());
+    }
+
+    let _download_permit = Arc::clone(&state.ytdlp_semaphore)
+        .try_acquire_owned()
+        .map_err(|_| "Patiente un instant avant d'ajouter un autre titre.".to_string())?;
 
     emit_system_chat(
         &app,
@@ -537,14 +606,16 @@ pub async fn request_play(
         duration_ms: resolved.duration_ms,
         source: resolved.source,
         quality: resolved.quality,
-        cover_url: resolved.cover_url,
+        cover_url: sanitize_cover_url_option(resolved.cover_url),
+        cover_hash: None,
+        cover_ext: None,
         blob_hash,
         file_ext: resolved.file_ext,
         added_by: requester_id,
         added_by_name: requester_name,
     };
 
-    enqueue_and_broadcast_track(track, resolved.file_path, &app, &state).await;
+    enqueue_and_broadcast_track(track, resolved.file_path, &app, &state).await?;
     Ok(())
 }
 
@@ -554,36 +625,124 @@ pub async fn add_local_file(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let file_path = PathBuf::from(path.trim());
-    if !file_path.is_file() {
-        return Err(format!("Fichier introuvable : {}", file_path.display()));
+    if state.room.lock().await.is_queue_full() {
+        return Err("La file d'attente est pleine.".to_string());
     }
 
+    let file_path = PathBuf::from(path.trim());
+    if !file_path.is_file() {
+        return Err("Fichier introuvable.".to_string());
+    }
+
+    let track_id = Uuid::new_v4();
     let probe_path = file_path.clone();
-    let probed = tokio::task::spawn_blocking(move || probe_audio_metadata(&probe_path))
-        .await
-        .map_err(|e| format!("Erreur thread probing: {e}"))?
-        .map_err(|e| format!("{e:#}"))?;
+    let covers_dir = state.storage.covers_cache_dir();
+    let (probed, stored_cover) = tokio::task::spawn_blocking(move || {
+        let probed = probe_audio_metadata(&probe_path)?;
+        let stored = match extract_embedded_cover(&probe_path) {
+            Ok(Some(validated)) => match store_validated_cover(&covers_dir, track_id, &validated) {
+                Ok(path) => {
+                    let _ = enforce_lru_cache_limit(&covers_dir, COVER_CACHE_MAX_BYTES);
+                    Some((path, validated.format.ext().to_string()))
+                }
+                Err(err) => {
+                    tracing::debug!("Stockage pochette locale ignoré: {err}");
+                    None
+                }
+            },
+            Ok(None) => None,
+            Err(err) => {
+                tracing::debug!("Extraction pochette locale ignorée: {err}");
+                None
+            }
+        };
+        Ok::<_, anyhow::Error>((probed, stored))
+    })
+    .await
+    .map_err(|e| {
+        tracing::error!("Erreur thread probing: {e}");
+        "Impossible d'analyser le fichier audio.".to_string()
+    })?
+    .map_err(|e| {
+        tracing::warn!(
+            "Analyse du fichier audio échouée ({}): {e:#}",
+            file_path.display()
+        );
+        "Format audio non reconnu ou fichier illisible.".to_string()
+    })?;
 
     let blob_hash = state.p2p.lock().await.share_file(&file_path).await.ok();
+    let (cover_hash, cover_ext) = if let Some((cover_path, ext)) = stored_cover {
+        state.track_covers.lock().await.insert(track_id, cover_path.clone());
+        let hash = state.p2p.lock().await.share_file(&cover_path).await.ok();
+        let ext_opt = hash.as_ref().map(|_| ext);
+        (hash, ext_opt)
+    } else {
+        (None, None)
+    };
     let (added_by, added_by_name, _) = local_peer_identity(&state).await;
 
+    let has_cover = cover_hash.is_some();
+    let lookup_artist = probed.artist.clone();
+    let lookup_title = probed.title.clone();
+    let lookup_album = probed.album.clone();
+
     let track = Track {
-        id: Uuid::new_v4(),
+        id: track_id,
         title: probed.title,
         artist: probed.artist,
         duration_ms: probed.duration_ms,
         source: TrackSource::LocalFile,
         quality: probed.quality,
         cover_url: None,
+        cover_hash,
+        cover_ext,
         blob_hash,
         file_ext: probed.file_ext,
         added_by,
         added_by_name,
     };
 
-    enqueue_and_broadcast_track(track, file_path, &app, &state).await;
+    enqueue_and_broadcast_track(track, file_path.clone(), &app, &state).await?;
+
+    if !has_cover && state.storage.load_settings().online_cover_lookup {
+        if let Some(query) = build_lookup_query(
+            Some(&lookup_artist),
+            Some(&lookup_title),
+            lookup_album.as_deref(),
+            Some(&file_path),
+        ) {
+            let expected_topic = state.p2p.lock().await.topic_id();
+            spawn_online_cover_lookup(app.clone(), track_id, query, expected_topic);
+        }
+    }
+
     Ok(())
+}
+
+/// Lit une pochette validée depuis le cache confiné pour affichage local côté frontend.
+/// Retourne un buffer vide si aucune pochette locale valide n'est disponible.
+#[tauri::command]
+pub async fn get_track_cover(
+    track_id: String,
+    state: State<'_, AppState>,
+) -> Result<tauri::ipc::Response, String> {
+    let Ok(parsed_id) = Uuid::parse_str(track_id.trim()) else {
+        return Ok(tauri::ipc::Response::new(Vec::<u8>::new()));
+    };
+    let Some(cover_path) = state.track_covers.lock().await.get(&parsed_id).cloned() else {
+        return Ok(tauri::ipc::Response::new(Vec::<u8>::new()));
+    };
+    let covers_dir = state.storage.covers_cache_dir();
+    let bytes = tokio::task::spawn_blocking(move || {
+        read_validated_cover(&covers_dir, &cover_path)
+            .map(|c| c.bytes)
+            .unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default();
+
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]
@@ -803,10 +962,10 @@ pub async fn delete_saved_channel(
     channel_id: String,
     state: State<'_, AppState>,
 ) -> Result<Vec<SavedChannel>, String> {
-    state
-        .storage
-        .delete_channel(&channel_id)
-        .map_err(|e| format!("{e:#}"))
+    state.storage.delete_channel(&channel_id).map_err(|e| {
+        tracing::error!("Suppression du salon échouée: {e:#}");
+        "Impossible de supprimer le salon.".to_string()
+    })
 }
 
 #[tauri::command]
@@ -819,10 +978,10 @@ pub async fn toggle_favorite(
     track: FavoriteTrack,
     state: State<'_, AppState>,
 ) -> Result<(bool, Vec<FavoriteTrack>), String> {
-    state
-        .storage
-        .toggle_favorite(track)
-        .map_err(|e| format!("{e:#}"))
+    state.storage.toggle_favorite(track).map_err(|e| {
+        tracing::error!("Mise à jour des favoris échouée: {e:#}");
+        "Impossible de mettre à jour les favoris.".to_string()
+    })
 }
 
 #[tauri::command]
@@ -835,10 +994,10 @@ pub async fn update_user_settings(
     settings: UserSettings,
     state: State<'_, AppState>,
 ) -> Result<UserSettings, String> {
-    state
-        .storage
-        .save_settings(&settings)
-        .map_err(|e| format!("{e:#}"))?;
+    state.storage.save_settings(&settings).map_err(|e| {
+        tracing::error!("Enregistrement des réglages échoué: {e:#}");
+        "Impossible d'enregistrer les réglages.".to_string()
+    })?;
 
     // Met à jour immédiatement le gain de normalisation audio si un morceau est actif
     let current_source = state
@@ -864,10 +1023,10 @@ pub async fn start_public_directory(
     state: State<'_, AppState>,
 ) -> Result<Vec<PublicRoomAnnouncement>, String> {
     let settings = state.storage.load_settings();
-    let secret_key = state
-        .storage
-        .load_or_create_secret_key()
-        .map_err(|e| format!("{e:#}"))?;
+    let secret_key = state.storage.load_or_create_secret_key().map_err(|e| {
+        tracing::error!("Impossible de charger l'identité locale: {e:#}");
+        "Impossible d'initialiser le profil local.".to_string()
+    })?;
     let mut dir = state.directory.lock().await;
     dir.start(app, secret_key, settings.privacy_relay_only)
         .await

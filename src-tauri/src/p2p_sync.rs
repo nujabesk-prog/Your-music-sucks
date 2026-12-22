@@ -9,7 +9,7 @@ use std::collections::{HashMap, VecDeque};
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use iroh::EndpointId;
 use iroh_gossip::TopicId;
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,16 @@ const TICKET_PREFIX: &str = "vinyl1:";
 const MAX_CLOCK_SAMPLES: usize = 5;
 pub const HEARTBEAT_DRIFT_THRESHOLD_MS: u64 = 100;
 pub const PUBLIC_DIRECTORY_TTL_SECS: u64 = 30;
+/// Nombre maximal de salons publics conservés simultanément dans l'annuaire local.
+pub const MAX_PUBLIC_DIRECTORY_ENTRIES: usize = 200;
+/// Longueur maximale autorisée pour `room_id` et `host_id` dans une annonce publique.
+pub const MAX_DIRECTORY_ID_LEN: usize = 128;
+/// Longueur maximale autorisée pour le nom d'un salon public.
+pub const MAX_DIRECTORY_NAME_LEN: usize = 120;
+/// Longueur maximale autorisée pour le titre du morceau en cours dans l'annuaire public.
+pub const MAX_DIRECTORY_TRACK_TITLE_LEN: usize = 200;
+/// Longueur maximale autorisée pour le ticket d'un salon public.
+pub const MAX_DIRECTORY_TICKET_LEN: usize = 2048;
 
 /// Topic `iroh-gossip` global déterministe pour l'annuaire des salons publics (zéro VPS).
 pub fn public_directory_topic_id() -> TopicId {
@@ -36,6 +46,61 @@ pub struct PublicRoomAnnouncement {
     pub host_id: String,
 }
 
+impl PublicRoomAnnouncement {
+    /// Valide les champs critiques (`room_id`, `host_id`, `ticket`, `name`) et tronque
+    /// proprement les champs d'affichage anormalement longs (`name`, `current_track_title`).
+    /// Retourne `false` si l'annonce doit être rejetée.
+    pub fn sanitize(&mut self) -> bool {
+        let room_id = self.room_id.trim();
+        let host_id = self.host_id.trim();
+        let ticket = self.ticket.trim();
+
+        if room_id.is_empty()
+            || room_id.len() > MAX_DIRECTORY_ID_LEN
+            || room_id.chars().any(|c| c.is_control())
+        {
+            return false;
+        }
+        if host_id.is_empty()
+            || host_id.len() > MAX_DIRECTORY_ID_LEN
+            || host_id.chars().any(|c| c.is_control())
+        {
+            return false;
+        }
+        if ticket.is_empty()
+            || ticket.len() > MAX_DIRECTORY_TICKET_LEN
+            || ticket.chars().any(|c| c.is_control())
+        {
+            return false;
+        }
+
+        let sanitized_name = sanitize_display_text(&self.name, MAX_DIRECTORY_NAME_LEN);
+        if sanitized_name.is_empty() {
+            return false;
+        }
+
+        self.room_id = room_id.to_string();
+        self.host_id = host_id.to_string();
+        self.ticket = ticket.to_string();
+        self.name = sanitized_name;
+        self.current_track_title = self
+            .current_track_title
+            .as_deref()
+            .map(|title| sanitize_display_text(title, MAX_DIRECTORY_TRACK_TITLE_LEN))
+            .filter(|title| !title.is_empty());
+
+        true
+    }
+}
+
+fn sanitize_display_text(raw: &str, max_chars: usize) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(max_chars)
+        .collect()
+}
+
 /// Cache mémoire des salons publics en direct avec expiration automatique après 30 secondes.
 #[derive(Debug, Default)]
 pub struct PublicDirectoryCache {
@@ -47,9 +112,25 @@ impl PublicDirectoryCache {
         Self::default()
     }
 
-    pub fn upsert(&mut self, announcement: PublicRoomAnnouncement, now: Instant) {
+    /// Insère ou met à jour une annonce dans le cache borné.
+    ///
+    /// Purge d'abord les salons expirés, met à jour un salon déjà présent même lorsque
+    /// le cache est plein, et ignore les nouveaux salons au-delà de `MAX_PUBLIC_DIRECTORY_ENTRIES`.
+    pub fn upsert(&mut self, mut announcement: PublicRoomAnnouncement, now: Instant) -> bool {
+        self.prune_expired(now);
+        if !announcement.sanitize() {
+            return false;
+        }
+        if let Some(existing) = self.entries.get_mut(&announcement.room_id) {
+            *existing = (announcement, now);
+            return true;
+        }
+        if self.entries.len() >= MAX_PUBLIC_DIRECTORY_ENTRIES {
+            return false;
+        }
         self.entries
             .insert(announcement.room_id.clone(), (announcement, now));
+        true
     }
 
     /// Supprime les salons n'ayant pas émis d'annonce depuis plus de 30 secondes.
@@ -130,13 +211,18 @@ impl RoomTicket {
     }
 
     pub fn host_endpoint_id(&self) -> Result<EndpointId> {
-        EndpointId::from_str(&self.host_id)
-            .map_err(|e| anyhow!("Identifiant d'hôte Iroh invalide dans le ticket: {e}"))
+        EndpointId::from_str(&self.host_id).map_err(|e| {
+            tracing::warn!("Identifiant d'hôte Iroh invalide dans le ticket: {e}");
+            anyhow!("Impossible de joindre l'hôte du salon.")
+        })
     }
 
     /// Encode le ticket en chaîne ASCII compacte (hex préfixé `vinyl1:`).
     pub fn encode(&self) -> Result<String> {
-        let json = serde_json::to_vec(self).context("Sérialisation ticket échouée")?;
+        let json = serde_json::to_vec(self).map_err(|e| {
+            tracing::error!("Sérialisation ticket échouée: {e}");
+            anyhow!("Impossible de générer le ticket du salon.")
+        })?;
         let mut out = String::with_capacity(TICKET_PREFIX.len() + json.len() * 2);
         out.push_str(TICKET_PREFIX);
         for byte in json {
@@ -151,19 +237,21 @@ impl RoomTicket {
         let trimmed = raw.trim();
         let hex_part = trimmed
             .strip_prefix(TICKET_PREFIX)
-            .ok_or_else(|| anyhow!("Format de ticket invalide (préfixe '{TICKET_PREFIX}' attendu)"))?;
+            .ok_or_else(|| anyhow!("Ticket de salon invalide."))?;
         if hex_part.len() % 2 != 0 {
-            return Err(anyhow!("Longueur de ticket invalide"));
+            return Err(anyhow!("Ticket de salon invalide."));
         }
         let mut bytes = Vec::with_capacity(hex_part.len() / 2);
         let raw_bytes = hex_part.as_bytes();
         for pair in raw_bytes.chunks_exact(2) {
-            let s = std::str::from_utf8(pair).map_err(|_| anyhow!("Ticket non-UTF8"))?;
-            let val = u8::from_str_radix(s, 16).map_err(|_| anyhow!("Caractère hex invalide"))?;
+            let s = std::str::from_utf8(pair).map_err(|_| anyhow!("Ticket de salon invalide."))?;
+            let val = u8::from_str_radix(s, 16).map_err(|_| anyhow!("Ticket de salon invalide."))?;
             bytes.push(val);
         }
-        let ticket: Self =
-            serde_json::from_slice(&bytes).context("Contenu JSON du ticket invalide")?;
+        let ticket: Self = serde_json::from_slice(&bytes).map_err(|e| {
+            tracing::warn!("Contenu JSON du ticket invalide: {e}");
+            anyhow!("Ticket de salon invalide.")
+        })?;
         let _ = ticket.host_endpoint_id()?;
         Ok(ticket)
     }
@@ -335,6 +423,125 @@ mod tests {
         let active_35 = cache.active_rooms(t0 + Duration::from_secs(35));
         assert_eq!(active_35.len(), 1);
         assert_eq!(active_35[0].room_id, "r-b");
+    }
+
+    #[test]
+    fn public_directory_cache_enforces_entry_cap_allows_updates_and_frees_after_expiry() {
+        let mut cache = PublicDirectoryCache::new();
+        let t0 = Instant::now();
+
+        for idx in 0..MAX_PUBLIC_DIRECTORY_ENTRIES {
+            let accepted = cache.upsert(
+                PublicRoomAnnouncement {
+                    room_id: format!("room-{idx}"),
+                    name: format!("Salon {idx}"),
+                    current_track_title: None,
+                    peer_count: 1,
+                    ticket: format!("vinyl1:{idx:04x}"),
+                    host_id: format!("host-{idx}"),
+                },
+                t0,
+            );
+            assert!(accepted, "entry {idx} should be accepted");
+        }
+        assert_eq!(cache.active_rooms(t0).len(), MAX_PUBLIC_DIRECTORY_ENTRIES);
+
+        // Un nouveau salon au-delà du plafond est ignoré
+        let rejected = cache.upsert(
+            PublicRoomAnnouncement {
+                room_id: "room-overflow".to_string(),
+                name: "Salon Trop Plein".to_string(),
+                current_track_title: None,
+                peer_count: 10,
+                ticket: "vinyl1:ffff".to_string(),
+                host_id: "host-overflow".to_string(),
+            },
+            t0 + Duration::from_secs(5),
+        );
+        assert!(!rejected);
+        assert_eq!(
+            cache.active_rooms(t0 + Duration::from_secs(5)).len(),
+            MAX_PUBLIC_DIRECTORY_ENTRIES
+        );
+
+        // La mise à jour d'un salon déjà enregistré reste autorisée même quand le cache est plein
+        let updated = cache.upsert(
+            PublicRoomAnnouncement {
+                room_id: "room-0".to_string(),
+                name: "Salon 0 Mis à Jour".to_string(),
+                current_track_title: Some("Nouveau Morceau".to_string()),
+                peer_count: 42,
+                ticket: "vinyl1:0000".to_string(),
+                host_id: "host-0".to_string(),
+            },
+            t0 + Duration::from_secs(15),
+        );
+        assert!(updated);
+        let active_15 = cache.active_rooms(t0 + Duration::from_secs(15));
+        assert_eq!(active_15.len(), MAX_PUBLIC_DIRECTORY_ENTRIES);
+        assert_eq!(active_15[0].room_id, "room-0");
+        assert_eq!(active_15[0].peer_count, 42);
+
+        // Après expiration des 199 autres salons (t0 + 35s), seul room-0 (20s) reste actif
+        // et un nouveau salon peut à nouveau être inséré
+        let accepted_after_expiry = cache.upsert(
+            PublicRoomAnnouncement {
+                room_id: "room-new".to_string(),
+                name: "Salon Libre".to_string(),
+                current_track_title: None,
+                peer_count: 2,
+                ticket: "vinyl1:aaaa".to_string(),
+                host_id: "host-new".to_string(),
+            },
+            t0 + Duration::from_secs(35),
+        );
+        assert!(accepted_after_expiry);
+        let active_35 = cache.active_rooms(t0 + Duration::from_secs(35));
+        assert_eq!(active_35.len(), 2);
+        assert!(active_35.iter().any(|r| r.room_id == "room-0"));
+        assert!(active_35.iter().any(|r| r.room_id == "room-new"));
+    }
+
+    #[test]
+    fn public_directory_cache_truncates_long_display_fields_and_rejects_oversized_ids() {
+        let mut cache = PublicDirectoryCache::new();
+        let t0 = Instant::now();
+
+        let accepted = cache.upsert(
+            PublicRoomAnnouncement {
+                room_id: "r-long".to_string(),
+                name: "A".repeat(MAX_DIRECTORY_NAME_LEN + 50),
+                current_track_title: Some("T".repeat(MAX_DIRECTORY_TRACK_TITLE_LEN + 50)),
+                peer_count: 1,
+                ticket: "vinyl1:aa".to_string(),
+                host_id: "host-a".to_string(),
+            },
+            t0,
+        );
+        assert!(accepted);
+        let rooms = cache.active_rooms(t0);
+        assert_eq!(rooms.len(), 1);
+        assert_eq!(rooms[0].name.chars().count(), MAX_DIRECTORY_NAME_LEN);
+        assert_eq!(
+            rooms[0]
+                .current_track_title
+                .as_ref()
+                .map(|s| s.chars().count()),
+            Some(MAX_DIRECTORY_TRACK_TITLE_LEN)
+        );
+
+        let rejected = cache.upsert(
+            PublicRoomAnnouncement {
+                room_id: "x".repeat(MAX_DIRECTORY_ID_LEN + 1),
+                name: "Valid".to_string(),
+                current_track_title: None,
+                peer_count: 1,
+                ticket: "vinyl1:bb".to_string(),
+                host_id: "host-b".to_string(),
+            },
+            t0,
+        );
+        assert!(!rejected);
     }
 
     #[test]

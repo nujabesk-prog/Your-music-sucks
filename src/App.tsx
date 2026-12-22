@@ -72,6 +72,8 @@ function App() {
         s.resetSession();
         s.showToast(reason || "Mot de passe du salon incorrect", "error");
       },
+      onCoverReady: (trackId) =>
+        useRoomStore.getState().markCoverReady(trackId),
       onOsMediaAction: (action) => {
         if (!useRoomStore.getState().inRoom) return;
         if (action === "play") void apiResumePlayback().catch(() => {});

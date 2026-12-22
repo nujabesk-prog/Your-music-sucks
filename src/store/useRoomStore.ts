@@ -42,6 +42,7 @@ interface RoomStoreState {
   toast: ToastMessage | null;
   positionAnchorMs: number;
   positionSyncedAt: number;
+  coverReadyVersions: Record<string, number>;
 
   applyRoomState: (state: RoomState) => void;
   setTicket: (ticket: string | null) => void;
@@ -61,6 +62,7 @@ interface RoomStoreState {
   setSettingsOpen: (open: boolean) => void;
   showToast: (text: string, tone?: "info" | "success" | "error") => void;
   clearToast: () => void;
+  markCoverReady: (trackId: string) => void;
   resetSession: () => void;
 }
 
@@ -80,6 +82,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   settings: {
     privacy_relay_only: true,
     audio_normalization: false,
+    online_cover_lookup: false,
     username: null,
   },
   savedChannels: [],
@@ -93,6 +96,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   toast: null,
   positionAnchorMs: 0,
   positionSyncedAt: 0,
+  coverReadyVersions: {},
 
   applyRoomState: (roomState) => {
     const active = roomState.room_name.trim().length > 0;
@@ -171,6 +175,14 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
 
   clearToast: () => set({ toast: null }),
 
+  markCoverReady: (trackId) =>
+    set((prev) => ({
+      coverReadyVersions: {
+        ...prev.coverReadyVersions,
+        [trackId]: (prev.coverReadyVersions[trackId] ?? 0) + 1,
+      },
+    })),
+
   resetSession: () =>
     set({
       inRoom: false,
@@ -182,5 +194,6 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
       isDraggingFile: false,
       positionAnchorMs: 0,
       positionSyncedAt: 0,
+      coverReadyVersions: {},
     }),
 }));

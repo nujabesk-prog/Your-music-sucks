@@ -10,7 +10,8 @@ use iroh::SecretKey;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::room::Track;
+use crate::p2p::sanitize_audio_ext;
+use crate::room::{Track, MAX_QUEUE_LEN};
 
 const SECRET_KEY_FILE: &str = "iroh_secret_key.bin";
 const CHANNELS_FILE: &str = "channels.json";
@@ -18,6 +19,8 @@ const FAVORITES_FILE: &str = "favorites.json";
 const SETTINGS_FILE: &str = "settings.json";
 /// Limite du cache disque LRU `iroh-blobs` / médias : 2 Go.
 pub const BLOB_CACHE_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Limite du cache disque LRU des pochettes validées : 100 Mo.
+pub const COVER_CACHE_MAX_BYTES: u64 = 100 * 1024 * 1024;
 
 /// Statistiques retournées après une passe de nettoyage LRU du cache disque.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -98,6 +101,9 @@ pub struct UserSettings {
     /// Normalisation du volume entre sources locales (FLAC/WAV) et flux `yt-dlp`.
     #[serde(default)]
     pub audio_normalization: bool,
+    /// Recherche en ligne asynchrone des pochettes manquantes pour les fichiers locaux.
+    #[serde(default)]
+    pub online_cover_lookup: bool,
     /// Dernier pseudo utilisé dans le Lobby.
     #[serde(default)]
     pub username: Option<String>,
@@ -112,6 +118,7 @@ impl Default for UserSettings {
         Self {
             privacy_relay_only: true,
             audio_normalization: false,
+            online_cover_lookup: false,
             username: None,
         }
     }
@@ -179,12 +186,79 @@ impl StorageManager {
         self.data_dir.join("blobs-cache")
     }
 
+    /// Dossier parent des stores temporaires de session sur disque
+    /// (évite `/tmp` souvent monté en RAM `tmpfs` sous Linux).
+    pub fn blobs_sessions_dir(&self) -> PathBuf {
+        self.data_dir.join("blobs-sessions")
+    }
+
+    /// Dossier dédié au cache temporaire de téléchargement média sous `app_data_dir`.
+    pub fn ytdlp_cache_dir(&self) -> PathBuf {
+        self.data_dir.join("ytdlp-cache")
+    }
+
+    /// Dossier dédié au cache confiné des pochettes validées sous `app_data_dir`.
+    pub fn covers_cache_dir(&self) -> PathBuf {
+        self.data_dir.join("covers-cache")
+    }
+
+    /// Nettoie les fichiers temporaires orphelins du cache média au démarrage.
+    pub fn cleanup_orphaned_ytdlp_cache(&self) -> usize {
+        let dir = self.ytdlp_cache_dir();
+        if !dir.exists() {
+            return 0;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            return 0;
+        };
+        let mut removed = 0usize;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            let ok = if ft.is_dir() {
+                fs::remove_dir_all(&path).is_ok()
+            } else {
+                fs::remove_file(&path).is_ok()
+            };
+            if ok {
+                removed += 1;
+            }
+        }
+        removed
+    }
+
+    /// Nettoie les dossiers temporaires de sessions précédentes restés orphelins.
+    pub fn cleanup_orphaned_blob_sessions(&self) -> usize {
+        let dir = self.blobs_sessions_dir();
+        if !dir.exists() {
+            return 0;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            return 0;
+        };
+        let mut removed = 0usize;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if fs::remove_dir_all(&path).is_ok() {
+                    removed += 1;
+                }
+            } else if path.is_file() {
+                let _ = fs::remove_file(&path);
+            }
+        }
+        removed
+    }
+
     fn ensure_dir(&self) -> Result<()> {
         fs::create_dir_all(&self.data_dir)
             .with_context(|| format!("Impossible de créer {}", self.data_dir.display()))
     }
 
     /// Écriture atomique via fichier temporaire + rename pour éviter toute corruption.
+    /// Sous Unix, crée le fichier temporaire directement en mode `0o600` avant d'y écrire.
     fn write_atomic(&self, path: &Path, bytes: &[u8]) -> Result<()> {
         self.ensure_dir()?;
         let tmp_name = format!(
@@ -195,10 +269,37 @@ impl StorageManager {
             Uuid::new_v4().simple()
         );
         let tmp_path = self.data_dir.join(tmp_name);
-        fs::write(&tmp_path, bytes)
-            .with_context(|| format!("Écriture temporaire échouée: {}", tmp_path.display()))?;
-        fs::rename(&tmp_path, path)
-            .with_context(|| format!("Renommage atomique échoué vers {}", path.display()))?;
+
+        #[cfg(unix)]
+        {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp_path)
+                .with_context(|| format!("Création temporaire échouée: {}", tmp_path.display()))?;
+            if let Err(err) = file.write_all(bytes) {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(err).with_context(|| {
+                    format!("Écriture temporaire échouée: {}", tmp_path.display())
+                });
+            }
+        }
+
+        #[cfg(not(unix))]
+        {
+            fs::write(&tmp_path, bytes)
+                .with_context(|| format!("Écriture temporaire échouée: {}", tmp_path.display()))?;
+        }
+
+        if let Err(err) = fs::rename(&tmp_path, path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err)
+                .with_context(|| format!("Renommage atomique échoué vers {}", path.display()));
+        }
         Ok(())
     }
 
@@ -206,6 +307,9 @@ impl StorageManager {
     pub fn load_or_create_secret_key(&self) -> Result<SecretKey> {
         let path = self.data_dir.join(SECRET_KEY_FILE);
         if path.is_file() {
+            #[cfg(unix)]
+            enforce_secret_key_permissions(&path)?;
+
             let bytes = fs::read(&path)
                 .with_context(|| format!("Lecture clé Iroh échouée: {}", path.display()))?;
             if bytes.len() == 32 {
@@ -223,12 +327,6 @@ impl StorageManager {
         let key = SecretKey::from_bytes(&seed);
 
         self.write_atomic(&path, &key.to_bytes())?;
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
-        }
 
         Ok(key)
     }
@@ -256,6 +354,9 @@ impl StorageManager {
             return Vec::new();
         };
         let mut channels: Vec<SavedChannel> = serde_json::from_str(&raw).unwrap_or_default();
+        for channel in &mut channels {
+            sanitize_saved_queue(&mut channel.saved_queue);
+        }
         channels.sort_by(|a, b| b.last_joined_at.cmp(&a.last_joined_at));
         channels
     }
@@ -321,6 +422,62 @@ impl StorageManager {
     }
 }
 
+/// Resserre les permissions d'un fichier clé existant en `0o600` sous Unix si elles sont trop larges.
+#[cfg(unix)]
+fn enforce_secret_key_permissions(path: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let metadata = fs::metadata(path)
+        .with_context(|| format!("Lecture des permissions échouée: {}", path.display()))?;
+    let current_mode = metadata.permissions().mode() & 0o777;
+    if current_mode & 0o177 != 0 {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+            .map_err(|err| {
+                tracing::error!(
+                    "Impossible de restreindre les permissions de {} (mode {:o}): {err}",
+                    path.display(),
+                    current_mode
+                );
+                err
+            })
+            .with_context(|| {
+                format!(
+                    "Impossible de restreindre les permissions de {}",
+                    path.display()
+                )
+            })?;
+    }
+    Ok(())
+}
+
+/// Borne et sanitise la file sauvegardée d'un salon (`MAX_QUEUE_LEN`, `cover_url`, `file_ext`).
+fn sanitize_saved_queue(queue: &mut Vec<Track>) {
+    let mut sanitized = Vec::with_capacity(queue.len().min(MAX_QUEUE_LEN));
+    for mut track in queue.drain(..) {
+        if sanitized.len() >= MAX_QUEUE_LEN {
+            break;
+        }
+        if let Some(ext) = track.file_ext.as_deref() {
+            match sanitize_audio_ext(ext) {
+                Ok(normalized) => {
+                    track.file_ext = Some(normalized.to_string());
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        "Morceau sauvegardé ignoré (extension audio invalide): {}",
+                        track.id
+                    );
+                    continue;
+                }
+            }
+        }
+        track.sanitize_cover_url();
+        track.sanitize_cover_blob();
+        sanitized.push(track);
+    }
+    *queue = sanitized;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,14 +502,35 @@ mod tests {
         let defaults = storage.load_settings();
         assert!(defaults.privacy_relay_only);
         assert!(!defaults.audio_normalization);
+        assert!(!defaults.online_cover_lookup);
 
         let updated = UserSettings {
             privacy_relay_only: false,
             audio_normalization: true,
+            online_cover_lookup: true,
             username: Some("nomaiden".to_string()),
         };
         storage.save_settings(&updated).expect("save settings");
         assert_eq!(storage.load_settings(), updated);
+        let _ = fs::remove_dir_all(storage.data_dir());
+    }
+
+    #[test]
+    fn settings_legacy_json_without_online_cover_lookup_defaults_to_false() {
+        let storage = temp_storage();
+        fs::create_dir_all(storage.data_dir()).expect("create data dir");
+        let legacy = r#"{
+          "privacy_relay_only": true,
+          "audio_normalization": true,
+          "username": "nomaiden"
+        }"#;
+        fs::write(storage.data_dir().join(SETTINGS_FILE), legacy).expect("write legacy settings");
+
+        let loaded = storage.load_settings();
+        assert!(loaded.privacy_relay_only);
+        assert!(loaded.audio_normalization);
+        assert!(!loaded.online_cover_lookup);
+        assert_eq!(loaded.username.as_deref(), Some("nomaiden"));
         let _ = fs::remove_dir_all(storage.data_dir());
     }
 
@@ -439,5 +617,223 @@ mod tests {
         assert!(f3.exists());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cleanup_orphaned_blob_sessions_removes_leftover_session_dirs() {
+        let storage = temp_storage();
+        let sessions_dir = storage.blobs_sessions_dir();
+        let orphan_a = sessions_dir.join("session-a");
+        let orphan_b = sessions_dir.join("session-b");
+        fs::create_dir_all(&orphan_a).expect("create orphan a");
+        fs::create_dir_all(&orphan_b).expect("create orphan b");
+        fs::write(orphan_a.join("blobs.db"), b"dummy").expect("write dummy");
+
+        let removed = storage.cleanup_orphaned_blob_sessions();
+        assert_eq!(removed, 2);
+        assert!(!orphan_a.exists());
+        assert!(!orphan_b.exists());
+
+        let _ = fs::remove_dir_all(storage.data_dir());
+    }
+
+    #[test]
+    fn ytdlp_cache_dir_lives_under_data_dir_and_cleanup_handles_missing_or_populated_dir() {
+        let custom_data_dir = PathBuf::from("/var/lib/los-rodillos-test-data");
+        let custom_storage = StorageManager::new(custom_data_dir.clone());
+        let cache_dir = custom_storage.ytdlp_cache_dir();
+        assert_eq!(cache_dir, custom_data_dir.join("ytdlp-cache"));
+        assert!(!cache_dir.starts_with(std::env::temp_dir()));
+
+        let storage = temp_storage();
+        // Ne doit pas échouer si le dossier n'existe pas encore
+        assert_eq!(storage.cleanup_orphaned_ytdlp_cache(), 0);
+
+        let ytdlp_dir = storage.ytdlp_cache_dir();
+        fs::create_dir_all(&ytdlp_dir).expect("create ytdlp cache dir");
+        let orphan_file = ytdlp_dir.join("orphan.part");
+        let orphan_sub = ytdlp_dir.join("nested");
+        fs::write(&orphan_file, b"partial").expect("write orphan file");
+        fs::create_dir_all(&orphan_sub).expect("create nested dir");
+        fs::write(orphan_sub.join("tmp.m4a"), b"audio").expect("write nested file");
+
+        let removed = storage.cleanup_orphaned_ytdlp_cache();
+        assert_eq!(removed, 2);
+        assert!(!orphan_file.exists());
+        assert!(!orphan_sub.exists());
+
+        let _ = fs::remove_dir_all(storage.data_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn secret_key_is_created_with_0600_and_tightens_existing_0644_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let storage = temp_storage();
+        let key_path = storage.data_dir().join(SECRET_KEY_FILE);
+
+        let k1 = storage.load_or_create_secret_key().expect("create key");
+        let mode_created = fs::metadata(&key_path)
+            .expect("metadata created")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode_created, 0o600);
+
+        // Élargit artificiellement les permissions à 0o644 puis recharge
+        fs::set_permissions(&key_path, fs::Permissions::from_mode(0o644))
+            .expect("set 0644");
+        let k2 = storage.load_or_create_secret_key().expect("reload key");
+        assert_eq!(k1.public(), k2.public());
+
+        let mode_reloaded = fs::metadata(&key_path)
+            .expect("metadata reloaded")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode_reloaded, 0o600);
+
+        let _ = fs::remove_dir_all(storage.data_dir());
+    }
+
+    #[test]
+    fn load_channels_truncates_saved_queue_and_sanitizes_cover_url_and_file_ext() {
+        use crate::room::{AudioFormat, AudioQuality, TrackSource};
+
+        let storage = temp_storage();
+        let make_track = |idx: usize, cover_url: Option<&str>, file_ext: Option<&str>| Track {
+            id: Uuid::new_v4(),
+            title: format!("Track {idx}"),
+            artist: "Artist".to_string(),
+            duration_ms: 180_000,
+            source: TrackSource::LocalFile,
+            quality: AudioQuality::new(AudioFormat::Flac, Some(44_100), Some(16), None),
+            cover_url: cover_url.map(|s| s.to_string()),
+            cover_hash: None,
+            cover_ext: None,
+            blob_hash: None,
+            file_ext: file_ext.map(|s| s.to_string()),
+            added_by: "peer-1".to_string(),
+            added_by_name: "Alice".to_string(),
+        };
+
+        let mut queue = Vec::new();
+        // Entrée valide avec cover_url autorisée et extension en majuscules
+        queue.push(make_track(
+            0,
+            Some("https://i.ytimg.com/vi/abc/hqdefault.jpg"),
+            Some("FLAC"),
+        ));
+        // Entrée avec cover_url non autorisée -> neutralisée en None
+        queue.push(make_track(
+            1,
+            Some("https://evil.example/tracker.png"),
+            Some("mp3"),
+        ));
+        // Entrée corrompue avec file_ext path traversal -> écartée sans faire échouer le chargement
+        queue.push(make_track(
+            2,
+            Some("https://i.ytimg.com/vi/abc/hqdefault.jpg"),
+            Some("../sh"),
+        ));
+        // Entrée sans file_ext -> conservée
+        queue.push(make_track(3, None, None));
+
+        // Dépasse MAX_QUEUE_LEN
+        for idx in 4..(MAX_QUEUE_LEN + 25) {
+            queue.push(make_track(idx, None, Some("ogg")));
+        }
+
+        let channel = SavedChannel {
+            id: "ch-sanitized".to_string(),
+            name: "Salon Test".to_string(),
+            topic_id: "topic-sanitized".to_string(),
+            ticket: "vinyl1:aa".to_string(),
+            is_host: true,
+            is_public: false,
+            last_joined_at: 1_000,
+            saved_queue: queue,
+        };
+
+        fs::create_dir_all(storage.data_dir()).expect("create data dir");
+        let raw = serde_json::to_vec_pretty(&vec![channel]).expect("serialize channels");
+        fs::write(storage.data_dir().join(CHANNELS_FILE), raw).expect("write channels.json");
+
+        let loaded = storage.load_channels();
+        assert_eq!(loaded.len(), 1);
+        let q = &loaded[0].saved_queue;
+        assert_eq!(q.len(), MAX_QUEUE_LEN);
+
+        // Track 0 : cover_url conservée, file_ext normalisé en minuscules
+        assert_eq!(q[0].title, "Track 0");
+        assert_eq!(
+            q[0].cover_url.as_deref(),
+            Some("https://i.ytimg.com/vi/abc/hqdefault.jpg")
+        );
+        assert_eq!(q[0].file_ext.as_deref(), Some("flac"));
+
+        // Track 1 : cover_url non autorisée neutralisée en None
+        assert_eq!(q[1].title, "Track 1");
+        assert_eq!(q[1].cover_url, None);
+        assert_eq!(q[1].file_ext.as_deref(), Some("mp3"));
+
+        // Track 2 a été écarté, donc q[2] est Track 3
+        assert_eq!(q[2].title, "Track 3");
+        assert_eq!(q[2].file_ext, None);
+
+        let _ = fs::remove_dir_all(storage.data_dir());
+    }
+
+    #[test]
+    fn load_channels_deserializes_legacy_json_without_cover_blob_fields() {
+        let storage = temp_storage();
+        fs::create_dir_all(storage.data_dir()).expect("create data dir");
+
+        let legacy_json = r#"[
+          {
+            "id": "ch-legacy",
+            "name": "Salon Ancien",
+            "topic_id": "topic-legacy",
+            "ticket": "vinyl1:aa",
+            "is_host": true,
+            "is_public": false,
+            "last_joined_at": 1700000000,
+            "saved_queue": [
+              {
+                "id": "11111111-1111-4111-8111-111111111111",
+                "title": "Old Track",
+                "artist": "Old Artist",
+                "duration_ms": 200000,
+                "source": "local_file",
+                "quality": {
+                  "format": "flac",
+                  "sample_rate_hz": 44100,
+                  "bit_depth": 16,
+                  "bitrate_kbps": null,
+                  "is_lossless": true
+                },
+                "cover_url": null,
+                "blob_hash": "abc123",
+                "file_ext": "flac",
+                "added_by": "peer-1",
+                "added_by_name": "Alice"
+              }
+            ]
+          }
+        ]"#;
+
+        fs::write(storage.data_dir().join(CHANNELS_FILE), legacy_json)
+            .expect("write legacy channels.json");
+
+        let loaded = storage.load_channels();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].saved_queue.len(), 1);
+        let track = &loaded[0].saved_queue[0];
+        assert_eq!(track.title, "Old Track");
+        assert_eq!(track.cover_hash, None);
+        assert_eq!(track.cover_ext, None);
+
+        let _ = fs::remove_dir_all(storage.data_dir());
     }
 }

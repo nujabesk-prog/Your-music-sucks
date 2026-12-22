@@ -20,6 +20,17 @@ use crate::p2p::bind_iroh_endpoint;
 use crate::p2p_sync::{public_directory_topic_id, PublicDirectoryCache, PublicRoomAnnouncement};
 
 pub const EVENT_DIRECTORY_ROOMS: &str = "directory:rooms-updated";
+/// Taille maximale autorisée d'un payload brut d'annonce annuaire public (8 Ko).
+pub const MAX_DIRECTORY_PAYLOAD_BYTES: usize = 8 * 1024;
+
+/// Vérifie la taille d'un payload d'annonce annuaire **avant** désérialisation JSON.
+pub fn decode_directory_payload(payload: &[u8]) -> Result<PublicRoomAnnouncement, &'static str> {
+    if payload.len() > MAX_DIRECTORY_PAYLOAD_BYTES {
+        return Err("Payload annuaire public trop volumineux");
+    }
+    serde_json::from_slice::<PublicRoomAnnouncement>(payload)
+        .map_err(|_| "Annonce annuaire public invalide")
+}
 
 /// Gestionnaire de l'écouteur d'annuaire public dans le Lobby.
 #[derive(Default)]
@@ -59,7 +70,10 @@ impl PublicDirectoryListener {
         let topic = gossip
             .subscribe(public_directory_topic_id(), vec![])
             .await
-            .map_err(|e| anyhow::anyhow!("Souscription annuaire public échouée: {e}"))?;
+            .map_err(|e| {
+                tracing::error!("Souscription annuaire public échouée: {e}");
+                anyhow::anyhow!("Impossible de charger la liste des salons publics.")
+            })?;
         let (_sender, mut receiver) = topic.split();
 
         let cache_recv = Arc::clone(&self.cache);
@@ -67,14 +81,23 @@ impl PublicDirectoryListener {
         let recv_task = tauri::async_runtime::spawn(async move {
             while let Some(event_res) = receiver.next().await {
                 if let Ok(Event::Received(msg)) = event_res {
-                    if let Ok(ann) = serde_json::from_slice::<PublicRoomAnnouncement>(&msg.content)
-                    {
-                        let rooms = {
-                            let mut c = cache_recv.lock().await;
-                            c.upsert(ann, Instant::now());
-                            c.active_rooms(Instant::now())
-                        };
-                        let _ = app_recv.emit(EVENT_DIRECTORY_ROOMS, rooms);
+                    match decode_directory_payload(&msg.content) {
+                        Ok(ann) => {
+                            let maybe_rooms = {
+                                let mut c = cache_recv.lock().await;
+                                if c.upsert(ann, Instant::now()) {
+                                    Some(c.active_rooms(Instant::now()))
+                                } else {
+                                    None
+                                }
+                            };
+                            if let Some(rooms) = maybe_rooms {
+                                let _ = app_recv.emit(EVENT_DIRECTORY_ROOMS, rooms);
+                            }
+                        }
+                        Err(reason) => {
+                            tracing::debug!("Message annuaire public ignoré: {reason}");
+                        }
                     }
                 }
             }
@@ -167,4 +190,30 @@ pub fn spawn_public_room_announcer(app: AppHandle) -> JoinHandle<()> {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn directory_payload_above_limit_is_rejected_before_json_parsing() {
+        let oversized = vec![b' '; MAX_DIRECTORY_PAYLOAD_BYTES + 1];
+        assert_eq!(
+            decode_directory_payload(&oversized),
+            Err("Payload annuaire public trop volumineux")
+        );
+
+        let valid = PublicRoomAnnouncement {
+            room_id: "room-1".to_string(),
+            name: "Club Vinyl".to_string(),
+            current_track_title: Some("Track — Artist".to_string()),
+            peer_count: 4,
+            ticket: "vinyl1:abcd".to_string(),
+            host_id: "host-1".to_string(),
+        };
+        let bytes = serde_json::to_vec(&valid).expect("serialize announcement");
+        assert!(bytes.len() <= MAX_DIRECTORY_PAYLOAD_BYTES);
+        assert_eq!(decode_directory_payload(&bytes), Ok(valid));
+    }
 }

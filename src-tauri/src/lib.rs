@@ -1,9 +1,12 @@
 pub mod audio;
 pub mod audio_decode;
 pub mod commands;
+pub mod cover_art;
+pub mod cover_lookup;
 pub mod media_keys;
 pub mod p2p;
 pub mod p2p_directory;
+pub mod p2p_guards;
 pub mod p2p_runtime;
 pub mod p2p_sync;
 pub mod room;
@@ -12,9 +15,12 @@ pub mod ytdlp;
 
 use commands::AppState;
 use media_keys::MediaKeysManager;
-use storage::{enforce_lru_cache_limit, StorageManager, BLOB_CACHE_MAX_BYTES};
+use storage::{
+    enforce_lru_cache_limit, StorageManager, BLOB_CACHE_MAX_BYTES, COVER_CACHE_MAX_BYTES,
+};
 use tauri::Manager;
 use tracing_subscriber::EnvFilter;
+use ytdlp::MediaResolver;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -33,6 +39,18 @@ pub fn run() {
             if let Err(err) = storage.load_or_create_secret_key() {
                 tracing::warn!("Impossible de précharger l'identité Iroh persistante: {err}");
             }
+            let orphaned_sessions = storage.cleanup_orphaned_blob_sessions();
+            if orphaned_sessions > 0 {
+                tracing::info!(
+                    "Sessions temporaires orphelines nettoyées au démarrage : {orphaned_sessions}."
+                );
+            }
+            let orphaned_media_cache = storage.cleanup_orphaned_ytdlp_cache();
+            if orphaned_media_cache > 0 {
+                tracing::info!(
+                    "Fichiers temporaires du cache média nettoyés au démarrage : {orphaned_media_cache}."
+                );
+            }
             if let Ok(stats) =
                 enforce_lru_cache_limit(&storage.blobs_cache_dir(), BLOB_CACHE_MAX_BYTES)
             {
@@ -44,8 +62,20 @@ pub fn run() {
                     );
                 }
             }
+            if let Ok(stats) =
+                enforce_lru_cache_limit(&storage.covers_cache_dir(), COVER_CACHE_MAX_BYTES)
+            {
+                if stats.removed_files > 0 {
+                    tracing::info!(
+                        "Cache LRU pochettes nettoyé au démarrage : {} fichier(s), {} octets libérés.",
+                        stats.removed_files,
+                        stats.freed_bytes
+                    );
+                }
+            }
+            let media = MediaResolver::new(storage.ytdlp_cache_dir());
             let media_keys = MediaKeysManager::init(app.handle());
-            app.manage(AppState::new(storage, media_keys));
+            app.manage(AppState::new(storage, media, media_keys));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -60,6 +90,7 @@ pub fn run() {
             commands::send_chat_message,
             commands::request_play,
             commands::add_local_file,
+            commands::get_track_cover,
             commands::toggle_play_pause,
             commands::pause_playback,
             commands::resume_playback,

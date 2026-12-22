@@ -7,6 +7,7 @@ use std::time::Duration;
 use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig};
 use tauri::{AppHandle, Emitter};
 
+use crate::p2p_guards::sanitize_cover_url;
 use crate::room::{PlaybackStatus, Track};
 
 pub const EVENT_OS_MEDIA_ACTION: &str = "media:os-action";
@@ -85,11 +86,12 @@ impl MediaKeysManager {
         };
 
         if let Some(t) = track {
+            let safe_cover = t.cover_url.as_deref().and_then(sanitize_cover_url);
             let metadata = MediaMetadata {
                 title: Some(&t.title),
                 artist: Some(&t.artist),
                 album: Some("LOS RODILLOS PLAYER"),
-                cover_url: t.cover_url.as_deref(),
+                cover_url: safe_cover.as_deref(),
                 duration: (t.duration_ms > 0).then(|| Duration::from_millis(t.duration_ms)),
             };
             let _ = controls.set_metadata(metadata);

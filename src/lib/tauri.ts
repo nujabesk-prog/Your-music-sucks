@@ -77,6 +77,56 @@ export async function apiAddLocalFile(path: string): Promise<void> {
   return invoke("add_local_file", { path });
 }
 
+function detectImageMime(bytes: Uint8Array): string | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
+export async function apiGetTrackCover(trackId: string): Promise<Blob | null> {
+  try {
+    const buffer = await invoke<ArrayBuffer>("get_track_cover", { trackId });
+    if (!(buffer instanceof ArrayBuffer) || buffer.byteLength === 0) {
+      return null;
+    }
+    const bytes = new Uint8Array(buffer);
+    const mime = detectImageMime(bytes);
+    if (!mime) {
+      return null;
+    }
+    return new Blob([bytes], { type: mime });
+  } catch {
+    return null;
+  }
+}
+
 export async function apiTogglePlayPause(): Promise<void> {
   return invoke("toggle_play_pause");
 }
@@ -184,6 +234,7 @@ export interface BackendEventHandlers {
   onChatMessage: (entry: ChatEntry) => void;
   onDirectoryRooms: (rooms: PublicRoomAnnouncement[]) => void;
   onAuthRejected: (reason: string) => void;
+  onCoverReady?: (trackId: string) => void;
   onOsMediaAction: (action: OsMediaAction) => void;
   onDragEnter: () => void;
   onDragLeave: () => void;
@@ -246,6 +297,12 @@ export function subscribeBackendEvents(
   void register(
     listen<string>("room:auth-rejected", (event) => {
       handlers.onAuthRejected(event.payload);
+    }),
+  );
+
+  void register(
+    listen<string>("track:cover-ready", (event) => {
+      handlers.onCoverReady?.(event.payload);
     }),
   );
 
