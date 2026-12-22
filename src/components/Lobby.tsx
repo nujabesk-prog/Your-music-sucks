@@ -40,7 +40,9 @@ export function Lobby() {
   const setSettingsOpen = useRoomStore((s) => s.setSettingsOpen);
   const showToast = useRoomStore((s) => s.showToast);
 
-  const [username, setUsername] = useState(settings.username || "nomaiden");
+  // `null` tant que rien n'est saisi : les réglages arrivent après le premier affichage.
+  const [typedUsername, setUsername] = useState<string | null>(null);
+  const username = typedUsername ?? (settings.username || "nomaiden");
   const [roomName, setRoomName] = useState("Studio Los Rodillos");
   const [isPublic, setIsPublic] = useState(false);
   const [createPassword, setCreatePassword] = useState("");
@@ -49,12 +51,6 @@ export function Lobby() {
   const [directoryTab, setDirectoryTab] = useState<"public" | "saved">("public");
   const [busyMode, setBusyMode] = useState<"create" | "join" | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (settings.username && !username) {
-      setUsername(settings.username);
-    }
-  }, [settings.username, username]);
 
   // Démarre l'écoute de l'annuaire public Iroh tant qu'on est dans le Lobby
   useEffect(() => {
