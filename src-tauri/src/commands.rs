@@ -10,10 +10,11 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
 use crate::audio::{compute_normalization_gain, probe_audio_metadata, AudioDeviceInfo, AudioManager};
+use crate::audio_decode::verify_audio_content;
 use crate::cover_art::{extract_embedded_cover, read_validated_cover, store_validated_cover};
 use crate::cover_lookup::{build_lookup_query, CoverLookupService};
 use crate::media_keys::MediaKeysManager;
-use crate::p2p::{BlobTransfers, HostOptions, JoinedRoom, P2pManager, P2pStatus};
+use crate::p2p::{sanitize_audio_ext, BlobTransfers, HostOptions, JoinedRoom, P2pManager, P2pStatus};
 use crate::p2p_directory::{PublicDirectoryListener, spawn_public_room_announcer};
 use crate::p2p_guards::{
     sanitize_cover_url_option, PlayRequestRateLimiter, MAX_CONCURRENT_YTDLP_DOWNLOADS,
@@ -719,6 +720,13 @@ pub async fn request_play(
     Ok(())
 }
 
+/// Applique à un fichier local le contrôle que feront les autres membres à la réception :
+/// extension autorisée et contenu réellement audio.
+fn verify_shareable_audio(path: &Path) -> anyhow::Result<()> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    verify_audio_content(path, sanitize_audio_ext(ext)?)
+}
+
 #[tauri::command]
 pub async fn add_local_file(
     path: String,
@@ -738,6 +746,7 @@ pub async fn add_local_file(
     let probe_path = file_path.clone();
     let covers_dir = state.storage.covers_cache_dir();
     let (probed, stored_cover) = tokio::task::spawn_blocking(move || {
+        verify_shareable_audio(&probe_path)?;
         let probed = probe_audio_metadata(&probe_path)?;
         let stored = match extract_embedded_cover(&probe_path) {
             Ok(Some(validated)) => match store_validated_cover(&covers_dir, track_id, &validated) {
@@ -1193,5 +1202,29 @@ mod tests {
         assert!(tracker.is_loaded(second));
         tracker.abandon(second);
         assert!(tracker.begin(second));
+    }
+
+    #[test]
+    fn local_file_must_be_real_audio_with_an_allowed_extension() {
+        let dir = std::env::temp_dir().join(format!("rodillos-add-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("dossier");
+        let check = |name: &str, bytes: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).expect("écriture");
+            verify_shareable_audio(&path).is_ok()
+        };
+        // Trames MP3 silencieuses valides (128 kbit/s, 44,1 kHz).
+        let mut frame = vec![0xFF, 0xFB, 0x90, 0x00];
+        frame.resize(417, 0);
+        let song = frame.repeat(100);
+        // En-têtes de trame plausibles, contenu impossible à décoder.
+        frame[4..].fill(0xFF);
+        let disguised = frame.repeat(100);
+
+        assert!(check("morceau.MP3", &song));
+        assert!(!check("programme.mp3", &disguised));
+        assert!(!check("morceau.exe", &song));
+        assert!(!check("sans_extension", &song));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
