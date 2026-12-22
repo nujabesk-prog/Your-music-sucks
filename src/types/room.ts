@@ -1,0 +1,176 @@
+export type TrackSource =
+  | "local_file"
+  | "you_tube"
+  | "sound_cloud"
+  | "spotify_resolved";
+
+export type AudioFormat =
+  | "flac"
+  | "wav"
+  | "aiff"
+  | "alac"
+  | "mp3"
+  | "ogg_vorbis"
+  | "opus"
+  | "aac"
+  | "unknown";
+
+export interface AudioQuality {
+  format: AudioFormat;
+  sample_rate_hz: number | null;
+  bit_depth: number | null;
+  bitrate_kbps: number | null;
+  is_lossless: boolean;
+}
+
+export interface Track {
+  id: string;
+  title: string;
+  artist: string;
+  duration_ms: number;
+  source: TrackSource;
+  quality: AudioQuality;
+  cover_url: string | null;
+  blob_hash: string | null;
+  file_ext: string | null;
+  added_by: string;
+  added_by_name: string;
+}
+
+export interface PeerInfo {
+  id: string;
+  name: string;
+  is_host: boolean;
+}
+
+export type PlaybackStatus = "idle" | "buffering" | "playing" | "paused";
+
+export interface PlaybackState {
+  status: PlaybackStatus;
+  current_track: Track | null;
+  position_ms: number;
+  host_start_at_ms: number | null;
+  ready_peers: string[];
+}
+
+export interface RoomState {
+  room_name: string;
+  host_id: string;
+  local_peer_id: string;
+  is_host: boolean;
+  peers: Record<string, PeerInfo>;
+  queue: Track[];
+  playback: PlaybackState;
+  skip_vote_track_id: string | null;
+  skip_votes: string[];
+}
+
+export type P2pStatus =
+  | "disconnected"
+  | "connecting"
+  | "connected_direct"
+  | "connected_relay";
+
+export interface AudioDeviceInfo {
+  id: string;
+  name: string;
+  is_default: boolean;
+}
+
+export interface YtDlpStatus {
+  available: boolean;
+  version: string | null;
+}
+
+export type ChatEntryKind =
+  | "user"
+  | "command"
+  | "system"
+  | "track_added"
+  | "vote_skip"
+  | "help_local"
+  | "queue_local"
+  | "np_local";
+
+export interface ChatEntry {
+  id: string;
+  kind: ChatEntryKind;
+  sender_name: string;
+  content: string;
+  meta: string | null;
+}
+
+export interface RoomSessionSnapshot {
+  state: RoomState;
+  ticket: string | null;
+  p2p_status: P2pStatus;
+}
+
+const LOSSLESS_FORMATS = new Set<AudioFormat>(["flac", "wav", "aiff", "alac"]);
+
+const FORMAT_LABELS: Record<AudioFormat, string> = {
+  flac: "FLAC",
+  wav: "WAV",
+  aiff: "AIFF",
+  alac: "ALAC",
+  mp3: "MP3",
+  ogg_vorbis: "OGG",
+  opus: "OPUS",
+  aac: "AAC",
+  unknown: "AUDIO",
+};
+
+export function isTrackLossless(quality: AudioQuality): boolean {
+  return quality.is_lossless && LOSSLESS_FORMATS.has(quality.format);
+}
+
+export function formatQualityBadge(
+  quality: AudioQuality,
+  source: TrackSource,
+): string {
+  if (isTrackLossless(quality)) {
+    let label = `LOSSLESS ${FORMAT_LABELS[quality.format]}`;
+    if (quality.sample_rate_hz) {
+      const sr = quality.sample_rate_hz;
+      label += sr % 1000 === 0 ? ` ${sr / 1000}kHz` : ` ${(sr / 1000).toFixed(1)}kHz`;
+    }
+    return label;
+  }
+
+  switch (source) {
+    case "you_tube":
+      return "YOUTUBE";
+    case "sound_cloud":
+      return "SOUNDCLOUD";
+    case "spotify_resolved":
+      return "SPOTIFY → YT";
+    case "local_file": {
+      let label = FORMAT_LABELS[quality.format];
+      if (quality.bitrate_kbps) {
+        label += ` ${quality.bitrate_kbps}k`;
+      }
+      return label;
+    }
+  }
+}
+
+export function formatSourceLabel(source: TrackSource): string {
+  switch (source) {
+    case "local_file":
+      return "Fichier local (P2P bit-exact)";
+    case "you_tube":
+      return "YouTube";
+    case "sound_cloud":
+      return "SoundCloud";
+    case "spotify_resolved":
+      return "Spotify (résolu via yt-dlp)";
+  }
+}
+
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "0:00";
+  const totalSec = Math.floor(ms / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}

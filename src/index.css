@@ -13,4 +13,65 @@ body,
   padding: 0;
   overflow: hidden;
   background-color: #0B0C10;
+  color: #f4f4f5;
+}
+
+@keyframes vinyl-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.vinyl-disc {
+  background: radial-gradient(
+    circle at center,
+    #14161d 0%,
+    #0e1015 38%,
+    #181b23 40%,
+    #0c0d12 72%,
+    #151821 100%
+  );
+  animation: vinyl-spin 18s linear infinite;
+  will-change: transform;
+}
+
+.vinyl-grooves {
+  background: repeating-radial-gradient(
+    circle at center,
+    rgba(255, 255, 255, 0.03) 0px,
+    rgba(255, 255, 255, 0.03) 1px,
+    transparent 1px,
+    transparent 4px
+  );
+}
+
+.vinyl-sheen {
+  background: conic-gradient(
+    from 35deg,
+    transparent 0deg,
+    rgba(255, 255, 255, 0.07) 35deg,
+    transparent 75deg,
+    transparent 180deg,
+    rgba(255, 255, 255, 0.05) 215deg,
+    transparent 260deg
+  );
+}
+
+/* Scrollbar discrète pour le chat et la file d'attente */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.2);
 }

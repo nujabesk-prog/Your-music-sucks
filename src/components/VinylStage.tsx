@@ -1,0 +1,305 @@
+import { useEffect, useRef } from "react";
+import {
+  Disc3,
+  FolderPlus,
+  Pause,
+  Play,
+  SkipForward,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import {
+  apiAddLocalFile,
+  apiRequestSkip,
+  apiSeekTrack,
+  apiSetVolume,
+  apiTogglePlayPause,
+  openAudioFileDialog,
+} from "../lib/tauri";
+import { useRoomStore } from "../store/useRoomStore";
+import {
+  formatDuration,
+  formatQualityBadge,
+  isTrackLossless,
+} from "../types/room";
+
+export function VinylStage() {
+  const room = useRoomStore((s) => s.room);
+  const volume = useRoomStore((s) => s.volume);
+  const setVolume = useRoomStore((s) => s.setVolume);
+  const showToast = useRoomStore((s) => s.showToast);
+
+  const fillRef = useRef<HTMLDivElement | null>(null);
+  const elapsedRef = useRef<HTMLSpanElement | null>(null);
+  const scrubberRef = useRef<HTMLInputElement | null>(null);
+
+  const playback = room?.playback;
+  const track = playback?.current_track ?? null;
+  const isPlaying = playback?.status === "playing";
+  const isBuffering = playback?.status === "buffering";
+  const durationMs = track?.duration_ms ?? 0;
+
+  // Mise à jour fluide de la barre de progression sans re-render React par milliseconde.
+  useEffect(() => {
+    const syncDom = (posMs: number) => {
+      const clamped = durationMs > 0 ? Math.min(posMs, durationMs) : 0;
+      const pct = durationMs > 0 ? (clamped / durationMs) * 100 : 0;
+      if (fillRef.current) {
+        fillRef.current.style.width = `${pct}%`;
+      }
+      if (scrubberRef.current) {
+        scrubberRef.current.value = String(Math.round(clamped));
+      }
+      if (elapsedRef.current) {
+        elapsedRef.current.textContent = formatDuration(clamped);
+      }
+    };
+
+    const { positionAnchorMs, positionSyncedAt } = useRoomStore.getState();
+    syncDom(positionAnchorMs);
+
+    if (!isPlaying || durationMs <= 0) {
+      return;
+    }
+
+    let rafId = 0;
+    const tick = () => {
+      const elapsed = performance.now() - positionSyncedAt;
+      syncDom(positionAnchorMs + elapsed);
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isPlaying, durationMs, playback?.position_ms, track?.id]);
+
+  const peerCount = room ? Object.keys(room.peers).length : 0;
+  const skipRequired = peerCount > 0 ? Math.floor(peerCount / 2) + 1 : 1;
+  const skipVotes = room?.skip_votes.length ?? 0;
+
+  const badge = track ? formatQualityBadge(track.quality, track.source) : null;
+  const lossless = track ? isTrackLossless(track.quality) : false;
+
+  const handleOpenFiles = async () => {
+    try {
+      const paths = await openAudioFileDialog();
+      if (!paths || paths.length === 0) return;
+      for (const path of paths) {
+        await apiAddLocalFile(path);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(msg, "error");
+    }
+  };
+
+  const handleVolumeChange = (nextVol: number) => {
+    setVolume(nextVol);
+    void apiSetVolume(nextVol);
+  };
+
+  const handleSeek = (nextMs: number) => {
+    if (!track) return;
+    void apiSeekTrack(nextMs);
+  };
+
+  return (
+    <section className="relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-[#0B0C10] px-8 py-7">
+      {/* Ambiance dynamique subtile derrière le vinyle */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        {track?.cover_url ? (
+          <img
+            src={track.cover_url}
+            alt=""
+            aria-hidden="true"
+            className="absolute left-1/2 top-1/2 h-[30rem] w-[30rem] -translate-x-1/2 -translate-y-1/2 scale-125 rounded-full object-cover opacity-20 blur-[110px] saturate-150 transition-opacity duration-700"
+          />
+        ) : (
+          <div className="absolute left-1/2 top-1/2 h-96 w-96 -translate-x-1/2 -translate-y-1/2 rounded-full bg-indigo-500/12 blur-[120px]" />
+        )}
+      </div>
+
+      {/* Haut : statut / bouton ajout rapide */}
+      <div className="relative z-10 flex w-full max-w-xl items-center justify-between">
+        <span className="font-mono text-[11px] uppercase tracking-widest text-zinc-500">
+          {isBuffering
+            ? "Synchronisation / Ready Check…"
+            : isPlaying
+              ? "Lecture synchronisée"
+              : track
+                ? "En pause"
+                : "Platine en attente"}
+        </span>
+
+        <button
+          type="button"
+          onClick={() => void handleOpenFiles()}
+          className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#12141A]/80 px-3 py-1.5 text-xs text-zinc-300 backdrop-blur-md transition hover:border-white/[0.16] hover:text-white"
+        >
+          <FolderPlus className="h-3.5 w-3.5 text-indigo-400" />
+          <span>Ajouter un fichier</span>
+        </button>
+      </div>
+
+      {/* Centre : Disque Vinyle réaliste */}
+      <div className="relative z-10 my-auto flex flex-col items-center">
+        <div className="relative flex h-64 w-64 items-center justify-center sm:h-72 sm:w-72">
+          {/* Ombre portée douce */}
+          <div className="absolute inset-2 rounded-full bg-black/70 blur-2xl" />
+
+          {/* Disque rotatif */}
+          <div
+            className="vinyl-disc relative flex h-full w-full items-center justify-center rounded-full border border-white/[0.08] shadow-2xl"
+            style={{
+              animationPlayState: isPlaying ? "running" : "paused",
+            }}
+          >
+            {/* Sillons concentriques subtils */}
+            <div className="vinyl-grooves absolute inset-1.5 rounded-full" />
+
+            {/* Reflet lumineux spéculaire */}
+            <div className="vinyl-sheen pointer-events-none absolute inset-0 rounded-full" />
+
+            {/* Macaron central (pochette du morceau) */}
+            <div className="relative z-10 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 border-[#0B0C10] bg-[#171A22] shadow-inner sm:h-28 sm:w-28">
+              {track?.cover_url ? (
+                <img
+                  src={track.cover_url}
+                  alt={track.title}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <Disc3 className="h-10 w-10 text-zinc-600" />
+              )}
+              {/* Axe central (spindle) */}
+              <div className="absolute h-3.5 w-3.5 rounded-full border border-white/20 bg-[#0B0C10] shadow" />
+            </div>
+          </div>
+        </div>
+
+        {/* Métadonnées du morceau */}
+        <div className="mt-6 flex max-w-lg flex-col items-center text-center">
+          <h2 className="line-clamp-1 text-xl font-semibold tracking-tight text-white">
+            {track ? track.title : "Aucun morceau en lecture"}
+          </h2>
+          <p className="mt-1 line-clamp-1 text-sm text-zinc-400">
+            {track
+              ? `${track.artist} · ajouté par ${track.added_by_name}`
+              : "Glissez un fichier FLAC/WAV/MP3 ou tapez !play <titre> dans le chat"}
+          </p>
+
+          {badge && (
+            <div className="mt-3 flex items-center gap-2">
+              <span
+                className={`rounded-md border px-2.5 py-0.5 font-mono text-[11px] font-medium tracking-wider ${
+                  lossless
+                    ? "border-amber-400/35 bg-amber-400/10 text-amber-300"
+                    : "border-white/[0.1] bg-white/[0.04] text-zinc-300"
+                }`}
+              >
+                {badge}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Bas : Barre de progression + Contrôles transport & volume */}
+      <div className="relative z-10 w-full max-w-xl space-y-4">
+        {/* Barre de progression fluide (DOM refs, 0 re-render/ms) */}
+        <div className="space-y-1.5">
+          <div className="relative flex h-4 items-center">
+            <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
+              <div
+                ref={fillRef}
+                className="h-full rounded-full bg-indigo-400 transition-[background-color]"
+                style={{ width: "0%" }}
+              />
+            </div>
+            <input
+              ref={scrubberRef}
+              type="range"
+              aria-label="Position de lecture"
+              min={0}
+              max={Math.max(1, durationMs)}
+              defaultValue={0}
+              disabled={!track}
+              onChange={(e) => handleSeek(Number(e.target.value))}
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
+            />
+          </div>
+          <div className="flex items-center justify-between font-mono text-[11px] text-zinc-500">
+            <span ref={elapsedRef}>0:00</span>
+            <span>{formatDuration(durationMs)}</span>
+          </div>
+        </div>
+
+        {/* Boutons Play/Pause, Skip + votes, Volume local */}
+        <div className="flex items-center justify-between gap-4">
+          {/* Volume local */}
+          <div className="flex w-36 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleVolumeChange(volume > 0 ? 0 : 0.85)}
+              className="cursor-pointer text-zinc-400 transition hover:text-white"
+              aria-label={volume === 0 ? "Réactiver le son" : "Couper le son"}
+            >
+              {volume === 0 ? (
+                <VolumeX className="h-4 w-4" />
+              ) : (
+                <Volume2 className="h-4 w-4" />
+              )}
+            </button>
+            <input
+              type="range"
+              aria-label="Volume local"
+              min={0}
+              max={1}
+              step={0.01}
+              value={volume}
+              onChange={(e) => handleVolumeChange(Number(e.target.value))}
+              className="h-1 w-full cursor-pointer accent-indigo-400"
+            />
+          </div>
+
+          {/* Transport central */}
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              disabled={!track}
+              onClick={() => void apiTogglePlayPause()}
+              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-white text-[#0B0C10] shadow-lg transition hover:scale-105 disabled:cursor-not-allowed disabled:opacity-35"
+              aria-label={isPlaying ? "Mettre en pause" : "Lire"}
+            >
+              {isPlaying ? (
+                <Pause className="h-5 w-5 fill-current" />
+              ) : (
+                <Play className="ml-0.5 h-5 w-5 fill-current" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={!track}
+              onClick={() => void apiRequestSkip()}
+              className="flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#12141A] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-white/[0.2] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+              title="Voter pour passer (!skip)"
+            >
+              <SkipForward className="h-4 w-4" />
+              <span>Skip</span>
+              {track && (
+                <span className="rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                  {skipVotes}/{skipRequired}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {/* Équilibreur droite */}
+          <div className="hidden w-36 text-right font-mono text-[11px] text-zinc-500 sm:block">
+            {Math.round(volume * 100)}%
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

@@ -16,7 +16,24 @@ pub fn run() {
     let app_result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![commands::get_backend_health])
+        .invoke_handler(tauri::generate_handler![
+            commands::get_backend_health,
+            commands::get_ytdlp_status,
+            commands::list_audio_devices,
+            commands::select_audio_device,
+            commands::set_volume,
+            commands::create_room,
+            commands::join_room,
+            commands::leave_room,
+            commands::send_chat_message,
+            commands::request_play,
+            commands::add_local_file,
+            commands::toggle_play_pause,
+            commands::pause_playback,
+            commands::resume_playback,
+            commands::request_skip,
+            commands::seek_track,
+        ])
         .run(tauri::generate_context!());
 
     if let Err(err) = app_result {
