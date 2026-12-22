@@ -109,6 +109,9 @@ pub struct UserSettings {
     /// Dossier d'enregistrement choisi par l'utilisateur.
     #[serde(default)]
     pub save_folder: Option<PathBuf>,
+    /// Mode sobre : retire les effets décoratifs de l'interface pour ménager le processeur.
+    #[serde(default)]
+    pub plain_mode: bool,
     /// Dernier pseudo utilisé dans le Lobby.
     #[serde(default)]
     pub username: Option<String>,
@@ -126,6 +129,7 @@ impl Default for UserSettings {
             online_cover_lookup: false,
             keep_tracks: None,
             save_folder: None,
+            plain_mode: false,
             username: None,
         }
     }
@@ -518,6 +522,7 @@ mod tests {
             privacy_relay_only: false,
             audio_normalization: true,
             online_cover_lookup: true,
+            plain_mode: true,
             keep_tracks: Some(true),
             save_folder: Some(PathBuf::from("/home/nomaiden/Musique")),
             username: Some("nomaiden".to_string()),
@@ -542,6 +547,7 @@ mod tests {
         assert!(loaded.privacy_relay_only);
         assert!(loaded.audio_normalization);
         assert!(!loaded.online_cover_lookup);
+        assert!(!loaded.plain_mode);
         assert!(loaded.keep_tracks.is_none());
         assert!(loaded.save_folder.is_none());
         assert_eq!(loaded.username.as_deref(), Some("nomaiden"));

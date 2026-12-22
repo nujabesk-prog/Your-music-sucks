@@ -85,6 +85,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
     online_cover_lookup: false,
     keep_tracks: false,
     save_folder: null,
+    plain_mode: false,
     username: null,
   },
   savedChannels: [],

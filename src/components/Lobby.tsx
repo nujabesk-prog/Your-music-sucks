@@ -173,7 +173,7 @@ export function Lobby() {
 
   return (
     <div className="relative flex h-screen w-screen flex-col items-center overflow-y-auto bg-[#0B0C10] px-6 py-8 text-zinc-100">
-      <div className="pointer-events-none fixed -top-40 left-1/2 h-96 w-[38rem] -translate-x-1/2 rounded-full bg-indigo-500/10 blur-[120px]" />
+      <div className="decor pointer-events-none fixed -top-40 left-1/2 h-96 w-[38rem] -translate-x-1/2 rounded-full bg-indigo-500/10 blur-[120px]" />
 
       <div className="relative z-10 w-full max-w-3xl space-y-5">
         {/* En-tête + bouton réglages */}

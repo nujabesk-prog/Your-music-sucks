@@ -56,6 +56,12 @@ function ToastBanner() {
 function App() {
   const inRoom = useRoomStore((s) => s.inRoom);
   const isDraggingFile = useRoomStore((s) => s.isDraggingFile);
+  const plainMode = useRoomStore((s) => s.settings.plain_mode);
+
+  // Les effets retirés par le mode sobre sont listés dans `index.css`.
+  useEffect(() => {
+    document.documentElement.toggleAttribute("data-plain", plainMode);
+  }, [plainMode]);
 
   // Abonnement unique aux événements backend Tauri + nettoyage garanti au démontage.
   useEffect(() => {

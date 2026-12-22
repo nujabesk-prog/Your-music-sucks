@@ -103,6 +103,8 @@ The app's interface is in French.
 
 Received tracks are deleted when you leave the room, unless you choose to keep them.
 
+On a modest computer, turn on **Mode sobre** (plain mode) in **Réglages** (settings): it removes animations and decorative effects without touching the sound.
+
 | Command | Effect |
 | :--- | :--- |
 | `!play <link or search>` | Adds a track to the queue |

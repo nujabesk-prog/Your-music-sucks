@@ -101,6 +101,8 @@ Puis reprenez à l'étape 3.
 
 Les morceaux reçus sont effacés à la sortie du salon, sauf si vous choisissez de les garder.
 
+Sur un ordinateur modeste, activez **Mode sobre** dans les **Réglages** : il retire les animations et les effets décoratifs, sans toucher au son.
+
 | Commande | Effet |
 | :--- | :--- |
 | `!play <lien ou recherche>` | Ajoute un morceau à la file |

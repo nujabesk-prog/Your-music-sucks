@@ -31,6 +31,7 @@ export function VinylStage() {
   const volume = useRoomStore((s) => s.volume);
   const setVolume = useRoomStore((s) => s.setVolume);
   const showToast = useRoomStore((s) => s.showToast);
+  const plainMode = useRoomStore((s) => s.settings.plain_mode);
 
   const fillRef = useRef<HTMLDivElement | null>(null);
   const elapsedRef = useRef<HTMLSpanElement | null>(null);
@@ -65,6 +66,18 @@ export function VinylStage() {
       return;
     }
 
+    // Mode sobre : une mise à jour à chaque seconde affichée, au lieu d'une par image.
+    if (plainMode) {
+      let timer = 0;
+      const tickSecond = () => {
+        const posMs = positionAnchorMs + performance.now() - positionSyncedAt;
+        syncDom(posMs);
+        timer = window.setTimeout(tickSecond, 1000 - (posMs % 1000));
+      };
+      tickSecond();
+      return () => window.clearTimeout(timer);
+    }
+
     let rafId = 0;
     const tick = () => {
       const elapsed = performance.now() - positionSyncedAt;
@@ -73,7 +86,7 @@ export function VinylStage() {
     };
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isPlaying, durationMs, playback?.position_ms, track?.id]);
+  }, [isPlaying, durationMs, playback?.position_ms, track?.id, plainMode]);
 
   const peerCount = room ? Object.keys(room.peers).length : 0;
   const skipRequired = peerCount > 0 ? Math.floor(peerCount / 2) + 1 : 1;
@@ -109,7 +122,7 @@ export function VinylStage() {
   return (
     <section className="relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-[#0B0C10] px-8 py-7">
       {/* Ambiance dynamique subtile derrière le vinyle */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+      <div className="decor pointer-events-none absolute inset-0 overflow-hidden">
         {safeCoverUrl ? (
           <img
             src={safeCoverUrl}
@@ -149,7 +162,7 @@ export function VinylStage() {
       <div className="relative z-10 my-auto flex flex-col items-center">
         <div className="relative flex h-64 w-64 items-center justify-center sm:h-72 sm:w-72">
           {/* Ombre portée douce */}
-          <div className="absolute inset-2 rounded-full bg-black/70 blur-2xl" />
+          <div className="decor absolute inset-2 rounded-full bg-black/70 blur-2xl" />
 
           {/* Disque rotatif */}
           <div

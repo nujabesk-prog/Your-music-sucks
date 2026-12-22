@@ -1,4 +1,4 @@
-import { Download, Image, Shield, Sliders, Volume2, X } from "lucide-react";
+import { Download, Image, Leaf, Shield, Sliders, Volume2, X } from "lucide-react";
 import { chooseSaveFolder } from "../lib/saveTrack";
 import { apiUpdateUserSettings } from "../lib/tauri";
 import { useRoomStore } from "../store/useRoomStore";
@@ -17,7 +17,8 @@ export function SettingsModal() {
       | "privacy_relay_only"
       | "audio_normalization"
       | "online_cover_lookup"
-      | "keep_tracks",
+      | "keep_tracks"
+      | "plain_mode",
   ) => {
     const next = { ...settings, [key]: !settings[key] };
     setSettings(next);
@@ -36,6 +37,11 @@ export function SettingsModal() {
           saved.audio_normalization
             ? "Normalisation audio activée"
             : "Normalisation audio désactivée",
+          "info",
+        );
+      } else if (key === "plain_mode") {
+        showToast(
+          saved.plain_mode ? "Mode sobre activé" : "Mode sobre désactivé",
           "info",
         );
       } else if (key === "keep_tracks") {
@@ -77,7 +83,7 @@ export function SettingsModal() {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-2xl border border-white/[0.1] bg-[#12141A] p-5 shadow-2xl">
+      <div className="max-h-[calc(100vh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-white/[0.1] bg-[#12141A] p-5 shadow-2xl">
         <div className="mb-4 flex items-center justify-between border-b border-white/[0.08] pb-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
             <Sliders className="h-4 w-4 text-indigo-400" />
@@ -224,6 +230,36 @@ export function SettingsModal() {
               <span
                 className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
                   settings.keep_tracks ? "translate-x-4.5" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Mode sobre */}
+          <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0B0C10] p-3.5">
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-white">
+                <Leaf className="h-4 w-4 text-indigo-400" />
+                <span>Mode sobre</span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-zinc-400">
+                Retire les animations et les effets décoratifs pour ménager le
+                processeur. Le son ne change pas.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.plain_mode}
+              aria-label="Mode sobre"
+              onClick={() => void toggleSetting("plain_mode")}
+              className={`relative mt-0.5 h-5 w-9 shrink-0 cursor-pointer rounded-full transition ${
+                settings.plain_mode ? "bg-indigo-500" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                  settings.plain_mode ? "translate-x-4.5" : "translate-x-1"
                 }`}
               />
             </button>

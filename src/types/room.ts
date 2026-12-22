@@ -76,6 +76,7 @@ export interface UserSettings {
   /** `null` tant que l'utilisateur n'a pas répondu à la question du premier lancement. */
   keep_tracks: boolean | null;
   save_folder: string | null;
+  plain_mode: boolean;
   username: string | null;
 }
 
