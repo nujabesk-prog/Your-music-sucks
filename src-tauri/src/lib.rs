@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod audio_decode;
 pub mod commands;
+pub mod media_keys;
 pub mod p2p;
 pub mod p2p_directory;
 pub mod p2p_runtime;
@@ -10,7 +11,8 @@ pub mod storage;
 pub mod ytdlp;
 
 use commands::AppState;
-use storage::StorageManager;
+use media_keys::MediaKeysManager;
+use storage::{enforce_lru_cache_limit, StorageManager, BLOB_CACHE_MAX_BYTES};
 use tauri::Manager;
 use tracing_subscriber::EnvFilter;
 
@@ -31,7 +33,19 @@ pub fn run() {
             if let Err(err) = storage.load_or_create_secret_key() {
                 tracing::warn!("Impossible de précharger l'identité Iroh persistante: {err}");
             }
-            app.manage(AppState::with_storage(storage));
+            if let Ok(stats) =
+                enforce_lru_cache_limit(&storage.blobs_cache_dir(), BLOB_CACHE_MAX_BYTES)
+            {
+                if stats.removed_files > 0 {
+                    tracing::info!(
+                        "Cache LRU nettoyé au démarrage : {} fichier(s), {} octets libérés.",
+                        stats.removed_files,
+                        stats.freed_bytes
+                    );
+                }
+            }
+            let media_keys = MediaKeysManager::init(app.handle());
+            app.manage(AppState::new(storage, media_keys));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

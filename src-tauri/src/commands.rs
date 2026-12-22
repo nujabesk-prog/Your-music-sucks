@@ -7,12 +7,13 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
-use crate::audio::{probe_audio_metadata, AudioDeviceInfo, AudioManager};
+use crate::audio::{compute_normalization_gain, probe_audio_metadata, AudioDeviceInfo, AudioManager};
+use crate::media_keys::MediaKeysManager;
 use crate::p2p::{P2pManager, P2pStatus};
 use crate::p2p_directory::{spawn_public_room_announcer, PublicDirectoryListener};
 use crate::p2p_runtime::{
-    broadcast_gossip, prepare_track_for_playback, schedule_local_play, spawn_gossip_loop,
-    spawn_guest_clock_sync_loop, spawn_host_heartbeat_loop,
+    broadcast_gossip, prefetch_next_queued_track, prepare_track_for_playback, schedule_local_play,
+    spawn_gossip_loop, spawn_guest_clock_sync_loop, spawn_host_heartbeat_loop,
 };
 use crate::p2p_sync::PublicRoomAnnouncement;
 use crate::room::{
@@ -20,7 +21,8 @@ use crate::room::{
     SkipOutcome, Track, TrackSource,
 };
 use crate::storage::{
-    now_unix_secs, FavoriteTrack, SavedChannel, StorageManager, UserSettings,
+    enforce_lru_cache_limit, now_unix_secs, FavoriteTrack, SavedChannel, StorageManager,
+    UserSettings, BLOB_CACHE_MAX_BYTES,
 };
 use crate::ytdlp::{MediaResolver, YtDlpStatus};
 
@@ -38,6 +40,7 @@ pub struct AppState {
     pub directory: tokio::sync::Mutex<PublicDirectoryListener>,
     pub audio: tokio::sync::Mutex<AudioManager>,
     pub media: MediaResolver,
+    pub media_keys: MediaKeysManager,
     pub storage: StorageManager,
     pub ticket: tokio::sync::Mutex<Option<String>>,
     /// Associe chaque `TrackId` à son chemin local sur disque (local, cache yt-dlp ou blob Iroh).
@@ -45,9 +48,10 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn with_storage(storage: StorageManager) -> Self {
+    pub fn new(storage: StorageManager, media_keys: MediaKeysManager) -> Self {
         Self {
             storage,
+            media_keys,
             ..Self::default()
         }
     }
@@ -157,6 +161,8 @@ async fn enqueue_and_broadcast_track(
 
     if became_active {
         prepare_track_for_playback(app.clone(), track);
+    } else {
+        prefetch_next_queued_track(app.clone());
     }
 }
 
@@ -417,6 +423,7 @@ pub async fn leave_room(app: AppHandle, state: State<'_, AppState>) -> Result<()
     }
 
     state.audio.lock().await.stop();
+    state.media_keys.sync_state(None, PlaybackStatus::Idle, 0);
     state.p2p.lock().await.shutdown().await;
     *state.room.lock().await = RoomManager::new();
     *state.ticket.lock().await = None;
@@ -513,6 +520,7 @@ pub async fn request_play(
         .resolve_and_download(&trimmed)
         .await
         .map_err(|e| format!("{e:#}"))?;
+    let _ = enforce_lru_cache_limit(state.media.cache_dir(), BLOB_CACHE_MAX_BYTES);
 
     let blob_hash = state
         .p2p
@@ -600,6 +608,11 @@ pub async fn pause_playback(app: AppHandle, state: State<'_, AppState>) -> Resul
     };
     if let Some(rs) = updated {
         let _ = app.emit(EVENT_ROOM_STATE, &rs);
+        state.media_keys.sync_state(
+            rs.playback.current_track.as_ref(),
+            rs.playback.status,
+            current_pos,
+        );
         broadcast_gossip(
             &state,
             &GossipMessage::Pause {
@@ -625,6 +638,11 @@ pub async fn resume_playback(app: AppHandle, state: State<'_, AppState>) -> Resu
     };
     if let Some(rs) = updated {
         let _ = app.emit(EVENT_ROOM_STATE, &rs);
+        state.media_keys.sync_state(
+            rs.playback.current_track.as_ref(),
+            rs.playback.status,
+            current_pos,
+        );
         broadcast_gossip(
             &state,
             &GossipMessage::Resume {
@@ -821,6 +839,22 @@ pub async fn update_user_settings(
         .storage
         .save_settings(&settings)
         .map_err(|e| format!("{e:#}"))?;
+
+    // Met à jour immédiatement le gain de normalisation audio si un morceau est actif
+    let current_source = state
+        .room
+        .lock()
+        .await
+        .state()
+        .playback
+        .current_track
+        .as_ref()
+        .map(|t| t.source.clone());
+    if let Some(src) = current_source {
+        let gain = compute_normalization_gain(settings.audio_normalization, &src);
+        state.audio.lock().await.set_normalization_gain(gain);
+    }
+
     Ok(settings)
 }
 

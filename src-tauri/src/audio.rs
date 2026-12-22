@@ -20,6 +20,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::audio_decode::{run_decode_loop, DecodeControl};
 pub use crate::audio_decode::{probe_audio_metadata, ProbedAudioMetadata};
+use crate::room::TrackSource;
+
+/// Calcule le gain de normalisation audio entre fichiers locaux (FLAC/WAV) et flux `yt-dlp`.
+pub const fn compute_normalization_gain(enabled: bool, source: &TrackSource) -> f32 {
+    if !enabled {
+        return 1.0;
+    }
+    match source {
+        // Les fichiers locaux masterisés sont souvent ~3 dB plus forts que les flux YouTube (-14 LUFS)
+        TrackSource::LocalFile => 0.72,
+        TrackSource::YouTube | TrackSource::SoundCloud | TrackSource::SpotifyResolved => 1.0,
+    }
+}
 
 /// Description d'un périphérique de sortie audio (`cpal`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -45,6 +58,7 @@ enum EngineCmd {
 struct SharedAudioAtomics {
     is_playing: AtomicBool,
     volume_bits: AtomicU32,
+    norm_gain_bits: AtomicU32,
     played_frames: AtomicU64,
     sample_rate: AtomicU32,
     stream_failed: AtomicBool,
@@ -56,11 +70,19 @@ impl SharedAudioAtomics {
         Self {
             is_playing: AtomicBool::new(false),
             volume_bits: AtomicU32::new(0.85_f32.to_bits()),
+            norm_gain_bits: AtomicU32::new(1.0_f32.to_bits()),
             played_frames: AtomicU64::new(0),
             sample_rate: AtomicU32::new(48_000),
             stream_failed: AtomicBool::new(false),
             decode_finished: AtomicBool::new(false),
         }
+    }
+
+    #[inline]
+    fn effective_gain(&self) -> f32 {
+        let vol = f32::from_bits(self.volume_bits.load(Ordering::Relaxed)).clamp(0.0, 1.0);
+        let norm = f32::from_bits(self.norm_gain_bits.load(Ordering::Relaxed)).clamp(0.25, 1.5);
+        vol * norm
     }
 }
 
@@ -87,10 +109,10 @@ fn fill_output_f32(
         return;
     }
 
-    let vol = f32::from_bits(atomics.volume_bits.load(Ordering::Relaxed)).clamp(0.0, 1.0);
+    let gain = atomics.effective_gain();
     let read = cons.pop_slice(out);
     for sample in &mut out[..read] {
-        *sample = sanitize_sample(*sample * vol);
+        *sample = sanitize_sample(*sample * gain);
     }
     if read < out.len() {
         out[read..].fill(0.0);
@@ -163,12 +185,11 @@ fn build_cpal_stream(
                         data.fill(0);
                         return;
                     }
-                    let vol = f32::from_bits(cb_atomics.volume_bits.load(Ordering::Relaxed))
-                        .clamp(0.0, 1.0);
+                    let gain = cb_atomics.effective_gain();
                     let mut read = 0usize;
                     for slot in data.iter_mut() {
                         if let Some(s) = cons.try_pop() {
-                            let scaled = sanitize_sample(s * vol);
+                            let scaled = sanitize_sample(s * gain);
                             *slot = (scaled * i16::MAX as f32) as i16;
                             read += 1;
                         } else {
@@ -194,12 +215,11 @@ fn build_cpal_stream(
                         data.fill(u16::MAX / 2);
                         return;
                     }
-                    let vol = f32::from_bits(cb_atomics.volume_bits.load(Ordering::Relaxed))
-                        .clamp(0.0, 1.0);
+                    let gain = cb_atomics.effective_gain();
                     let mut read = 0usize;
                     for slot in data.iter_mut() {
                         if let Some(s) = cons.try_pop() {
-                            let scaled = sanitize_sample(s * vol);
+                            let scaled = sanitize_sample(s * gain);
                             *slot = ((scaled * 0.5 + 0.5) * u16::MAX as f32) as u16;
                             read += 1;
                         } else {
@@ -457,6 +477,17 @@ impl AudioManager {
             .store(clamped.to_bits(), Ordering::Relaxed);
     }
 
+    pub fn set_normalization_gain(&self, gain: f32) {
+        let clamped = if gain.is_finite() {
+            gain.clamp(0.25, 1.5)
+        } else {
+            1.0
+        };
+        self.atomics
+            .norm_gain_bits
+            .store(clamped.to_bits(), Ordering::Relaxed);
+    }
+
     pub fn position_ms(&self) -> u64 {
         let sr = self.atomics.sample_rate.load(Ordering::Relaxed).max(1);
         (self.atomics.played_frames.load(Ordering::Relaxed) * 1000) / u64::from(sr)
@@ -545,6 +576,14 @@ mod tests {
         assert_eq!(sanitize_sample(2.5), 1.0);
         assert_eq!(sanitize_sample(-3.0), -1.0);
         assert!((sanitize_sample(0.42) - 0.42).abs() < 1e-6);
+    }
+
+    #[test]
+    fn normalization_gain_attenuates_local_when_enabled_and_is_unity_when_disabled() {
+        assert_eq!(compute_normalization_gain(false, &TrackSource::LocalFile), 1.0);
+        assert_eq!(compute_normalization_gain(false, &TrackSource::YouTube), 1.0);
+        assert!(compute_normalization_gain(true, &TrackSource::LocalFile) < 1.0);
+        assert_eq!(compute_normalization_gain(true, &TrackSource::YouTube), 1.0);
     }
 
     #[test]

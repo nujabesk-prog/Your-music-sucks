@@ -13,6 +13,7 @@ use iroh_gossip::{Event, GossipReceiver};
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
+use crate::audio::compute_normalization_gain;
 use crate::commands::{
     emit_system_chat, AppState, ChatEntry, ChatEntryKind, EVENT_AUTH_REJECTED,
     EVENT_CHAT_MESSAGE, EVENT_P2P_STATUS, EVENT_ROOM_STATE, EVENT_ROOM_TICKET,
@@ -21,6 +22,7 @@ use crate::p2p::P2pStatus;
 use crate::p2p_directory::spawn_public_room_announcer;
 use crate::p2p_sync::compute_heartbeat_correction;
 use crate::room::{DisconnectOutcome, GossipMessage, PlaybackStatus, RoomManager, RoomState, SkipOutcome, Track};
+use crate::storage::{enforce_lru_cache_limit, BLOB_CACHE_MAX_BYTES};
 
 /// Diffuse un `GossipMessage` via la session Iroh active sans retenir le verrou longtemps.
 pub async fn broadcast_gossip(state: &AppState, msg: &GossipMessage) {
@@ -123,6 +125,65 @@ pub async fn host_maybe_launch_track(app: &AppHandle, track_id: Uuid, force_time
     schedule_local_play(app.clone(), host_start_at_ms, None);
 }
 
+/// Précharge silencieusement en arrière-plan le blob `iroh-blobs` du premier morceau
+/// de la file d'attente (`queue[0]`) pour rendre la transition instantanée.
+pub fn prefetch_next_queued_track(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let next_track = {
+            let room = state.room.lock().await;
+            room.state().queue.front().cloned()
+        };
+        let Some(track) = next_track else {
+            return;
+        };
+        let Some(ref hash_str) = track.blob_hash else {
+            return;
+        };
+
+        let already_cached = state
+            .track_files
+            .lock()
+            .await
+            .get(&track.id)
+            .is_some_and(|p| p.is_file());
+        if already_cached {
+            return;
+        }
+
+        let cache_dir = state.storage.blobs_cache_dir();
+        let ext = track.file_ext.as_deref().unwrap_or("bin");
+        let dest = cache_dir.join(format!("{}.{ext}", track.id));
+
+        let mut providers = Vec::new();
+        if let Ok(ep) = EndpointId::from_str(&track.added_by) {
+            providers.push(ep);
+        }
+        if let Some(host_ep) = state.p2p.lock().await.host_endpoint_id() {
+            if !providers.contains(&host_ep) {
+                providers.push(host_ep);
+            }
+        }
+
+        match state
+            .p2p
+            .lock()
+            .await
+            .download_blob_to_file(hash_str, providers, &dest)
+            .await
+        {
+            Ok(path) => {
+                tracing::debug!("Prefetch terminé pour queue[0] : {}", track.title);
+                state.track_files.lock().await.insert(track.id, path);
+                let _ = enforce_lru_cache_limit(&cache_dir, BLOB_CACHE_MAX_BYTES);
+            }
+            Err(err) => {
+                tracing::debug!("Prefetch queue[0] ignoré ({}): {err}", track.title);
+            }
+        }
+    });
+}
+
 /// Prépare un morceau actif (téléchargement `iroh-blobs` si nécessaire, chargement en pause
 /// dans `AudioManager`, envoi de `ReadyForTrack`, et timeout 5s côté hôte).
 pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
@@ -136,10 +197,9 @@ pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
             Some(p) if p.is_file() => Some(p),
             _ => {
                 if let Some(ref hash_str) = track.blob_hash {
+                    let cache_dir = state.storage.blobs_cache_dir();
                     let ext = track.file_ext.as_deref().unwrap_or("bin");
-                    let dest = std::env::temp_dir()
-                        .join("vinyl-p2p-cache")
-                        .join(format!("{track_id}.{ext}"));
+                    let dest = cache_dir.join(format!("{track_id}.{ext}"));
 
                     let mut providers = Vec::new();
                     if let Ok(ep) = EndpointId::from_str(&track.added_by) {
@@ -160,6 +220,7 @@ pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
                     match res {
                         Ok(path) => {
                             state.track_files.lock().await.insert(track_id, path.clone());
+                            let _ = enforce_lru_cache_limit(&cache_dir, BLOB_CACHE_MAX_BYTES);
                             Some(path)
                         }
                         Err(err) => {
@@ -179,10 +240,22 @@ pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
             }
         };
 
-        // 2. Prépare le décodeur Symphonia en pause
+        // 2. Applique la normalisation audio et prépare le décodeur Symphonia en pause
+        let norm_enabled = state.storage.load_settings().audio_normalization;
+        let norm_gain = compute_normalization_gain(norm_enabled, &track.source);
         if let Some(path) = file_path {
-            state.audio.lock().await.load_file(path, false, 0);
+            let audio = state.audio.lock().await;
+            audio.set_normalization_gain(norm_gain);
+            audio.load_file(path, false, 0);
         }
+
+        // Met à jour MPRIS / SMTC / macOS Now Playing
+        state
+            .media_keys
+            .sync_state(Some(&track), PlaybackStatus::Buffering, 0);
+
+        // Précharge silencieusement le prochain morceau de la queue
+        prefetch_next_queued_track(app.clone());
 
         // 3. Signale `ReadyForTrack`
         let (local_id, is_host) = {
@@ -532,6 +605,8 @@ async fn handle_gossip_message(app: &AppHandle, msg: GossipMessage) {
             );
             if became_active {
                 prepare_track_for_playback(app.clone(), track);
+            } else {
+                prefetch_next_queued_track(app.clone());
             }
         }
 
@@ -648,11 +723,17 @@ async fn handle_gossip_message(app: &AppHandle, msg: GossipMessage) {
                 room.state().clone()
             };
             let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
+            state.media_keys.sync_state(
+                snapshot.playback.current_track.as_ref(),
+                snapshot.playback.status,
+                position_ms,
+            );
             schedule_local_play(
                 app.clone(),
                 host_start_at_ms,
                 (position_ms > 0).then_some(position_ms),
             );
+            prefetch_next_queued_track(app.clone());
         }
 
         GossipMessage::Heartbeat {

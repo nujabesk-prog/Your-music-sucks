@@ -16,6 +16,78 @@ const SECRET_KEY_FILE: &str = "iroh_secret_key.bin";
 const CHANNELS_FILE: &str = "channels.json";
 const FAVORITES_FILE: &str = "favorites.json";
 const SETTINGS_FILE: &str = "settings.json";
+/// Limite du cache disque LRU `iroh-blobs` / médias : 2 Go.
+pub const BLOB_CACHE_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Statistiques retournées après une passe de nettoyage LRU du cache disque.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CachePruneStats {
+    pub removed_files: usize,
+    pub freed_bytes: u64,
+    pub remaining_bytes: u64,
+}
+
+/// Applique une politique LRU sur `cache_dir` : si la taille cumulée dépasse `max_bytes`,
+/// supprime les fichiers les moins récemment utilisés jusqu'à repasser sous la limite.
+pub fn enforce_lru_cache_limit(cache_dir: &Path, max_bytes: u64) -> Result<CachePruneStats> {
+    if !cache_dir.exists() {
+        return Ok(CachePruneStats::default());
+    }
+
+    let mut entries: Vec<(PathBuf, u64, SystemTime)> = Vec::new();
+    let mut total_bytes: u64 = 0;
+
+    let read_dir = fs::read_dir(cache_dir)
+        .with_context(|| format!("Lecture dossier cache LRU échouée: {}", cache_dir.display()))?;
+
+    for item in read_dir.flatten() {
+        let path = item.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Ok(meta) = item.metadata() else {
+            continue;
+        };
+        let len = meta.len();
+        let last_used = meta
+            .accessed()
+            .or_else(|_| meta.modified())
+            .unwrap_or(UNIX_EPOCH);
+        total_bytes = total_bytes.saturating_add(len);
+        entries.push((path, len, last_used));
+    }
+
+    if total_bytes <= max_bytes {
+        return Ok(CachePruneStats {
+            removed_files: 0,
+            freed_bytes: 0,
+            remaining_bytes: total_bytes,
+        });
+    }
+
+    // Trie du plus ancien (LRU) au plus récent
+    entries.sort_by_key(|(_, _, ts)| *ts);
+
+    let mut removed_files = 0usize;
+    let mut freed_bytes = 0u64;
+
+    for (path, len, _) in entries {
+        if total_bytes <= max_bytes {
+            break;
+        }
+        if fs::remove_file(&path).is_ok() {
+            total_bytes = total_bytes.saturating_sub(len);
+            freed_bytes = freed_bytes.saturating_add(len);
+            removed_files += 1;
+        }
+    }
+
+    Ok(CachePruneStats {
+        removed_files,
+        freed_bytes,
+        remaining_bytes: total_bytes,
+    })
+}
 
 /// Réglages persistants de l'utilisateur.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -340,5 +412,32 @@ mod tests {
         assert!(!added_again);
         assert!(list2.is_empty());
         let _ = fs::remove_dir_all(storage.data_dir());
+    }
+
+    #[test]
+    fn lru_cache_prunes_oldest_files_when_exceeding_budget() {
+        let dir = std::env::temp_dir().join(format!("los-rodillos-lru-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).expect("create cache dir");
+
+        let f1 = dir.join("old.bin");
+        let f2 = dir.join("mid.bin");
+        let f3 = dir.join("new.bin");
+
+        fs::write(&f1, vec![1u8; 300]).expect("write f1");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&f2, vec![2u8; 300]).expect("write f2");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&f3, vec![3u8; 300]).expect("write f3");
+
+        // Total = 900 octets, limite = 650 octets -> seul `old.bin` doit être évincé
+        let stats = enforce_lru_cache_limit(&dir, 650).expect("prune lru");
+        assert_eq!(stats.removed_files, 1);
+        assert_eq!(stats.freed_bytes, 300);
+        assert_eq!(stats.remaining_bytes, 600);
+        assert!(!f1.exists());
+        assert!(f2.exists());
+        assert!(f3.exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

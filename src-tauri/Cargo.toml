@@ -38,8 +38,9 @@ iroh-blobs = "0.105"
 bytes = "1"
 futures-lite = "2"
 
-# Native Audio Engine
+# Native Audio Engine & OS Media Keys
 symphonia = { version = "0.5", features = ["all"] }
 rubato = "0.16"
 ringbuf = "0.4"
 cpal = "0.15"
+souvlaki = "0.9"
