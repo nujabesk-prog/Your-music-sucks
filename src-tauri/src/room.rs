@@ -20,6 +20,9 @@ pub type TrackId = Uuid;
 /// Taille maximale autorisée de la file d'attente d'un salon.
 pub const MAX_QUEUE_LEN: usize = 100;
 
+/// Longueur maximale (en caractères) du titre, de l'artiste et du pseudo d'un morceau.
+pub const MAX_TRACK_TEXT_CHARS: usize = 200;
+
 /// Calcule un hash Argon2id avec un sel aléatoire unique pour protéger un salon privé.
 pub fn hash_room_password(password: &str) -> Result<String, String> {
     let salt = SaltString::generate(&mut OsRng);
@@ -164,6 +167,19 @@ pub struct Track {
 }
 
 impl Track {
+    /// Borne les textes affichés, pour qu'une file pleine tienne toujours dans un message Gossip.
+    pub fn clamp_text(&mut self) {
+        for text in [&mut self.title, &mut self.artist, &mut self.added_by_name] {
+            if text.chars().count() > MAX_TRACK_TEXT_CHARS || text.contains(char::is_control) {
+                *text = text
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(MAX_TRACK_TEXT_CHARS)
+                    .collect();
+            }
+        }
+    }
+
     /// Sanitise `cover_url` selon la liste blanche CDN ; remplace toute URL invalide par `None`.
     pub fn sanitize_cover_url(&mut self) {
         self.cover_url = sanitize_cover_url_option(self.cover_url.take());
@@ -319,14 +335,9 @@ pub enum DisconnectOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum GossipMessage {
+    /// Présentation d'un membre déjà admis par l'hôte. Ne transporte jamais de mot de passe.
     PeerHello {
         peer: PeerInfo,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        password: Option<String>,
-    },
-    AuthRejected {
-        target_id: PeerId,
-        reason: String,
     },
     PeerGoodbye {
         peer_id: PeerId,
@@ -390,6 +401,9 @@ pub enum GossipMessage {
         sender_id: PeerId,
         seq: u64,
         client_send_ms: u64,
+        /// Meilleur aller-retour mesuré par l'invité : l'hôte en déduit sa marge de démarrage.
+        #[serde(default)]
+        rtt_ms: Option<u64>,
     },
     ClockPong {
         target_id: PeerId,
@@ -404,8 +418,6 @@ pub enum GossipMessage {
 #[derive(Debug, Default)]
 pub struct RoomManager {
     state: RoomState,
-    /// Hash Argon2id du mot de passe, conservé exclusivement en mémoire côté hôte.
-    password_hash: Option<String>,
 }
 
 impl RoomManager {
@@ -419,7 +431,7 @@ impl RoomManager {
         host_id: PeerId,
         host_name: String,
         is_public: bool,
-        password_hash: Option<String>,
+        requires_password: bool,
     ) -> Self {
         let mut peers = BTreeMap::new();
         peers.insert(
@@ -430,7 +442,6 @@ impl RoomManager {
                 is_host: true,
             },
         );
-        let requires_password = password_hash.is_some();
         Self {
             state: RoomState {
                 room_name,
@@ -445,13 +456,12 @@ impl RoomManager {
                 skip_vote_track_id: None,
                 skip_votes: HashSet::new(),
             },
-            password_hash,
         }
     }
 
     /// Raccourci rétro-compatible pour créer un salon privé sans mot de passe.
     pub fn create_room(room_name: String, host_id: PeerId, host_name: String) -> Self {
-        Self::create_room_with_options(room_name, host_id, host_name, false, None)
+        Self::create_room_with_options(room_name, host_id, host_name, false, false)
     }
 
     /// Initialise un gestionnaire côté invité avant réception du premier `StateSync`.
@@ -462,7 +472,6 @@ impl RoomManager {
                 is_host: false,
                 ..RoomState::default()
             },
-            password_hash: None,
         }
     }
 
@@ -470,28 +479,17 @@ impl RoomManager {
         &self.state
     }
 
-    /// Retourne le hash Argon2id local (disponible uniquement côté hôte).
-    pub fn host_password_hash(&self) -> Option<&str> {
-        self.password_hash.as_deref()
-    }
-
-    /// Vérifie le mot de passe présenté par un pair lors d'un `PeerHello`.
-    pub fn verify_peer_password(&self, provided_password: Option<&str>) -> bool {
-        if !self.state.requires_password {
-            return true;
-        }
-        match (&self.password_hash, provided_password) {
-            (Some(expected_hash), Some(candidate)) => {
-                verify_room_password(expected_hash, candidate)
-            }
-            _ => false,
-        }
-    }
-
     /// Applique un `StateSync` autoritaire reçu de l'hôte tout en préservant l'identité locale.
     pub fn apply_state_sync(&mut self, mut remote: RoomState) {
         let local_id = self.state.local_peer_id.clone();
         remote.is_host = !local_id.is_empty() && remote.host_id == local_id;
+        // L'hôte peut ne pas encore nous connaître : on garde notre propre fiche.
+        if let Some(local_peer) = self.state.peers.get(&local_id) {
+            remote
+                .peers
+                .entry(local_id.clone())
+                .or_insert_with(|| local_peer.clone());
+        }
         remote.local_peer_id = local_id;
         remote.queue.truncate(MAX_QUEUE_LEN);
         if let Some(track) = remote.playback.current_track.as_mut() {
@@ -515,8 +513,23 @@ impl RoomManager {
         self.state.playback.current_track.is_some() && self.state.queue.len() >= MAX_QUEUE_LEN
     }
 
+    /// Passe au suivant uniquement si `finished_id` est toujours le morceau actif.
+    pub fn advance_if_current(&mut self, finished_id: TrackId) -> bool {
+        let is_current = self
+            .state
+            .playback
+            .current_track
+            .as_ref()
+            .is_some_and(|t| t.id == finished_id);
+        if is_current {
+            self.advance_track();
+        }
+        is_current
+    }
+
     /// Ajoute un morceau à la file d'attente (refuse au-delà de `MAX_QUEUE_LEN`).
     pub fn enqueue_track(&mut self, mut track: Track) -> Result<bool, &'static str> {
+        track.clamp_text();
         track.sanitize_cover_url();
         track.sanitize_cover_blob();
         if self.state.playback.current_track.is_none() {

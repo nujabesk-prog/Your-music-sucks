@@ -327,26 +327,6 @@ fn host_failover_elects_lexicographically_smallest_peer_id() {
 }
 
 #[test]
-fn private_room_password_verification_rejects_wrong_or_missing_password() {
-    let pw_hash = hash_room_password("secret-rodillos").expect("argon2id hash should succeed");
-    assert!(pw_hash.starts_with("$argon2id$"));
-
-    let room = RoomManager::create_room_with_options(
-        "Privé".to_string(),
-        "host".to_string(),
-        "Host".to_string(),
-        false,
-        Some(pw_hash),
-    );
-
-    assert!(room.state().requires_password);
-    assert!(room.verify_peer_password(Some("secret-rodillos")));
-    assert!(!room.verify_peer_password(None));
-    assert!(!room.verify_peer_password(Some("mauvais")));
-    assert!(!room.verify_peer_password(Some("")));
-}
-
-#[test]
 fn password_hashing_uses_unique_random_salt_per_room() {
     let hash_a = hash_room_password("same-secret").expect("first hash should succeed");
     let hash_b = hash_room_password("same-secret").expect("second hash should succeed");
@@ -372,7 +352,7 @@ fn state_sync_and_frontend_state_never_serialize_password_or_hash() {
         "host".to_string(),
         "Host".to_string(),
         false,
-        Some(pw_hash.clone()),
+        true,
     );
 
     let frontend_json =
@@ -506,4 +486,52 @@ fn state_sync_and_track_added_carry_cover_blob_id_only_without_raw_image_data() 
         .expect("guest track");
     assert_eq!(guest_cur.cover_hash, None);
     assert_eq!(guest_cur.cover_ext, None);
+}
+
+#[test]
+fn advance_if_current_ignores_a_track_that_is_no_longer_active() {
+    let mut room = setup_room_with_peers(&["alice"]);
+    let t1 = sample_track("Track 1", "host", AudioFormat::Flac, TrackSource::LocalFile);
+    let t2 = sample_track("Track 2", "host", AudioFormat::Flac, TrackSource::LocalFile);
+    room.enqueue_track(t1.clone()).expect("enqueue t1");
+    room.enqueue_track(t2.clone()).expect("enqueue t2");
+
+    assert!(room.advance_if_current(t1.id));
+    assert_eq!(room.state().playback.current_track.as_ref(), Some(&t2));
+    assert!(!room.advance_if_current(t1.id), "t1 n'est plus actif");
+    assert_eq!(room.state().playback.current_track.as_ref(), Some(&t2));
+
+    assert!(room.advance_if_current(t2.id));
+    assert_eq!(room.state().playback.status, PlaybackStatus::Idle);
+}
+
+#[test]
+fn state_sync_keeps_local_peer_when_host_does_not_know_it_yet() {
+    let host = setup_room_with_peers(&[]);
+    let mut guest = RoomManager::join_room("alice".to_string());
+    guest.upsert_peer(PeerInfo {
+        id: "alice".to_string(),
+        name: "Alice".to_string(),
+        is_host: false,
+    });
+    guest.apply_state_sync(host.state().clone());
+    assert_eq!(guest.state().peers["alice"].name, "Alice");
+    assert!(guest.state().peers.contains_key("host"));
+}
+
+#[test]
+fn track_texts_are_bounded_and_stripped_of_control_chars() {
+    let mut room = setup_room_with_peers(&[]);
+    let mut track = sample_track("x", "host", AudioFormat::Flac, TrackSource::LocalFile);
+    track.title = format!("a\u{0}b{}", "é".repeat(5_000));
+    room.enqueue_track(track).expect("enqueue");
+    let title = &room
+        .state()
+        .playback
+        .current_track
+        .as_ref()
+        .expect("track")
+        .title;
+    assert_eq!(title.chars().count(), MAX_TRACK_TEXT_CHARS);
+    assert!(title.starts_with("abé"));
 }

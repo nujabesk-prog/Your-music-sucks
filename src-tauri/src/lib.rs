@@ -3,6 +3,7 @@ pub mod audio_decode;
 pub mod commands;
 pub mod cover_art;
 pub mod cover_lookup;
+pub mod join_gate;
 pub mod media_keys;
 pub mod p2p;
 pub mod p2p_directory;

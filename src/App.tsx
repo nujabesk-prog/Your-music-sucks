@@ -67,11 +67,6 @@ function App() {
       onChatMessage: (entry) => useRoomStore.getState().appendMessage(entry),
       onDirectoryRooms: (rooms) =>
         useRoomStore.getState().setPublicRooms(rooms),
-      onAuthRejected: (reason) => {
-        const s = useRoomStore.getState();
-        s.resetSession();
-        s.showToast(reason || "Mot de passe du salon incorrect", "error");
-      },
       onCoverReady: (trackId) =>
         useRoomStore.getState().markCoverReady(trackId),
       onOsMediaAction: (action) => {

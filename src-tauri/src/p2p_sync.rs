@@ -325,6 +325,15 @@ impl MonotonicClockSync {
         self.samples.iter().copied().min_by_key(|s| s.rtt_ms)
     }
 
+    pub fn has_samples(&self) -> bool {
+        !self.samples.is_empty()
+    }
+
+    /// Oublie les mesures (changement d'hôte : l'ancienne horloge de référence n'existe plus).
+    pub fn reset_samples(&mut self) {
+        self.samples.clear();
+    }
+
     pub fn estimated_offset_ms(&self) -> i64 {
         self.best_sample().map(|s| s.offset_ms).unwrap_or(0)
     }
@@ -347,6 +356,11 @@ impl MonotonicClockSync {
             Duration::ZERO
         }
     }
+}
+
+/// Position que l'hôte aura atteinte à `host_time_ms`, connaissant le point de départ planifié.
+pub fn position_at_host_time(position_ms: u64, host_start_at_ms: u64, host_time_ms: u64) -> u64 {
+    position_ms.saturating_add(host_time_ms.saturating_sub(host_start_at_ms))
 }
 
 /// Vérifie la dérive lors d'un Heartbeat Sync : retourne `Some(expected_pos_ms)`
@@ -578,5 +592,13 @@ mod tests {
         assert!(fast >= now + 250);
         let slow = clock.compute_scheduled_start_ms(5000);
         assert!(slow <= now + 2_050);
+    }
+
+    #[test]
+    fn position_at_host_time_follows_the_host_clock() {
+        // Départ planifié à t=1000 depuis la position 5000.
+        assert_eq!(position_at_host_time(5_000, 1_000, 900), 5_000);
+        assert_eq!(position_at_host_time(5_000, 1_000, 1_000), 5_000);
+        assert_eq!(position_at_host_time(5_000, 1_000, 4_500), 8_500);
     }
 }

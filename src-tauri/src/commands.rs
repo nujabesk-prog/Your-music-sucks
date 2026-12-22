@@ -1,26 +1,27 @@
 //! Frontière Tauri — Commandes `#[tauri::command]` et émission d'événements backend -> frontend.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
 use crate::audio::{compute_normalization_gain, probe_audio_metadata, AudioDeviceInfo, AudioManager};
 use crate::cover_art::{extract_embedded_cover, read_validated_cover, store_validated_cover};
 use crate::cover_lookup::{build_lookup_query, CoverLookupService};
 use crate::media_keys::MediaKeysManager;
-use crate::p2p::{P2pManager, P2pStatus};
-use crate::p2p_directory::{spawn_public_room_announcer, PublicDirectoryListener};
+use crate::p2p::{BlobTransfers, HostOptions, JoinedRoom, P2pManager, P2pStatus};
+use crate::p2p_directory::{PublicDirectoryListener, spawn_public_room_announcer};
 use crate::p2p_guards::{
     sanitize_cover_url_option, PlayRequestRateLimiter, MAX_CONCURRENT_YTDLP_DOWNLOADS,
 };
 use crate::p2p_runtime::{
-    broadcast_gossip, prefetch_next_queued_track, prepare_track_for_playback, schedule_local_play,
-    spawn_gossip_loop, spawn_guest_clock_sync_loop, spawn_host_heartbeat_loop,
-    spawn_online_cover_lookup,
+    broadcast_gossip, host_now_ms, prefetch_next_queued_track, prepare_track_for_playback,
+    schedule_local_play, spawn_gossip_loop, spawn_guest_clock_sync_loop, spawn_host_heartbeat_loop,
+    spawn_host_track_end_loop, spawn_online_cover_lookup, sync_local_playback,
 };
 use crate::p2p_sync::PublicRoomAnnouncement;
 use crate::room::{
@@ -37,8 +38,49 @@ pub const EVENT_ROOM_STATE: &str = "room:state-updated";
 pub const EVENT_ROOM_TICKET: &str = "room:ticket-updated";
 pub const EVENT_P2P_STATUS: &str = "p2p:status-updated";
 pub const EVENT_CHAT_MESSAGE: &str = "chat:message";
-pub const EVENT_AUTH_REJECTED: &str = "room:auth-rejected";
 pub const EVENT_COVER_READY: &str = "track:cover-ready";
+
+/// Suivi du morceau en préparation ou chargé dans le moteur audio local.
+#[derive(Debug, Default)]
+pub struct PlaybackTracker {
+    /// Morceau en cours de préparation ou déjà prêt.
+    preparing: Option<Uuid>,
+    /// Morceau effectivement chargé dans `AudioManager`.
+    loaded: Option<Uuid>,
+}
+
+impl PlaybackTracker {
+    /// Démarre la préparation de `id`. Retourne `false` si elle est déjà en cours ou terminée.
+    pub fn begin(&mut self, id: Uuid) -> bool {
+        if self.preparing == Some(id) {
+            return false;
+        }
+        self.preparing = Some(id);
+        self.loaded = None;
+        true
+    }
+
+    pub fn is_wanted(&self, id: Uuid) -> bool {
+        self.preparing == Some(id)
+    }
+
+    pub fn mark_loaded(&mut self, id: Uuid) {
+        if self.is_wanted(id) {
+            self.loaded = Some(id);
+        }
+    }
+
+    pub fn is_loaded(&self, id: Uuid) -> bool {
+        self.loaded == Some(id)
+    }
+
+    /// Abandonne `id` (échec) pour qu'une prochaine synchronisation puisse réessayer.
+    pub fn abandon(&mut self, id: Uuid) {
+        if self.is_wanted(id) {
+            *self = Self::default();
+        }
+    }
+}
 
 /// État applicatif partagé injecté dans Tauri (`tauri::State`).
 pub struct AppState {
@@ -46,6 +88,9 @@ pub struct AppState {
     pub p2p: tokio::sync::Mutex<P2pManager>,
     pub directory: tokio::sync::Mutex<PublicDirectoryListener>,
     pub audio: tokio::sync::Mutex<AudioManager>,
+    pub playback: std::sync::Mutex<PlaybackTracker>,
+    /// Incrémenté à chaque pause, arrêt ou nouveau départ : périme les départs planifiés.
+    pub play_epoch: AtomicU64,
     pub media: MediaResolver,
     pub media_keys: MediaKeysManager,
     pub storage: StorageManager,
@@ -75,6 +120,8 @@ impl AppState {
             p2p: tokio::sync::Mutex::default(),
             directory: tokio::sync::Mutex::default(),
             audio: tokio::sync::Mutex::default(),
+            playback: std::sync::Mutex::default(),
+            play_epoch: AtomicU64::new(0),
             media,
             media_keys,
             storage,
@@ -87,6 +134,51 @@ impl AppState {
                 MAX_CONCURRENT_YTDLP_DOWNLOADS,
             )),
             cover_lookup: CoverLookupService::new(),
+        }
+    }
+
+    /// Accès au suivi de lecture (section critique courte, jamais tenue pendant un `await`).
+    pub fn tracker(&self) -> std::sync::MutexGuard<'_, PlaybackTracker> {
+        self.playback
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Annule tout départ planifié et retourne le jeton du nouveau départ éventuel.
+    pub fn next_play_epoch(&self) -> u64 {
+        self.play_epoch.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub fn is_current_epoch(&self, epoch: u64) -> bool {
+        self.play_epoch.load(Ordering::SeqCst) == epoch
+    }
+
+    /// Arrête le son local et oublie le morceau chargé.
+    pub async fn stop_playback(&self) {
+        let audio = self.audio.lock().await;
+        self.next_play_epoch();
+        *self.tracker() = PlaybackTracker::default();
+        audio.stop();
+    }
+
+    /// Accès aux transferts de fichiers sans garder le verrou réseau.
+    pub async fn transfers(&self) -> anyhow::Result<BlobTransfers> {
+        self.p2p
+            .lock()
+            .await
+            .transfers()
+            .ok_or_else(|| anyhow::anyhow!("Aucune session active."))
+    }
+
+    /// Partage un fichier local ; `None` si le partage échoue.
+    pub async fn share_file(&self, path: &Path) -> Option<String> {
+        let transfers = self.transfers().await.ok()?;
+        match transfers.share_file(path).await {
+            Ok(hash) => Some(hash),
+            Err(err) => {
+                tracing::warn!("Partage du fichier échoué: {err:#}");
+                None
+            }
         }
     }
 }
@@ -151,14 +243,12 @@ async fn local_peer_identity(state: &AppState) -> (String, String, bool) {
     (id, name, rs.is_host)
 }
 
-async fn host_scheduled_now_plus(state: &AppState, margin_ms: u64) -> u64 {
-    state
-        .p2p
-        .lock()
+/// Instant futur exprimé sur l'horloge de l'hôte, y compris quand c'est un invité qui commande.
+async fn host_scheduled_now_plus(state: &AppState, is_host: bool, margin_ms: u64) -> u64 {
+    host_now_ms(state, is_host)
         .await
-        .clock()
-        .and_then(|c| c.lock().ok().map(|clk| clk.local_now_ms().saturating_add(margin_ms)))
-        .unwrap_or(margin_ms)
+        .unwrap_or(0)
+        .saturating_add(margin_ms)
 }
 
 async fn enqueue_and_broadcast_track(
@@ -261,9 +351,18 @@ pub async fn create_room(
     let clean_password = password
         .map(|p| p.trim().to_string())
         .filter(|p| !p.is_empty());
-    let requires_password = !is_public && clean_password.is_some();
+    let clean_password = clean_password.filter(|_| !is_public);
+    let requires_password = clean_password.is_some();
+    let password_hash = match clean_password {
+        Some(pw) => Some(
+            tokio::task::spawn_blocking(move || hash_room_password(&pw))
+                .await
+                .map_err(|_| "Impossible de sécuriser le mot de passe du salon.".to_string())??,
+        ),
+        None => None,
+    };
 
-    state.audio.lock().await.stop();
+    state.stop_playback().await;
     state.track_files.lock().await.clear();
     state.track_covers.lock().await.clear();
     state.in_flight_covers.lock().await.clear();
@@ -276,38 +375,37 @@ pub async fn create_room(
     })?;
     let sessions_dir = state.storage.blobs_sessions_dir();
 
-    let (host_id, topic_id, ticket, gossip_rx) = state
+    // État remis à chaque invité admis, lu au moment de son entrée.
+    let snapshot_app = app.clone();
+    let options = HostOptions {
+        room_name: trimmed_room.to_string(),
+        is_public,
+        password_hash,
+        snapshot: Arc::new(move || {
+            let app = snapshot_app.clone();
+            Box::pin(async move { app.state::<AppState>().room.lock().await.state().clone() })
+        }),
+    };
+    // Un ancien salon ne doit pas être présenté pendant l'ouverture du nouveau.
+    *state.room.lock().await = RoomManager::new();
+
+    let (host_id, room_id, ticket, gossip_rx) = state
         .p2p
         .lock()
         .await
         .start_host(
-            trimmed_room,
             secret_key,
             settings.privacy_relay_only,
-            is_public,
-            requires_password,
+            options,
             &sessions_dir,
         )
         .await
         .map_err(|e| format!("{e:#}"))?;
 
-    let password_hash = if requires_password {
-        if let Some(pw) = clean_password {
-            let hashed = tokio::task::spawn_blocking(move || hash_room_password(&pw))
-                .await
-                .map_err(|_| "Impossible de sécuriser le mot de passe du salon.".to_string())??;
-            Some(hashed)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
     let _ = state.storage.upsert_channel(SavedChannel {
-        id: topic_id.to_string(),
+        id: room_id.to_string(),
         name: trimmed_room.to_string(),
-        topic_id: topic_id.to_string(),
+        topic_id: room_id.to_string(),
         ticket: ticket.clone(),
         is_host: true,
         is_public,
@@ -320,7 +418,7 @@ pub async fn create_room(
         host_id.to_string(),
         trimmed_user.to_string(),
         is_public,
-        password_hash,
+        requires_password,
     );
     let snapshot_state = manager.state().clone();
     *state.room.lock().await = manager;
@@ -332,6 +430,7 @@ pub async fn create_room(
         let mut p2p = state.p2p.lock().await;
         p2p.register_task(gossip_task);
         p2p.register_task(hb_task);
+        p2p.register_task(spawn_host_track_end_loop(app.clone()));
         if is_public {
             let ann_task = spawn_public_room_announcer(app.clone());
             p2p.register_task(ann_task);
@@ -377,7 +476,7 @@ pub async fn join_room(
         return Err("Le ticket de salon et le pseudo sont requis.".to_string());
     }
 
-    state.audio.lock().await.stop();
+    state.stop_playback().await;
     state.track_files.lock().await.clear();
     state.track_covers.lock().await.clear();
     state.in_flight_covers.lock().await.clear();
@@ -390,7 +489,11 @@ pub async fn join_room(
     })?;
     let sessions_dir = state.storage.blobs_sessions_dir();
 
-    let (local_id, parsed_ticket, gossip_rx) = state
+    let clean_password = password
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty());
+
+    let joined = state
         .p2p
         .lock()
         .await
@@ -398,15 +501,29 @@ pub async fn join_room(
             trimmed_ticket,
             secret_key,
             settings.privacy_relay_only,
+            clean_password,
             &sessions_dir,
         )
-        .await
-        .map_err(|e| format!("{e:#}"))?;
+        .await;
+    let JoinedRoom {
+        local_id,
+        ticket: parsed_ticket,
+        state: remote_state,
+        receiver: gossip_rx,
+    } = match joined {
+        Ok(joined) => joined,
+        Err(err) => {
+            // L'éventuel salon précédent est déjà fermé : l'interface doit le refléter.
+            *state.room.lock().await = RoomManager::new();
+            *state.ticket.lock().await = None;
+            let _ = app.emit(EVENT_ROOM_STATE, RoomState::default());
+            let _ = app.emit(EVENT_ROOM_TICKET, Option::<String>::None);
+            let _ = app.emit(EVENT_P2P_STATUS, P2pStatus::Disconnected);
+            return Err(format!("{err:#}"));
+        }
+    };
 
     let topic_hex = parsed_ticket.topic_id().to_string();
-    let clean_password = password
-        .map(|p| p.trim().to_string())
-        .filter(|p| !p.is_empty());
 
     let _ = state.storage.upsert_channel(SavedChannel {
         id: topic_hex,
@@ -425,13 +542,8 @@ pub async fn join_room(
         name: trimmed_user.to_string(),
         is_host: false,
     };
-    manager.upsert_peer(local_peer.clone());
-    let mut initial_state = manager.state().clone();
-    initial_state.room_name = parsed_ticket.room_name.clone();
-    initial_state.host_id = parsed_ticket.host_id.clone();
-    initial_state.is_public = parsed_ticket.is_public;
-    initial_state.requires_password = parsed_ticket.requires_password;
-    manager.apply_state_sync(initial_state);
+    manager.upsert_peer(local_peer);
+    manager.apply_state_sync(remote_state);
 
     let snapshot_state = manager.state().clone();
     *state.room.lock().await = manager;
@@ -445,14 +557,8 @@ pub async fn join_room(
         p2p.register_task(clock_task);
     }
 
-    broadcast_gossip(
-        &state,
-        &GossipMessage::PeerHello {
-            peer: local_peer,
-            password: clean_password,
-        },
-    )
-    .await;
+    // La présentation aux autres membres part de la boucle Gossip, une fois réellement connecté.
+    sync_local_playback(&app).await;
 
     let p2p_status = state.p2p.lock().await.status();
     let _ = app.emit(EVENT_ROOM_STATE, &snapshot_state);
@@ -479,7 +585,7 @@ pub async fn leave_room(app: AppHandle, state: State<'_, AppState>) -> Result<()
         broadcast_gossip(&state, &GossipMessage::PeerGoodbye { peer_id: local_id }).await;
     }
 
-    state.audio.lock().await.stop();
+    state.stop_playback().await;
     state.media_keys.sync_state(None, PlaybackStatus::Idle, 0);
     state.p2p.lock().await.shutdown().await;
     *state.room.lock().await = RoomManager::new();
@@ -591,13 +697,7 @@ pub async fn request_play(
         .map_err(|e| format!("{e:#}"))?;
     let _ = enforce_lru_cache_limit(state.media.cache_dir(), BLOB_CACHE_MAX_BYTES);
 
-    let blob_hash = state
-        .p2p
-        .lock()
-        .await
-        .share_file(&resolved.file_path)
-        .await
-        .ok();
+    let blob_hash = state.share_file(&resolved.file_path).await;
 
     let track = Track {
         id: Uuid::new_v4(),
@@ -671,10 +771,14 @@ pub async fn add_local_file(
         "Format audio non reconnu ou fichier illisible.".to_string()
     })?;
 
-    let blob_hash = state.p2p.lock().await.share_file(&file_path).await.ok();
+    let blob_hash = state.share_file(&file_path).await;
     let (cover_hash, cover_ext) = if let Some((cover_path, ext)) = stored_cover {
-        state.track_covers.lock().await.insert(track_id, cover_path.clone());
-        let hash = state.p2p.lock().await.share_file(&cover_path).await.ok();
+        state
+            .track_covers
+            .lock()
+            .await
+            .insert(track_id, cover_path.clone());
+        let hash = state.share_file(&cover_path).await;
         let ext_opt = hash.as_ref().map(|_| ext);
         (hash, ext_opt)
     } else {
@@ -750,16 +854,25 @@ pub async fn toggle_play_pause(app: AppHandle, state: State<'_, AppState>) -> Re
     let status = state.room.lock().await.state().playback.status;
     match status {
         PlaybackStatus::Playing => pause_playback(app, state).await,
-        PlaybackStatus::Paused | PlaybackStatus::Buffering => resume_playback(app, state).await,
-        PlaybackStatus::Idle => Ok(()),
+        PlaybackStatus::Paused => resume_playback(app, state).await,
+        // En préparation : le départ commun est déjà planifié.
+        PlaybackStatus::Buffering | PlaybackStatus::Idle => Ok(()),
     }
 }
 
 #[tauri::command]
 pub async fn pause_playback(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let (requester_id, _, _) = local_peer_identity(&state).await;
-    let current_pos = state.audio.lock().await.position_ms();
-    state.audio.lock().await.pause();
+    let status = state.room.lock().await.state().playback.status;
+    if status != PlaybackStatus::Playing {
+        return Ok(());
+    }
+    state.next_play_epoch();
+    let current_pos = {
+        let audio = state.audio.lock().await;
+        audio.pause();
+        audio.position_ms()
+    };
 
     let updated = {
         let mut room = state.room.lock().await;
@@ -786,9 +899,17 @@ pub async fn pause_playback(app: AppHandle, state: State<'_, AppState>) -> Resul
 
 #[tauri::command]
 pub async fn resume_playback(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let (requester_id, _, _) = local_peer_identity(&state).await;
-    let current_pos = state.audio.lock().await.position_ms();
-    let host_start_at_ms = host_scheduled_now_plus(&state, 250).await;
+    let (requester_id, _, is_host) = local_peer_identity(&state).await;
+    // Position de la pause commune : chacun repart du même point.
+    let current_pos = {
+        let room = state.room.lock().await;
+        let playback = &room.state().playback;
+        if playback.status != PlaybackStatus::Paused {
+            return Ok(());
+        }
+        playback.position_ms
+    };
+    let host_start_at_ms = host_scheduled_now_plus(&state, is_host, 250).await;
 
     let updated = {
         let mut room = state.room.lock().await;
@@ -811,7 +932,7 @@ pub async fn resume_playback(app: AppHandle, state: State<'_, AppState>) -> Resu
             },
         )
         .await;
-        schedule_local_play(app, host_start_at_ms, None);
+        schedule_local_play(app, host_start_at_ms, Some(current_pos));
     }
     Ok(())
 }
@@ -852,7 +973,7 @@ pub async fn request_skip(app: AppHandle, state: State<'_, AppState>) -> Result<
             if let Some(next) = next_track {
                 prepare_track_for_playback(app, next);
             } else {
-                state.audio.lock().await.stop();
+                state.stop_playback().await;
             }
         }
         SkipOutcome::VoteRecorded {
@@ -883,7 +1004,7 @@ pub async fn request_skip(app: AppHandle, state: State<'_, AppState>) -> Result<
             if let Some(next) = next_track {
                 prepare_track_for_playback(app, next);
             } else {
-                state.audio.lock().await.stop();
+                state.stop_playback().await;
             }
         }
         SkipOutcome::AlreadyVoted { votes, required } => {
@@ -906,12 +1027,16 @@ pub async fn seek_track(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let (requester_id, _, _) = local_peer_identity(&state).await;
-    let host_start_at_ms = host_scheduled_now_plus(&state, 200).await;
+    let (requester_id, _, is_host) = local_peer_identity(&state).await;
+    let host_start_at_ms = host_scheduled_now_plus(&state, is_host, 250).await;
 
     let (was_playing, updated) = {
         let mut room = state.room.lock().await;
-        if room.state().playback.current_track.is_some() {
+        // En préparation, un saut mettrait le salon en pause avant le départ commun.
+        if matches!(
+            room.state().playback.status,
+            PlaybackStatus::Playing | PlaybackStatus::Paused
+        ) {
             let is_playing = room.state().playback.status == PlaybackStatus::Playing;
             if is_playing {
                 room.resume(position_ms, host_start_at_ms);
@@ -1023,10 +1148,9 @@ pub async fn start_public_directory(
     state: State<'_, AppState>,
 ) -> Result<Vec<PublicRoomAnnouncement>, String> {
     let settings = state.storage.load_settings();
-    let secret_key = state.storage.load_or_create_secret_key().map_err(|e| {
-        tracing::error!("Impossible de charger l'identité locale: {e:#}");
-        "Impossible d'initialiser le profil local.".to_string()
-    })?;
+    // Identité jetable : l'annuaire reste ouvert pendant l'entrée dans un salon, et deux
+    // connexions simultanées avec la même identité se gêneraient sur le relais.
+    let secret_key = iroh::SecretKey::generate();
     let mut dir = state.directory.lock().await;
     dir.start(app, secret_key, settings.privacy_relay_only)
         .await
@@ -1045,4 +1169,29 @@ pub async fn list_public_rooms(
     state: State<'_, AppState>,
 ) -> Result<Vec<PublicRoomAnnouncement>, String> {
     Ok(state.directory.lock().await.active_rooms().await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playback_tracker_ignores_duplicates_and_stale_downloads() {
+        let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut tracker = PlaybackTracker::default();
+        assert!(tracker.begin(first));
+        assert!(!tracker.begin(first));
+
+        // Le morceau change pendant le téléchargement : le premier ne doit plus être chargé.
+        assert!(tracker.begin(second));
+        tracker.mark_loaded(first);
+        assert!(!tracker.is_loaded(first));
+        tracker.abandon(first);
+        assert!(tracker.is_wanted(second));
+
+        tracker.mark_loaded(second);
+        assert!(tracker.is_loaded(second));
+        tracker.abandon(second);
+        assert!(tracker.begin(second));
+    }
 }

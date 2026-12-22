@@ -155,14 +155,15 @@ pub fn spawn_public_room_announcer(app: AppHandle) -> JoinHandle<()> {
             interval.tick().await;
             let state = app.state::<AppState>();
             let announcement = {
+                // Verrous pris l'un après l'autre, jamais imbriqués (risque d'interblocage).
+                let ticket = state.ticket.lock().await.clone();
+                let room_id = state.p2p.lock().await.room_id();
                 let room = state.room.lock().await;
                 let rs = room.state();
-                let ticket = state.ticket.lock().await.clone();
-                let topic_id = state.p2p.lock().await.topic_id();
 
                 if !rs.is_host || !rs.is_public {
                     None
-                } else if let (Some(ticket), Some(tid)) = (ticket, topic_id) {
+                } else if let (Some(ticket), Some(tid)) = (ticket, room_id) {
                     Some(PublicRoomAnnouncement {
                         room_id: tid.to_string(),
                         name: rs.room_name.clone(),

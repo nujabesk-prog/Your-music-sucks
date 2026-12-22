@@ -233,7 +233,6 @@ export interface BackendEventHandlers {
   onP2pStatus: (status: P2pStatus) => void;
   onChatMessage: (entry: ChatEntry) => void;
   onDirectoryRooms: (rooms: PublicRoomAnnouncement[]) => void;
-  onAuthRejected: (reason: string) => void;
   onCoverReady?: (trackId: string) => void;
   onOsMediaAction: (action: OsMediaAction) => void;
   onDragEnter: () => void;
@@ -291,12 +290,6 @@ export function subscribeBackendEvents(
   void register(
     listen<PublicRoomAnnouncement[]>("directory:rooms-updated", (event) => {
       handlers.onDirectoryRooms(event.payload);
-    }),
-  );
-
-  void register(
-    listen<string>("room:auth-rejected", (event) => {
-      handlers.onAuthRejected(event.payload);
     }),
   );
 

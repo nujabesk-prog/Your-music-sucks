@@ -260,7 +260,7 @@ fn push_interleaved(
         if stop_flag.load(Ordering::Relaxed) {
             return false;
         }
-        while let Ok(cmd) = ctrl_rx.try_recv() {
+        if let Ok(cmd) = ctrl_rx.try_recv() {
             match cmd {
                 DecodeControl::Stop => return false,
                 DecodeControl::Seek { position_ms, seq } => {
