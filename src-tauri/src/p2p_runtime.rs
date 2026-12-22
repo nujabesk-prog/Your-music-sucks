@@ -14,12 +14,13 @@ use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
 use crate::commands::{
-    emit_system_chat, AppState, ChatEntry, ChatEntryKind, EVENT_CHAT_MESSAGE, EVENT_P2P_STATUS,
-    EVENT_ROOM_STATE,
+    emit_system_chat, AppState, ChatEntry, ChatEntryKind, EVENT_AUTH_REJECTED,
+    EVENT_CHAT_MESSAGE, EVENT_P2P_STATUS, EVENT_ROOM_STATE, EVENT_ROOM_TICKET,
 };
 use crate::p2p::P2pStatus;
+use crate::p2p_directory::spawn_public_room_announcer;
 use crate::p2p_sync::compute_heartbeat_correction;
-use crate::room::{DisconnectOutcome, GossipMessage, PlaybackStatus, SkipOutcome, Track};
+use crate::room::{DisconnectOutcome, GossipMessage, PlaybackStatus, RoomManager, RoomState, SkipOutcome, Track};
 
 /// Diffuse un `GossipMessage` via la session Iroh active sans retenir le verrou longtemps.
 pub async fn broadcast_gossip(state: &AppState, msg: &GossipMessage) {
@@ -234,8 +235,12 @@ pub fn spawn_gossip_loop(
                 Event::NeighborUp(peer_id) => {
                     tracing::info!("Voisin P2P connecté: {peer_id}");
                     let state = app.state::<AppState>();
-                    state.p2p.lock().await.set_status(P2pStatus::ConnectedDirect);
-                    let _ = app.emit(EVENT_P2P_STATUS, P2pStatus::ConnectedDirect);
+                    let status = {
+                        let mut p2p = state.p2p.lock().await;
+                        p2p.set_status(P2pStatus::ConnectedDirect);
+                        p2p.status()
+                    };
+                    let _ = app.emit(EVENT_P2P_STATUS, status);
                 }
                 Event::NeighborDown(peer_id) => {
                     handle_disconnect(&app, peer_id.to_string()).await;
@@ -270,15 +275,16 @@ async fn handle_disconnect(app: &AppHandle, peer_id: String) {
         }
     }
 
-    match outcome {
+    let new_host_info = match outcome {
         DisconnectOutcome::UnknownPeer => return,
-        DisconnectOutcome::PeerRemoved { peer, .. } => {
+        DisconnectOutcome::PeerRemoved { peer, new_host, .. } => {
             emit_system_chat(
                 app,
                 ChatEntryKind::System,
                 format!("{} a quitté le salon.", peer.name),
                 None,
             );
+            new_host
         }
         DisconnectOutcome::PeerRemovedAndSkipped {
             peer,
@@ -286,6 +292,7 @@ async fn handle_disconnect(app: &AppHandle, peer_id: String) {
             required,
             skipped_track,
             next_track,
+            new_host,
         } => {
             emit_system_chat(
                 app,
@@ -301,6 +308,29 @@ async fn handle_disconnect(app: &AppHandle, peer_id: String) {
             } else {
                 state.audio.lock().await.stop();
             }
+            new_host
+        }
+    };
+
+    // Host Failover : met à jour le nouvel hôte et démarre les boucles hôte si nous sommes élus.
+    if let Some(elected) = new_host_info {
+        if let Ok(ep_id) = EndpointId::from_str(&elected.id) {
+            state.p2p.lock().await.set_host_endpoint_id(ep_id);
+        }
+        emit_system_chat(
+            app,
+            ChatEntryKind::System,
+            format!("Migration d'hôte : {} reprend le contrôle du salon.", elected.name),
+            None,
+        );
+        if is_host {
+            let hb = spawn_host_heartbeat_loop(app.clone());
+            let mut p2p = state.p2p.lock().await;
+            p2p.register_task(hb);
+            if snapshot.is_public {
+                let ann = spawn_public_room_announcer(app.clone());
+                p2p.register_task(ann);
+            }
         }
     }
 
@@ -314,12 +344,33 @@ async fn handle_gossip_message(app: &AppHandle, msg: GossipMessage) {
     let state = app.state::<AppState>();
 
     match msg {
-        GossipMessage::PeerHello { peer } => {
-            let (is_host, snapshot) = {
+        GossipMessage::PeerHello {
+            peer,
+            password_hash,
+        } => {
+            let (is_host, auth_ok, snapshot) = {
                 let mut room = state.room.lock().await;
-                room.upsert_peer(peer.clone());
-                (room.state().is_host, room.state().clone())
+                let host = room.state().is_host;
+                if host && !room.verify_peer_password(password_hash.as_deref()) {
+                    (true, false, room.state().clone())
+                } else {
+                    room.upsert_peer(peer.clone());
+                    (host, true, room.state().clone())
+                }
             };
+
+            if is_host && !auth_ok {
+                broadcast_gossip(
+                    &state,
+                    &GossipMessage::AuthRejected {
+                        target_id: peer.id,
+                        reason: "Mot de passe du salon privé incorrect.".to_string(),
+                    },
+                )
+                .await;
+                return;
+            }
+
             let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
             emit_system_chat(
                 app,
@@ -330,6 +381,21 @@ async fn handle_gossip_message(app: &AppHandle, msg: GossipMessage) {
             if is_host {
                 broadcast_gossip(&state, &GossipMessage::StateSync { state: snapshot }).await;
             }
+        }
+
+        GossipMessage::AuthRejected { target_id, reason } => {
+            let local_id = state.room.lock().await.state().local_peer_id.clone();
+            if target_id != local_id {
+                return;
+            }
+            state.audio.lock().await.stop();
+            state.p2p.lock().await.shutdown().await;
+            *state.room.lock().await = RoomManager::new();
+            *state.ticket.lock().await = None;
+            let _ = app.emit(EVENT_ROOM_STATE, RoomState::default());
+            let _ = app.emit(EVENT_ROOM_TICKET, Option::<String>::None);
+            let _ = app.emit(EVENT_P2P_STATUS, P2pStatus::Disconnected);
+            let _ = app.emit(EVENT_AUTH_REJECTED, reason);
         }
 
         GossipMessage::PeerGoodbye { peer_id } => {

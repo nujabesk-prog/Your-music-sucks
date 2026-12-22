@@ -9,13 +9,15 @@ use uuid::Uuid;
 
 use crate::audio::{probe_audio_metadata, AudioDeviceInfo, AudioManager};
 use crate::p2p::{P2pManager, P2pStatus};
+use crate::p2p_directory::{spawn_public_room_announcer, PublicDirectoryListener};
 use crate::p2p_runtime::{
     broadcast_gossip, prepare_track_for_playback, schedule_local_play, spawn_gossip_loop,
     spawn_guest_clock_sync_loop, spawn_host_heartbeat_loop,
 };
+use crate::p2p_sync::PublicRoomAnnouncement;
 use crate::room::{
-    GossipMessage, PeerInfo, PlaybackStatus, RoomManager, RoomState, SkipOutcome, Track,
-    TrackSource,
+    hash_room_password, GossipMessage, PeerInfo, PlaybackStatus, RoomManager, RoomState,
+    SkipOutcome, Track, TrackSource,
 };
 use crate::storage::{
     now_unix_secs, FavoriteTrack, SavedChannel, StorageManager, UserSettings,
@@ -26,12 +28,14 @@ pub const EVENT_ROOM_STATE: &str = "room:state-updated";
 pub const EVENT_ROOM_TICKET: &str = "room:ticket-updated";
 pub const EVENT_P2P_STATUS: &str = "p2p:status-updated";
 pub const EVENT_CHAT_MESSAGE: &str = "chat:message";
+pub const EVENT_AUTH_REJECTED: &str = "room:auth-rejected";
 
 /// État applicatif partagé injecté dans Tauri (`tauri::State`).
 #[derive(Default)]
 pub struct AppState {
     pub room: tokio::sync::Mutex<RoomManager>,
     pub p2p: tokio::sync::Mutex<P2pManager>,
+    pub directory: tokio::sync::Mutex<PublicDirectoryListener>,
     pub audio: tokio::sync::Mutex<AudioManager>,
     pub media: MediaResolver,
     pub storage: StorageManager,
@@ -199,6 +203,8 @@ pub async fn set_volume(volume: f32, state: State<'_, AppState>) -> Result<f32, 
 pub async fn create_room(
     room_name: String,
     username: String,
+    is_public: Option<bool>,
+    password: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<RoomSessionSnapshot, String> {
@@ -208,9 +214,16 @@ pub async fn create_room(
         return Err("Le nom du salon et le pseudo sont requis.".to_string());
     }
 
+    let is_public = is_public.unwrap_or(false);
+    let clean_password = password
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty());
+    let requires_password = !is_public && clean_password.is_some();
+
     state.audio.lock().await.stop();
     state.track_files.lock().await.clear();
 
+    let settings = state.storage.load_settings();
     let secret_key = state
         .storage
         .load_or_create_secret_key()
@@ -220,9 +233,21 @@ pub async fn create_room(
         .p2p
         .lock()
         .await
-        .start_host(trimmed_room, secret_key)
+        .start_host(
+            trimmed_room,
+            secret_key,
+            settings.privacy_relay_only,
+            is_public,
+            requires_password,
+        )
         .await
         .map_err(|e| format!("{e:#}"))?;
+
+    let password_hash = if requires_password {
+        clean_password.map(|pw| hash_room_password(&topic_id.to_string(), &pw))
+    } else {
+        None
+    };
 
     let _ = state.storage.upsert_channel(SavedChannel {
         id: topic_id.to_string(),
@@ -230,15 +255,17 @@ pub async fn create_room(
         topic_id: topic_id.to_string(),
         ticket: ticket.clone(),
         is_host: true,
-        is_public: false,
+        is_public,
         last_joined_at: now_unix_secs(),
         saved_queue: Vec::new(),
     });
 
-    let manager = RoomManager::create_room(
+    let manager = RoomManager::create_room_with_options(
         trimmed_room.to_string(),
         host_id.to_string(),
         trimmed_user.to_string(),
+        is_public,
+        password_hash,
     );
     let snapshot_state = manager.state().clone();
     *state.room.lock().await = manager;
@@ -250,16 +277,27 @@ pub async fn create_room(
         let mut p2p = state.p2p.lock().await;
         p2p.register_task(gossip_task);
         p2p.register_task(hb_task);
+        if is_public {
+            let ann_task = spawn_public_room_announcer(app.clone());
+            p2p.register_task(ann_task);
+        }
     }
 
     let p2p_status = state.p2p.lock().await.status();
     let _ = app.emit(EVENT_ROOM_STATE, &snapshot_state);
     let _ = app.emit(EVENT_ROOM_TICKET, Some(ticket.clone()));
     let _ = app.emit(EVENT_P2P_STATUS, p2p_status);
+    let visibility = if is_public {
+        "Public (annuaire Iroh)"
+    } else if requires_password {
+        "Privé (protégé par mot de passe)"
+    } else {
+        "Privé"
+    };
     emit_system_chat(
         &app,
         ChatEntryKind::System,
-        format!("Salon P2P Iroh « {trimmed_room} » ouvert."),
+        format!("Salon « {trimmed_room} » ouvert — {visibility}."),
         Some("Copiez le ticket en haut à gauche pour inviter vos amis.".to_string()),
     );
 
@@ -274,6 +312,7 @@ pub async fn create_room(
 pub async fn join_room(
     ticket: String,
     username: String,
+    password: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<RoomSessionSnapshot, String> {
@@ -286,6 +325,7 @@ pub async fn join_room(
     state.audio.lock().await.stop();
     state.track_files.lock().await.clear();
 
+    let settings = state.storage.load_settings();
     let secret_key = state
         .storage
         .load_or_create_secret_key()
@@ -295,17 +335,23 @@ pub async fn join_room(
         .p2p
         .lock()
         .await
-        .join_with_ticket(trimmed_ticket, secret_key)
+        .join_with_ticket(trimmed_ticket, secret_key, settings.privacy_relay_only)
         .await
         .map_err(|e| format!("{e:#}"))?;
 
+    let topic_hex = parsed_ticket.topic_id().to_string();
+    let password_hash = password
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .map(|pw| hash_room_password(&topic_hex, &pw));
+
     let _ = state.storage.upsert_channel(SavedChannel {
-        id: parsed_ticket.topic_id().to_string(),
+        id: topic_hex,
         name: parsed_ticket.room_name.clone(),
         topic_id: parsed_ticket.topic_id().to_string(),
         ticket: trimmed_ticket.to_string(),
         is_host: false,
-        is_public: false,
+        is_public: parsed_ticket.is_public,
         last_joined_at: now_unix_secs(),
         saved_queue: Vec::new(),
     });
@@ -317,10 +363,11 @@ pub async fn join_room(
         is_host: false,
     };
     manager.upsert_peer(local_peer.clone());
-    // Pré-remplit le nom du salon issu du ticket en attendant le premier StateSync
     let mut initial_state = manager.state().clone();
     initial_state.room_name = parsed_ticket.room_name.clone();
     initial_state.host_id = parsed_ticket.host_id.clone();
+    initial_state.is_public = parsed_ticket.is_public;
+    initial_state.requires_password = parsed_ticket.requires_password;
     manager.apply_state_sync(initial_state);
 
     let snapshot_state = manager.state().clone();
@@ -335,8 +382,14 @@ pub async fn join_room(
         p2p.register_task(clock_task);
     }
 
-    // Annonce notre présence sur le topic Gossip
-    broadcast_gossip(&state, &GossipMessage::PeerHello { peer: local_peer }).await;
+    broadcast_gossip(
+        &state,
+        &GossipMessage::PeerHello {
+            peer: local_peer,
+            password_hash,
+        },
+    )
+    .await;
 
     let p2p_status = state.p2p.lock().await.status();
     let _ = app.emit(EVENT_ROOM_STATE, &snapshot_state);
@@ -769,4 +822,34 @@ pub async fn update_user_settings(
         .save_settings(&settings)
         .map_err(|e| format!("{e:#}"))?;
     Ok(settings)
+}
+
+#[tauri::command]
+pub async fn start_public_directory(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<PublicRoomAnnouncement>, String> {
+    let settings = state.storage.load_settings();
+    let secret_key = state
+        .storage
+        .load_or_create_secret_key()
+        .map_err(|e| format!("{e:#}"))?;
+    let mut dir = state.directory.lock().await;
+    dir.start(app, secret_key, settings.privacy_relay_only)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(dir.active_rooms().await)
+}
+
+#[tauri::command]
+pub async fn stop_public_directory(state: State<'_, AppState>) -> Result<(), String> {
+    state.directory.lock().await.stop().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_public_rooms(
+    state: State<'_, AppState>,
+) -> Result<Vec<PublicRoomAnnouncement>, String> {
+    Ok(state.directory.lock().await.active_rooms().await)
 }

@@ -1,10 +1,11 @@
 //! Primitives pures de synchronisation P2P :
-//! - Codec de tickets de salon (`RoomTicket`)
+//! - Codec de tickets de salon (`RoomTicket`, zéro adresse IP directe)
+//! - Annuaire décentralisé des salons publics (`PublicRoomAnnouncement`, TTL 30 s)
 //! - Estimation d'offset sur horloge monotone (`Instant`, jamais `SystemTime`)
 //! - Démarrage planifié adapté au RTT maximal
 //! - Détection de dérive Heartbeat (> 100 ms)
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
@@ -16,13 +17,82 @@ use serde::{Deserialize, Serialize};
 const TICKET_PREFIX: &str = "vinyl1:";
 const MAX_CLOCK_SAMPLES: usize = 5;
 pub const HEARTBEAT_DRIFT_THRESHOLD_MS: u64 = 100;
+pub const PUBLIC_DIRECTORY_TTL_SECS: u64 = 30;
+
+/// Topic `iroh-gossip` global déterministe pour l'annuaire des salons publics (zéro VPS).
+pub fn public_directory_topic_id() -> TopicId {
+    let hash = iroh_blobs::Hash::new(b"los-rodillos-player-public-directory-v1");
+    TopicId::from_bytes(*hash.as_bytes())
+}
+
+/// Annonce légère diffusée toutes les 10 s par les salons publics sur le topic global.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicRoomAnnouncement {
+    pub room_id: String,
+    pub name: String,
+    pub current_track_title: Option<String>,
+    pub peer_count: usize,
+    pub ticket: String,
+    pub host_id: String,
+}
+
+/// Cache mémoire des salons publics en direct avec expiration automatique après 30 secondes.
+#[derive(Debug, Default)]
+pub struct PublicDirectoryCache {
+    entries: HashMap<String, (PublicRoomAnnouncement, Instant)>,
+}
+
+impl PublicDirectoryCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn upsert(&mut self, announcement: PublicRoomAnnouncement, now: Instant) {
+        self.entries
+            .insert(announcement.room_id.clone(), (announcement, now));
+    }
+
+    /// Supprime les salons n'ayant pas émis d'annonce depuis plus de 30 secondes.
+    /// Retourne `true` si au moins un salon a expiré.
+    pub fn prune_expired(&mut self, now: Instant) -> bool {
+        let ttl = Duration::from_secs(PUBLIC_DIRECTORY_TTL_SECS);
+        let before = self.entries.len();
+        self.entries
+            .retain(|_, (_, last_seen)| now.saturating_duration_since(*last_seen) <= ttl);
+        self.entries.len() != before
+    }
+
+    /// Retourne la liste triée des salons publics actifs.
+    pub fn active_rooms(&mut self, now: Instant) -> Vec<PublicRoomAnnouncement> {
+        self.prune_expired(now);
+        let mut list: Vec<PublicRoomAnnouncement> = self
+            .entries
+            .values()
+            .map(|(ann, _)| ann.clone())
+            .collect();
+        list.sort_by(|a, b| {
+            b.peer_count
+                .cmp(&a.peer_count)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        list
+    }
+}
 
 /// Ticket de salon auto-portant permettant de rejoindre un salon P2P Iroh sans VPS.
+///
+/// Ne contient JAMAIS d'adresse IP directe (`SocketAddr`) afin de protéger la vie privée.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoomTicket {
     pub topic: [u8; 32],
     pub host_id: String,
     pub room_name: String,
+    #[serde(default)]
+    pub is_public: bool,
+    #[serde(default)]
+    pub requires_password: bool,
+    #[serde(default)]
+    pub relay_url: Option<String>,
 }
 
 impl RoomTicket {
@@ -31,6 +101,27 @@ impl RoomTicket {
             topic: *topic.as_bytes(),
             host_id: host_id.to_string(),
             room_name,
+            is_public: false,
+            requires_password: false,
+            relay_url: None,
+        }
+    }
+
+    pub fn with_options(
+        topic: TopicId,
+        host_id: EndpointId,
+        room_name: String,
+        is_public: bool,
+        requires_password: bool,
+        relay_url: Option<String>,
+    ) -> Self {
+        Self {
+            topic: *topic.as_bytes(),
+            host_id: host_id.to_string(),
+            room_name,
+            is_public,
+            requires_password,
+            relay_url,
         }
     }
 
@@ -73,7 +164,6 @@ impl RoomTicket {
         }
         let ticket: Self =
             serde_json::from_slice(&bytes).context("Contenu JSON du ticket invalide")?;
-        // Valide que le host_id est bien parsable comme EndpointId
         let _ = ticket.host_endpoint_id()?;
         Ok(ticket)
     }
@@ -110,7 +200,6 @@ impl MonotonicClockSync {
         }
     }
 
-    /// Temps monotone local en millisecondes depuis le démarrage de la session.
     pub fn local_now_ms(&self) -> u64 {
         self.epoch.elapsed().as_millis() as u64
     }
@@ -121,8 +210,6 @@ impl MonotonicClockSync {
         seq
     }
 
-    /// Enregistre un échange `Ping`/`Pong` (algorithme NTP sur horloges monotones)
-    /// et conserve une fenêtre glissante des 5 derniers échantillons.
     pub fn record_pong(
         &mut self,
         client_send_ms: u64,
@@ -146,30 +233,24 @@ impl MonotonicClockSync {
         sample
     }
 
-    /// Retourne l'échantillon au RTT minimal (filtre le jitter réseau).
     pub fn best_sample(&self) -> Option<ClockSample> {
         self.samples.iter().copied().min_by_key(|s| s.rtt_ms)
     }
 
-    /// Offset estimé (ms) : `host_ms ≈ local_ms + offset_ms`.
     pub fn estimated_offset_ms(&self) -> i64 {
         self.best_sample().map(|s| s.offset_ms).unwrap_or(0)
     }
 
-    /// Estime l'instant courant côté hôte (ms).
     pub fn estimated_host_now_ms(&self) -> u64 {
         let local = self.local_now_ms() as i64;
         (local + self.estimated_offset_ms()).max(0) as u64
     }
 
-    /// Calcule côté hôte un instant de démarrage planifié avec marge dynamique adaptée au RTT max.
     pub fn compute_scheduled_start_ms(&self, max_peer_rtt_ms: u64) -> u64 {
         let margin_ms = max_peer_rtt_ms.saturating_mul(2).clamp(250, 2_000);
         self.local_now_ms().saturating_add(margin_ms)
     }
 
-    /// Convertit un `host_start_at_ms` reçu de l'hôte en délai local avant démarrage (`Duration`).
-    /// Retourne `Duration::ZERO` si l'instant est déjà atteint.
     pub fn delay_until_host_time(&self, host_target_ms: u64) -> Duration {
         let est_host_now = self.estimated_host_now_ms();
         if host_target_ms > est_host_now {
@@ -200,7 +281,14 @@ mod tests {
         let secret = iroh::SecretKey::from_bytes(&[0x11; 32]);
         let host_id = secret.public();
         let topic = TopicId::from_bytes([0x42; 32]);
-        let ticket = RoomTicket::new(topic, host_id, "Salon Vinyl".to_string());
+        let ticket = RoomTicket::with_options(
+            topic,
+            host_id,
+            "Salon Rodillos".to_string(),
+            true,
+            false,
+            Some("https://euc1-1.relay.n0.iroh-canary.iroh.link/".to_string()),
+        );
 
         let encoded = ticket.encode().expect("encode ticket");
         assert!(encoded.starts_with(TICKET_PREFIX));
@@ -214,14 +302,51 @@ mod tests {
     }
 
     #[test]
+    fn public_directory_cache_expires_inactive_rooms_after_30s() {
+        let mut cache = PublicDirectoryCache::new();
+        let t0 = Instant::now();
+
+        let room_a = PublicRoomAnnouncement {
+            room_id: "r-a".to_string(),
+            name: "Club A".to_string(),
+            current_track_title: Some("Track 1".to_string()),
+            peer_count: 3,
+            ticket: "vinyl1:aa".to_string(),
+            host_id: "host-a".to_string(),
+        };
+        let room_b = PublicRoomAnnouncement {
+            room_id: "r-b".to_string(),
+            name: "Club B".to_string(),
+            current_track_title: None,
+            peer_count: 5,
+            ticket: "vinyl1:bb".to_string(),
+            host_id: "host-b".to_string(),
+        };
+
+        cache.upsert(room_a.clone(), t0);
+        cache.upsert(room_b, t0 + Duration::from_secs(20));
+
+        // À t0 + 25s, les deux sont actifs et triés par peer_count décroissant
+        let active_25 = cache.active_rooms(t0 + Duration::from_secs(25));
+        assert_eq!(active_25.len(), 2);
+        assert_eq!(active_25[0].room_id, "r-b");
+
+        // À t0 + 35s, room_a (> 30s) expire, room_b (15s) reste actif
+        let active_35 = cache.active_rooms(t0 + Duration::from_secs(35));
+        assert_eq!(active_35.len(), 1);
+        assert_eq!(active_35[0].room_id, "r-b");
+    }
+
+    #[test]
+    fn public_directory_topic_id_is_deterministic() {
+        assert_eq!(public_directory_topic_id(), public_directory_topic_id());
+    }
+
+    #[test]
     fn monotonic_clock_selects_min_rtt_sample_ignoring_jitter() {
         let mut clock = MonotonicClockSync::new();
-        // Vrai offset = +5000 ms (host = local + 5000)
-        // Échantillon 1 : gros jitter asymétrique (RTT 220ms)
         clock.record_pong(1000, 6200, 6202, 1222);
-        // Échantillon 2 : propre et symétrique (RTT 20ms) -> offset exact = 5000
         clock.record_pong(2000, 7010, 7010, 2020);
-        // Échantillon 3 : jitter (RTT 140ms)
         clock.record_pong(3000, 8110, 8114, 3144);
 
         let best = clock.best_sample().expect("best sample");

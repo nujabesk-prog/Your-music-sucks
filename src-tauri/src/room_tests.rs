@@ -194,6 +194,7 @@ fn peer_disconnect_recomputes_quorum_and_triggers_skip_immediately() {
             required,
             skipped_track,
             next_track,
+            ..
         } => {
             assert_eq!(peer.id, "charlie");
             assert_eq!(votes, 2);
@@ -252,4 +253,64 @@ fn gossip_message_roundtrip_serialization() {
     let json = serde_json::to_string(&msg).expect("serialization should succeed");
     let decoded: GossipMessage = serde_json::from_str(&json).expect("deserialization should succeed");
     assert_eq!(msg, decoded);
+}
+
+#[test]
+fn host_failover_elects_lexicographically_smallest_peer_id() {
+    let mut room = RoomManager::create_room(
+        "Salon Failover".to_string(),
+        "peer-z-host".to_string(),
+        "HostZ".to_string(),
+    );
+    room.upsert_peer(PeerInfo {
+        id: "peer-c".to_string(),
+        name: "Charlie".to_string(),
+        is_host: false,
+    });
+    room.upsert_peer(PeerInfo {
+        id: "peer-a".to_string(),
+        name: "Alice".to_string(),
+        is_host: false,
+    });
+    room.upsert_peer(PeerInfo {
+        id: "peer-b".to_string(),
+        name: "Bob".to_string(),
+        is_host: false,
+    });
+
+    // Simule la vue du pair local `peer-a`
+    let mut guest_a = RoomManager::join_room("peer-a".to_string());
+    guest_a.apply_state_sync(room.state().clone());
+    assert!(!guest_a.state().is_host);
+
+    // L'hôte quitte -> `peer-a` (plus petit PeerId) devient automatiquement le nouvel hôte
+    let outcome = guest_a.handle_peer_disconnect(&"peer-z-host".to_string());
+    match outcome {
+        DisconnectOutcome::PeerRemoved { new_host, .. } => {
+            let elected = new_host.expect("new host should be elected");
+            assert_eq!(elected.id, "peer-a");
+            assert!(elected.is_host);
+        }
+        other => panic!("Attendu PeerRemoved avec new_host, reçu: {other:?}"),
+    }
+    assert_eq!(guest_a.state().host_id, "peer-a");
+    assert!(guest_a.state().is_host);
+}
+
+#[test]
+fn private_room_password_verification_rejects_wrong_or_missing_password() {
+    let pw_hash = hash_room_password("topic-123", "secret-rodillos");
+    let room = RoomManager::create_room_with_options(
+        "Privé".to_string(),
+        "host".to_string(),
+        "Host".to_string(),
+        false,
+        Some(pw_hash.clone()),
+    );
+
+    assert!(room.state().requires_password);
+    assert!(room.verify_peer_password(Some(&pw_hash)));
+    assert!(!room.verify_peer_password(None));
+    let wrong = hash_room_password("topic-123", "mauvais");
+    assert!(!room.verify_peer_password(Some(&wrong)));
 }

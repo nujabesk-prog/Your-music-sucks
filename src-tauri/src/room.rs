@@ -1,4 +1,5 @@
-//! Room Manager — État autoritaire du salon, file d'attente, votes, quorum et protocole Gossip.
+//! Room Manager — État autoritaire du salon, file d'attente, votes, quorum,
+//! mot de passe privé, Host Failover déterministe et protocole Gossip.
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
@@ -10,6 +11,16 @@ pub type PeerId = String;
 
 /// Identifiant unique d'un morceau dans la file d'attente.
 pub type TrackId = Uuid;
+
+/// Calcule un hash BLAKE3 déterministe pour protéger un salon privé par mot de passe.
+pub fn hash_room_password(topic_id_hex: &str, password: &str) -> String {
+    let mut input = Vec::with_capacity(topic_id_hex.len() + password.len() + 32);
+    input.extend_from_slice(b"los-rodillos-room-pw-v1:");
+    input.extend_from_slice(topic_id_hex.as_bytes());
+    input.push(b':');
+    input.extend_from_slice(password.as_bytes());
+    iroh_blobs::Hash::new(input).to_hex().to_string()
+}
 
 /// Provenance d'un morceau dans le salon.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,9 +69,6 @@ impl AudioFormat {
 }
 
 /// Qualité audio réelle d'un morceau.
-///
-/// `is_lossless` est garanti cohérent avec `format` : un MP3, OGG, Opus ou AAC
-/// ne peut jamais être marqué `LOSSLESS`, même transféré bit-exact via `iroh-blobs`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AudioQuality {
     pub format: AudioFormat,
@@ -86,7 +94,6 @@ impl AudioQuality {
         }
     }
 
-    /// Formate le badge de qualité affiché dans l'UI (ex: `LOSSLESS FLAC 44.1kHz`, `MP3 320k`, `YOUTUBE`).
     pub fn badge_label(&self, source: &TrackSource) -> String {
         if self.format.is_lossless() {
             let mut label = format!("LOSSLESS {}", self.format.short_label());
@@ -125,9 +132,7 @@ pub struct Track {
     pub source: TrackSource,
     pub quality: AudioQuality,
     pub cover_url: Option<String>,
-    /// Hash BLAKE3 (`iroh-blobs`) permettant le transfert bit-exact.
     pub blob_hash: Option<String>,
-    /// Extension d'origine pour aider le probing `symphonia`.
     pub file_ext: Option<String>,
     pub added_by: PeerId,
     pub added_by_name: String,
@@ -158,9 +163,7 @@ pub struct PlaybackState {
     pub status: PlaybackStatus,
     pub current_track: Option<Track>,
     pub position_ms: u64,
-    /// Instant monotone (ms dans le référentiel hôte) de démarrage planifié.
     pub host_start_at_ms: Option<u64>,
-    /// Pairs ayant validé le Ready Check pour `current_track`.
     pub ready_peers: HashSet<PeerId>,
 }
 
@@ -171,12 +174,17 @@ pub struct RoomState {
     pub host_id: PeerId,
     pub local_peer_id: PeerId,
     pub is_host: bool,
+    #[serde(default)]
+    pub is_public: bool,
+    #[serde(default)]
+    pub requires_password: bool,
+    /// Hash BLAKE3 du mot de passe (conservé pour la vérification et le Host Failover).
+    #[serde(default)]
+    pub password_hash: Option<String>,
     pub peers: BTreeMap<PeerId, PeerInfo>,
     pub queue: VecDeque<Track>,
     pub playback: PlaybackState,
-    /// `TrackId` auquel correspondent les votes actuels dans `skip_votes`.
     pub skip_vote_track_id: Option<TrackId>,
-    /// Ensemble des pairs ayant voté pour passer le morceau en cours (1 vote max par pair).
     pub skip_votes: HashSet<PeerId>,
 }
 
@@ -231,7 +239,7 @@ pub enum SkipOutcome {
     },
 }
 
-/// Résultat de la déconnexion d'un pair.
+/// Résultat de la déconnexion d'un pair (incluant une éventuelle migration d'hôte).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DisconnectOutcome {
@@ -240,6 +248,7 @@ pub enum DisconnectOutcome {
         peer: PeerInfo,
         remaining_votes: usize,
         required_votes: usize,
+        new_host: Option<PeerInfo>,
     },
     PeerRemovedAndSkipped {
         peer: PeerInfo,
@@ -247,6 +256,7 @@ pub enum DisconnectOutcome {
         required: usize,
         skipped_track: Track,
         next_track: Option<Track>,
+        new_host: Option<PeerInfo>,
     },
 }
 
@@ -256,6 +266,12 @@ pub enum DisconnectOutcome {
 pub enum GossipMessage {
     PeerHello {
         peer: PeerInfo,
+        #[serde(default)]
+        password_hash: Option<String>,
+    },
+    AuthRejected {
+        target_id: PeerId,
+        reason: String,
     },
     PeerGoodbye {
         peer_id: PeerId,
@@ -335,8 +351,14 @@ impl RoomManager {
         Self::default()
     }
 
-    /// Initialise un nouveau salon en tant qu'hôte.
-    pub fn create_room(room_name: String, host_id: PeerId, host_name: String) -> Self {
+    /// Initialise un nouveau salon en tant qu'hôte (privé ou public, mot de passe optionnel).
+    pub fn create_room_with_options(
+        room_name: String,
+        host_id: PeerId,
+        host_name: String,
+        is_public: bool,
+        password_hash: Option<String>,
+    ) -> Self {
         let mut peers = BTreeMap::new();
         peers.insert(
             host_id.clone(),
@@ -346,12 +368,16 @@ impl RoomManager {
                 is_host: true,
             },
         );
+        let requires_password = password_hash.is_some();
         Self {
             state: RoomState {
                 room_name,
                 host_id: host_id.clone(),
                 local_peer_id: host_id,
                 is_host: true,
+                is_public,
+                requires_password,
+                password_hash,
                 peers,
                 queue: VecDeque::new(),
                 playback: PlaybackState::default(),
@@ -359,6 +385,11 @@ impl RoomManager {
                 skip_votes: HashSet::new(),
             },
         }
+    }
+
+    /// Raccourci rétro-compatible pour créer un salon privé sans mot de passe.
+    pub fn create_room(room_name: String, host_id: PeerId, host_name: String) -> Self {
+        Self::create_room_with_options(room_name, host_id, host_name, false, None)
     }
 
     /// Initialise un gestionnaire côté invité avant réception du premier `StateSync`.
@@ -376,6 +407,17 @@ impl RoomManager {
         &self.state
     }
 
+    /// Vérifie le hash de mot de passe présenté par un pair lors d'un `PeerHello`.
+    pub fn verify_peer_password(&self, provided_hash: Option<&str>) -> bool {
+        if !self.state.requires_password {
+            return true;
+        }
+        match (&self.state.password_hash, provided_hash) {
+            (Some(expected), Some(given)) => expected == given,
+            _ => false,
+        }
+    }
+
     /// Applique un `StateSync` autoritaire reçu de l'hôte tout en préservant l'identité locale.
     pub fn apply_state_sync(&mut self, mut remote: RoomState) {
         let local_id = self.state.local_peer_id.clone();
@@ -390,8 +432,6 @@ impl RoomManager {
     }
 
     /// Ajoute un morceau à la file d'attente.
-    /// Si aucun morceau n'est en cours, démarre automatiquement le morceau en état `Buffering`.
-    /// Retourne `true` si le morceau est devenu immédiatement le morceau actif.
     pub fn enqueue_track(&mut self, track: Track) -> bool {
         if self.state.playback.current_track.is_none() {
             self.activate_track(track);
@@ -403,7 +443,6 @@ impl RoomManager {
     }
 
     /// Enregistre la confirmation `ReadyForTrack` d'un pair pour le morceau actif.
-    /// Retourne `true` si le morceau correspond et que le vote de disponibilité est enregistré.
     pub fn mark_peer_ready(&mut self, peer_id: &PeerId, track_id: TrackId) -> bool {
         let Some(current) = &self.state.playback.current_track else {
             return false;
@@ -491,7 +530,6 @@ impl RoomManager {
             };
         }
 
-        // Réinitialisation défensive si les votes existants ne correspondent pas au track actif.
         if self.state.skip_vote_track_id != Some(current.id) {
             self.state.skip_vote_track_id = Some(current.id);
             self.state.skip_votes.clear();
@@ -523,7 +561,9 @@ impl RoomManager {
         }
     }
 
-    /// Retire un pair déconnecté de `peers`, `skip_votes` et `ready_peers`,
+    /// Retire un pair déconnecté de `peers`, `skip_votes` et `ready_peers`.
+    /// Si l'hôte se déconnecte, élit automatiquement le pair restant ayant le plus petit `PeerId`
+    /// (ordre lexicographique déterministe dans le `BTreeMap`) comme nouvel hôte (*Host Failover*),
     /// puis revérifie immédiatement si le nouveau quorum déclenche un skip.
     pub fn handle_peer_disconnect(&mut self, peer_id: &PeerId) -> DisconnectOutcome {
         let Some(peer) = self.state.peers.remove(peer_id) else {
@@ -532,6 +572,22 @@ impl RoomManager {
 
         self.state.skip_votes.remove(peer_id);
         self.state.playback.ready_peers.remove(peer_id);
+
+        // Migration d'hôte déterministe si l'hôte vient de quitter
+        let mut new_host: Option<PeerInfo> = None;
+        if peer.is_host || self.state.host_id == *peer_id {
+            if let Some(next_host_id) = self.state.peers.keys().next().cloned() {
+                if let Some(host_peer) = self.state.peers.get_mut(&next_host_id) {
+                    host_peer.is_host = true;
+                    new_host = Some(host_peer.clone());
+                }
+                self.state.host_id = next_host_id.clone();
+                self.state.is_host = self.state.local_peer_id == next_host_id;
+            } else {
+                self.state.host_id.clear();
+                self.state.is_host = false;
+            }
+        }
 
         let required = self.state.skip_quorum();
         let votes = self.state.skip_votes.len();
@@ -546,6 +602,7 @@ impl RoomManager {
                     required,
                     skipped_track: current,
                     next_track,
+                    new_host,
                 };
             }
         }
@@ -554,6 +611,7 @@ impl RoomManager {
             peer,
             remaining_votes: votes,
             required_votes: required,
+            new_host,
         }
     }
 

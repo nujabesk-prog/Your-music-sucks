@@ -2,6 +2,7 @@ pub mod audio;
 pub mod audio_decode;
 pub mod commands;
 pub mod p2p;
+pub mod p2p_directory;
 pub mod p2p_runtime;
 pub mod p2p_sync;
 pub mod room;
@@ -56,6 +57,9 @@ pub fn run() {
             commands::toggle_favorite,
             commands::get_user_settings,
             commands::update_user_settings,
+            commands::start_public_directory,
+            commands::stop_public_directory,
+            commands::list_public_rooms,
         ])
         .run(tauri::generate_context!());
 
