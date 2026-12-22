@@ -379,3 +379,45 @@ async fn received_file_that_is_not_audio_is_refused_and_erased() {
     assert!(matches!(status(&song_hash).await, BlobStatus::Complete { .. }));
     assert!(matches!(status(&fake_hash).await, BlobStatus::NotFound));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn released_tracks_are_erased_from_both_session_stores() {
+    let net = TestNet::new();
+    let host = net.host(room_with_tracks(0), None).await;
+    let (guest, joined) = net.join(&host.ticket, None).await;
+    joined.expect("entrée");
+    let provider = vec![guest.host_endpoint_id().expect("hôte")];
+    let sharer = host.manager.transfers().expect("session");
+    let receiver = guest.transfers().expect("session");
+
+    let mut hashes = Vec::new();
+    for (name, len) in [("old.wav", 400_000), ("current.wav", 300_000)] {
+        let song = net.root.join(name);
+        std::fs::write(&song, wav_bytes(len)).expect("écriture");
+        let hash = sharer.share_file(&song).await.expect("partage");
+        receiver
+            .download_blob_to_file(
+                &hash,
+                provider.clone(),
+                &net.root.join("cache"),
+                Uuid::new_v4(),
+                Some("wav"),
+            )
+            .await
+            .expect("téléchargement");
+        hashes.push(Hash::from_str(&hash).expect("hash"));
+    }
+
+    for transfers in [&sharer, &receiver] {
+        transfers.release(&hashes[0].to_string());
+        let status = async |hash| transfers.store.blobs().status(hash).await.expect("statut");
+        timeout(WAIT, async {
+            while !matches!(status(hashes[0]).await, BlobStatus::NotFound) {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        })
+        .await
+        .expect("ancien morceau effacé");
+        assert!(matches!(status(hashes[1]).await, BlobStatus::Complete { .. }));
+    }
+}

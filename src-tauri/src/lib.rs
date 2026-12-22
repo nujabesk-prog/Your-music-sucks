@@ -12,13 +12,12 @@ pub mod p2p_runtime;
 pub mod p2p_sync;
 pub mod room;
 pub mod storage;
+pub mod track_budget;
 pub mod ytdlp;
 
 use commands::AppState;
 use media_keys::MediaKeysManager;
-use storage::{
-    enforce_lru_cache_limit, StorageManager, BLOB_CACHE_MAX_BYTES, COVER_CACHE_MAX_BYTES,
-};
+use storage::{enforce_lru_cache_limit, StorageManager, COVER_CACHE_MAX_BYTES};
 use tauri::Manager;
 use tracing_subscriber::EnvFilter;
 use ytdlp::MediaResolver;
@@ -46,22 +45,9 @@ pub fn run() {
                     "Sessions temporaires orphelines nettoyées au démarrage : {orphaned_sessions}."
                 );
             }
-            let orphaned_media_cache = storage.cleanup_orphaned_ytdlp_cache();
-            if orphaned_media_cache > 0 {
-                tracing::info!(
-                    "Fichiers temporaires du cache média nettoyés au démarrage : {orphaned_media_cache}."
-                );
-            }
-            if let Ok(stats) =
-                enforce_lru_cache_limit(&storage.blobs_cache_dir(), BLOB_CACHE_MAX_BYTES)
-            {
-                if stats.removed_files > 0 {
-                    tracing::info!(
-                        "Cache LRU nettoyé au démarrage : {} fichier(s), {} octets libérés.",
-                        stats.removed_files,
-                        stats.freed_bytes
-                    );
-                }
+            let leftover_tracks = storage.clear_room_tracks();
+            if leftover_tracks > 0 {
+                tracing::info!("Morceaux de salons précédents effacés au démarrage : {leftover_tracks}.");
             }
             if let Ok(stats) =
                 enforce_lru_cache_limit(&storage.covers_cache_dir(), COVER_CACHE_MAX_BYTES)

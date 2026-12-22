@@ -28,7 +28,7 @@ use crate::p2p_guards::{
 };
 use crate::p2p_sync::{compute_heartbeat_correction, position_at_host_time};
 use crate::room::{DisconnectOutcome, GossipMessage, PlaybackStatus, SkipOutcome, Track};
-use crate::storage::{BLOB_CACHE_MAX_BYTES, COVER_CACHE_MAX_BYTES, enforce_lru_cache_limit};
+use crate::storage::{COVER_CACHE_MAX_BYTES, enforce_lru_cache_limit};
 use crate::ytdlp::classify_query;
 
 /// Marge laissée à un invité en retard pour se placer avant de démarrer.
@@ -320,8 +320,7 @@ pub fn prefetch_next_queued_track(app: AppHandle) {
         {
             Ok(path) => {
                 tracing::debug!("Prefetch terminé pour queue[0] : {}", track.title);
-                state.track_files.lock().await.insert(track.id, path);
-                let _ = enforce_lru_cache_limit(&cache_dir, BLOB_CACHE_MAX_BYTES);
+                state.remember_track_file(&track, path).await;
             }
             Err(err) => {
                 tracing::debug!("Prefetch queue[0] ignoré ({}): {err}", track.title);
@@ -550,8 +549,7 @@ pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
                         };
                         match res {
                             Ok(path) => {
-                                state.track_files.lock().await.insert(track_id, path.clone());
-                                let _ = enforce_lru_cache_limit(&cache_dir, BLOB_CACHE_MAX_BYTES);
+                                state.remember_track_file(&track, path.clone()).await;
                                 Some(path)
                             }
                             // Salon quitté ou morceau passé pendant le téléchargement.
@@ -1019,7 +1017,6 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                 let st = app_clone.state::<AppState>();
                 match st.media.resolve_and_download(&query).await {
                     Ok(resolved) => {
-                        let _ = enforce_lru_cache_limit(st.media.cache_dir(), BLOB_CACHE_MAX_BYTES);
                         let blob_hash = st.share_file(&resolved.file_path).await;
                         let track = Track {
                             id: Uuid::new_v4(),
@@ -1055,10 +1052,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                             }
                         };
 
-                        st.track_files
-                            .lock()
-                            .await
-                            .insert(track.id, resolved.file_path);
+                        st.remember_track_file(&track, resolved.file_path).await;
 
                         let _ = app_clone.emit(EVENT_ROOM_STATE, &snapshot);
                         broadcast_gossip(&st, &GossipMessage::TrackAdded { track: track.clone() })

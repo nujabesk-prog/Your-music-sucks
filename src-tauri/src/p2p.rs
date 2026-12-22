@@ -199,10 +199,10 @@ where
 /// Message affiché quand un fichier reçu n'est pas de l'audio malgré son extension.
 pub const NOT_AUDIO_ERROR: &str = "Fichier reçu refusé et supprimé : ce n'est pas de l'audio.";
 
-/// Fréquence d'effacement des blobs refusés dans le stockage de session.
-const REJECTED_BLOBS_SWEEP_INTERVAL: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
+/// Fréquence d'effacement des blobs refusés ou libérés dans le stockage de session.
+const BLOBS_SWEEP_INTERVAL: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 
-/// Blobs demandés pendant la session : seuls ceux refusés après vérification sont effacés.
+/// Blobs de la session : tout ce qui n'est pas dans `kept` est effacé périodiquement.
 #[derive(Debug, Default)]
 struct BlobLedger {
     kept: HashSet<Hash>,
@@ -217,11 +217,11 @@ fn lock_ledger(ledger: &SharedLedger) -> std::sync::MutexGuard<'_, BlobLedger> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Ouvre le stockage de session avec effacement périodique des blobs refusés.
+/// Ouvre le stockage de session avec effacement périodique des blobs refusés ou libérés.
 async fn open_session_store(store_dir: &Path, ledger: SharedLedger) -> Result<FsStore> {
     let mut options = FsStoreOptions::new(store_dir);
     options.gc = Some(GcConfig {
-        interval: REJECTED_BLOBS_SWEEP_INTERVAL,
+        interval: BLOBS_SWEEP_INTERVAL,
         add_protected: Some(Arc::new(move |live| {
             live.extend(lock_ledger(&ledger).kept.iter().copied());
             Box::pin(std::future::ready(ProtectOutcome::Continue))
@@ -258,6 +258,13 @@ impl BlobTransfers {
         ledger.rejected.insert(hash);
     }
 
+    /// Laisse effacer un fichier du stockage de session, dans la minute qui suit.
+    pub fn release(&self, hash_str: &str) {
+        if let Ok(hash) = Hash::from_str(hash_str) {
+            lock_ledger(&self.ledger).kept.remove(&hash);
+        }
+    }
+
     /// Ingère un fichier local dans `iroh-blobs` sans recompression (transfert bit-exact).
     pub async fn share_file(&self, path: &Path) -> Result<String> {
         let abs = std::fs::canonicalize(path)
@@ -266,10 +273,12 @@ impl BlobTransfers {
             .store
             .blobs()
             .add_path(&abs)
+            // Étiquette temporaire : c'est `kept` qui protège le fichier, pour pouvoir l'effacer.
+            .temp_tag()
             .await
             .map_err(|e| anyhow!("Ajout iroh-blobs échoué: {e}"))?;
-        lock_ledger(&self.ledger).kept.insert(tag.hash);
-        Ok(tag.hash.to_string())
+        lock_ledger(&self.ledger).kept.insert(tag.hash());
+        Ok(tag.hash().to_string())
     }
 
     /// Télécharge un blob bit-exact depuis les pairs fournisseurs et l'exporte dans `cache_dir`

@@ -31,8 +31,9 @@ use crate::room::{
 };
 use crate::storage::{
     enforce_lru_cache_limit, now_unix_secs, FavoriteTrack, SavedChannel, StorageManager,
-    UserSettings, BLOB_CACHE_MAX_BYTES, COVER_CACHE_MAX_BYTES,
+    UserSettings, COVER_CACHE_MAX_BYTES,
 };
+use crate::track_budget::{take_tracks_over_budget, StoredTrack, ROOM_TRACKS_MAX_BYTES};
 use crate::ytdlp::{classify_query, MediaResolver, YtDlpStatus};
 
 pub const EVENT_ROOM_STATE: &str = "room:state-updated";
@@ -98,6 +99,8 @@ pub struct AppState {
     pub ticket: tokio::sync::Mutex<Option<String>>,
     /// Associe chaque `TrackId` à son chemin local sur disque (local, cache yt-dlp ou blob Iroh).
     pub track_files: tokio::sync::Mutex<HashMap<Uuid, PathBuf>>,
+    /// Morceaux du salon présents sur le disque, du plus ancien au plus récent.
+    stored_tracks: tokio::sync::Mutex<Vec<StoredTrack>>,
     /// Associe chaque `TrackId` à sa pochette validée dans le cache confiné.
     pub track_covers: tokio::sync::Mutex<HashMap<Uuid, PathBuf>>,
     /// Suivi des téléchargements de pochettes en cours pour éviter les doublons.
@@ -128,6 +131,7 @@ impl AppState {
             storage,
             ticket: tokio::sync::Mutex::default(),
             track_files: tokio::sync::Mutex::default(),
+            stored_tracks: tokio::sync::Mutex::default(),
             track_covers: tokio::sync::Mutex::default(),
             in_flight_covers: tokio::sync::Mutex::default(),
             play_request_limiter: tokio::sync::Mutex::default(),
@@ -160,6 +164,71 @@ impl AppState {
         self.next_play_epoch();
         *self.tracker() = PlaybackTracker::default();
         audio.stop();
+    }
+
+    /// Oublie les morceaux du salon et efface du disque ceux reçus ou téléchargés.
+    /// Les fichiers locaux ajoutés par l'utilisateur ne sont pas touchés.
+    pub async fn forget_session_tracks(&self) {
+        self.track_files.lock().await.clear();
+        self.stored_tracks.lock().await.clear();
+        let storage = self.storage.clone();
+        match tokio::task::spawn_blocking(move || storage.clear_room_tracks()).await {
+            Ok(removed) => tracing::debug!("Morceaux du salon effacés : {removed}."),
+            Err(err) => tracing::warn!("Effacement des morceaux du salon interrompu: {err}"),
+        }
+    }
+
+    /// Vrai pour une copie gérée par l'application (reçue ou téléchargée), faux pour un
+    /// fichier que l'utilisateur a ajouté depuis son propre disque.
+    fn is_app_copy(&self, path: &Path) -> bool {
+        let Ok(path) = path.canonicalize() else {
+            return false;
+        };
+        [self.storage.blobs_cache_dir(), self.storage.ytdlp_cache_dir()]
+            .iter()
+            .filter_map(|dir| dir.canonicalize().ok())
+            .any(|dir| path.starts_with(dir))
+    }
+
+    /// Enregistre l'emplacement d'un morceau du salon, puis efface les plus anciens morceaux
+    /// déjà joués si la musique du salon dépasse `ROOM_TRACKS_MAX_BYTES`.
+    pub async fn remember_track_file(&self, track: &Track, path: PathBuf) {
+        let stored = StoredTrack {
+            id: track.id,
+            size_bytes: std::fs::metadata(&path).map_or(0, |meta| meta.len()),
+            app_copy: self.is_app_copy(&path).then(|| path.clone()),
+            blob_hash: track.blob_hash.clone(),
+        };
+        self.track_files.lock().await.insert(track.id, path);
+
+        let needed: HashSet<Uuid> = {
+            let room = self.room.lock().await;
+            let state = room.state();
+            let current = state.playback.current_track.iter();
+            current.chain(&state.queue).map(|t| t.id).collect()
+        };
+        let dropped = {
+            let mut tracks = self.stored_tracks.lock().await;
+            tracks.retain(|t| t.id != stored.id);
+            tracks.push(stored);
+            take_tracks_over_budget(&mut tracks, &needed, ROOM_TRACKS_MAX_BYTES)
+        };
+        if dropped.is_empty() {
+            return;
+        }
+
+        tracing::info!("Limite de place atteinte : {} morceau(x) effacé(s).", dropped.len());
+        let transfers = self.transfers().await.ok();
+        let mut track_files = self.track_files.lock().await;
+        for old in dropped {
+            if let (Some(transfers), Some(hash)) = (&transfers, &old.blob_hash) {
+                transfers.release(hash);
+            }
+            if let Some(copy) = old.app_copy {
+                track_files.remove(&old.id);
+                let _ = std::fs::remove_file(copy);
+            }
+        }
     }
 
     /// Accès aux transferts de fichiers sans garder le verrou réseau.
@@ -258,7 +327,6 @@ async fn enqueue_and_broadcast_track(
     app: &AppHandle,
     state: &AppState,
 ) -> Result<(), String> {
-    let track_id = track.id;
     let badge = track.quality.badge_label(&track.source);
     let summary = format!("{} — {}", track.title, track.artist);
     let added_by = track.added_by_name.clone();
@@ -271,7 +339,7 @@ async fn enqueue_and_broadcast_track(
         (active, room.state().is_host, room.state().clone())
     };
 
-    state.track_files.lock().await.insert(track_id, file_path);
+    state.remember_track_file(&track, file_path).await;
 
     let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
     emit_system_chat(
@@ -364,7 +432,7 @@ pub async fn create_room(
     };
 
     state.stop_playback().await;
-    state.track_files.lock().await.clear();
+    state.forget_session_tracks().await;
     state.track_covers.lock().await.clear();
     state.in_flight_covers.lock().await.clear();
     state.play_request_limiter.lock().await.clear();
@@ -478,7 +546,7 @@ pub async fn join_room(
     }
 
     state.stop_playback().await;
-    state.track_files.lock().await.clear();
+    state.forget_session_tracks().await;
     state.track_covers.lock().await.clear();
     state.in_flight_covers.lock().await.clear();
     state.play_request_limiter.lock().await.clear();
@@ -591,7 +659,7 @@ pub async fn leave_room(app: AppHandle, state: State<'_, AppState>) -> Result<()
     state.p2p.lock().await.shutdown().await;
     *state.room.lock().await = RoomManager::new();
     *state.ticket.lock().await = None;
-    state.track_files.lock().await.clear();
+    state.forget_session_tracks().await;
     state.track_covers.lock().await.clear();
     state.in_flight_covers.lock().await.clear();
     state.play_request_limiter.lock().await.clear();
@@ -696,7 +764,6 @@ pub async fn request_play(
         .resolve_and_download(&trimmed)
         .await
         .map_err(|e| format!("{e:#}"))?;
-    let _ = enforce_lru_cache_limit(state.media.cache_dir(), BLOB_CACHE_MAX_BYTES);
 
     let blob_hash = state.share_file(&resolved.file_path).await;
 

@@ -17,8 +17,6 @@ const SECRET_KEY_FILE: &str = "iroh_secret_key.bin";
 const CHANNELS_FILE: &str = "channels.json";
 const FAVORITES_FILE: &str = "favorites.json";
 const SETTINGS_FILE: &str = "settings.json";
-/// Limite du cache disque LRU `iroh-blobs` / médias : 2 Go.
-pub const BLOB_CACHE_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Limite du cache disque LRU des pochettes validées : 100 Mo.
 pub const COVER_CACHE_MAX_BYTES: u64 = 100 * 1024 * 1024;
 
@@ -181,7 +179,7 @@ impl StorageManager {
         &self.data_dir
     }
 
-    /// Dossier dédié au cache disque `iroh-blobs` (géré en LRU 2 Go à la Phase 3).
+    /// Dossier dédié au cache disque `iroh-blobs` (voir `track_budget`).
     pub fn blobs_cache_dir(&self) -> PathBuf {
         self.data_dir.join("blobs-cache")
     }
@@ -202,31 +200,10 @@ impl StorageManager {
         self.data_dir.join("covers-cache")
     }
 
-    /// Nettoie les fichiers temporaires orphelins du cache média au démarrage.
-    pub fn cleanup_orphaned_ytdlp_cache(&self) -> usize {
-        let dir = self.ytdlp_cache_dir();
-        if !dir.exists() {
-            return 0;
-        }
-        let Ok(entries) = fs::read_dir(&dir) else {
-            return 0;
-        };
-        let mut removed = 0usize;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(ft) = entry.file_type() else {
-                continue;
-            };
-            let ok = if ft.is_dir() {
-                fs::remove_dir_all(&path).is_ok()
-            } else {
-                fs::remove_file(&path).is_ok()
-            };
-            if ok {
-                removed += 1;
-            }
-        }
-        removed
+    /// Efface les morceaux reçus des autres membres ou téléchargés avec `yt-dlp` : hors du salon,
+    /// l'application ne les relit jamais.
+    pub fn clear_room_tracks(&self) -> usize {
+        clear_dir(&self.blobs_cache_dir()) + clear_dir(&self.ytdlp_cache_dir())
     }
 
     /// Nettoie les dossiers temporaires de sessions précédentes restés orphelins.
@@ -420,6 +397,30 @@ impl StorageManager {
         self.write_atomic(&path, &json)?;
         Ok((!existed, favs))
     }
+}
+
+/// Vide un dossier sans le supprimer et retourne le nombre d'entrées effacées.
+/// Une entrée impossible à effacer est ignorée : elle le sera au prochain passage.
+fn clear_dir(dir: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        let ok = if ft.is_dir() {
+            fs::remove_dir_all(&path).is_ok()
+        } else {
+            fs::remove_file(&path).is_ok()
+        };
+        if ok {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 /// Resserre les permissions d'un fichier clé existant en `0o600` sous Unix si elles sont trop larges.
@@ -646,8 +647,8 @@ mod tests {
         assert!(!cache_dir.starts_with(std::env::temp_dir()));
 
         let storage = temp_storage();
-        // Ne doit pas échouer si le dossier n'existe pas encore
-        assert_eq!(storage.cleanup_orphaned_ytdlp_cache(), 0);
+        // Ne doit pas échouer si les dossiers n'existent pas encore
+        assert_eq!(storage.clear_room_tracks(), 0);
 
         let ytdlp_dir = storage.ytdlp_cache_dir();
         fs::create_dir_all(&ytdlp_dir).expect("create ytdlp cache dir");
@@ -657,8 +658,16 @@ mod tests {
         fs::create_dir_all(&orphan_sub).expect("create nested dir");
         fs::write(orphan_sub.join("tmp.m4a"), b"audio").expect("write nested file");
 
-        let removed = storage.cleanup_orphaned_ytdlp_cache();
-        assert_eq!(removed, 2);
+        let received = storage.blobs_cache_dir().join("track.flac");
+        let cover = storage.covers_cache_dir().join("cover.jpg");
+        for path in [&received, &cover] {
+            fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+            fs::write(path, b"x").expect("write file");
+        }
+
+        assert_eq!(storage.clear_room_tracks(), 3);
+        assert!(!received.exists());
+        assert!(cover.exists());
         assert!(!orphan_file.exists());
         assert!(!orphan_sub.exists());
 
