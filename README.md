@@ -1,7 +1,7 @@
-# LOS RODILLOS PLAYER
+# Your music sucks
 
-**Application desktop cross-platform (Windows, Linux, macOS) d'écoute musicale synchronisée en qualité d'origine, sans serveur à héberger.**  
-**Cross-platform desktop app (Windows, Linux, macOS) for synchronized, lossless-ready music listening with zero server setup.**
+**Application desktop cross-platform (Windows, Linux, macOS) pour écouter de la musique ensemble en qualité d'origine, juger les goûts de vos amis en temps réel et vote-skip leurs morceaux — sans serveur à héberger.**  
+**Cross-platform desktop app (Windows, Linux, macOS) for synchronized, lossless-ready music listening with friends — share tracks and vote-skip questionable taste with zero server setup.**
 
 [🇫🇷 Version Française](#-version-française) · [🇬🇧 English Version](#-english-version)
 
@@ -11,7 +11,7 @@
 
 ### Présentation
 
-**LOS RODILLOS PLAYER** permet d'écouter de la musique ensemble en temps réel, en qualité d'origine, sans serveur central ni abonnement. L'application embarque un moteur audio natif en Rust (`symphonia` + `rubato` + `ringbuf` + `cpal`) qui contourne complètement le moteur audio du navigateur.
+**Your music sucks** permet d'écouter de la musique ensemble en temps réel, en qualité d'origine, sans serveur central ni abonnement — histoire de pouvoir critiquer la playlist de vos amis en lossless et de passer au morceau suivant à la majorité. L'application embarque un moteur audio natif en Rust (`symphonia` + `rubato` + `ringbuf` + `cpal`) qui contourne complètement le moteur audio du navigateur.
 
 ### Fonctionnalités principales
 
@@ -27,7 +27,7 @@
 
 #### 1. Installer l'application (Windows, Linux, macOS)
 Téléchargez l'installeur correspondant à votre système depuis l'onglet **[Releases](../../releases)** ou les artefacts **[GitHub Actions](../../actions)** :
-- **Windows** : `LOS RODILLOS PLAYER_x.x.x_x64-setup.exe` (NSIS) ou `.msi`
+- **Windows** : installeur `.exe` (NSIS) ou `.msi`
 - **Linux** : `.AppImage` ou `.deb`
 - **macOS** : `.dmg` (Apple Silicon)
 
@@ -80,8 +80,8 @@ L'application fonctionne sans `yt-dlp` pour les fichiers locaux, mais nécessite
 Prérequis : **Rust (stable)**, **Node.js 20+**, et sous Linux `webkit2gtk-4.1`, `gtk3`, `alsa-lib`.
 
 ```bash
-git clone https://github.com/nujabesk-prog/los-rodillos-player.git
-cd los-rodillos-player
+git clone https://github.com/nujabesk-prog/Your-music-sucks.git
+cd Your-music-sucks
 npm install
 
 # Lancer en mode développement
@@ -97,7 +97,7 @@ npm run tauri build
 
 ### Overview
 
-**LOS RODILLOS PLAYER** lets friends listen to music together in real time, preserving original audio quality with zero central server to host. It pairs a minimal React interface with a native Rust audio engine (`symphonia` + `rubato` + `ringbuf` + `cpal`) that completely bypasses browser audio.
+**Your music sucks** lets friends listen to music together in real time, preserving original audio quality with zero central server to host — so you can judge your friends' taste in lossless audio and vote-skip tracks as a group. It pairs a minimal React interface with a native Rust audio engine (`symphonia` + `rubato` + `ringbuf` + `cpal`) that completely bypasses browser audio.
 
 ### Key Features
 
@@ -113,7 +113,7 @@ npm run tauri build
 
 #### 1. Install the Desktop App (Windows, Linux, macOS)
 Download the installer for your OS from the **[Releases](../../releases)** page or **[GitHub Actions](../../actions)** build artifacts:
-- **Windows**: `LOS RODILLOS PLAYER_x.x.x_x64-setup.exe` (NSIS) or `.msi`
+- **Windows**: `.exe` (NSIS) or `.msi` installer
 - **Linux**: `.AppImage` or `.deb`
 - **macOS**: `.dmg` (Apple Silicon)
 
@@ -166,8 +166,8 @@ Local file sharing works without `yt-dlp`, while `!play` requires `yt-dlp` in yo
 Requirements: **Rust (stable)**, **Node.js 20+**, and on Linux `webkit2gtk-4.1`, `gtk3`, `alsa-lib`.
 
 ```bash
-git clone https://github.com/nujabesk-prog/los-rodillos-player.git
-cd los-rodillos-player
+git clone https://github.com/nujabesk-prog/Your-music-sucks.git
+cd Your-music-sucks
 npm install
 
 # Run in development mode
