@@ -17,6 +17,9 @@ use crate::room::{
     GossipMessage, PeerInfo, PlaybackStatus, RoomManager, RoomState, SkipOutcome, Track,
     TrackSource,
 };
+use crate::storage::{
+    now_unix_secs, FavoriteTrack, SavedChannel, StorageManager, UserSettings,
+};
 use crate::ytdlp::{MediaResolver, YtDlpStatus};
 
 pub const EVENT_ROOM_STATE: &str = "room:state-updated";
@@ -31,9 +34,19 @@ pub struct AppState {
     pub p2p: tokio::sync::Mutex<P2pManager>,
     pub audio: tokio::sync::Mutex<AudioManager>,
     pub media: MediaResolver,
+    pub storage: StorageManager,
     pub ticket: tokio::sync::Mutex<Option<String>>,
     /// Associe chaque `TrackId` à son chemin local sur disque (local, cache yt-dlp ou blob Iroh).
     pub track_files: tokio::sync::Mutex<HashMap<Uuid, PathBuf>>,
+}
+
+impl AppState {
+    pub fn with_storage(storage: StorageManager) -> Self {
+        Self {
+            storage,
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -198,13 +211,29 @@ pub async fn create_room(
     state.audio.lock().await.stop();
     state.track_files.lock().await.clear();
 
-    let (host_id, ticket, gossip_rx) = state
+    let secret_key = state
+        .storage
+        .load_or_create_secret_key()
+        .map_err(|e| format!("{e:#}"))?;
+
+    let (host_id, topic_id, ticket, gossip_rx) = state
         .p2p
         .lock()
         .await
-        .start_host(trimmed_room)
+        .start_host(trimmed_room, secret_key)
         .await
         .map_err(|e| format!("{e:#}"))?;
+
+    let _ = state.storage.upsert_channel(SavedChannel {
+        id: topic_id.to_string(),
+        name: trimmed_room.to_string(),
+        topic_id: topic_id.to_string(),
+        ticket: ticket.clone(),
+        is_host: true,
+        is_public: false,
+        last_joined_at: now_unix_secs(),
+        saved_queue: Vec::new(),
+    });
 
     let manager = RoomManager::create_room(
         trimmed_room.to_string(),
@@ -257,13 +286,29 @@ pub async fn join_room(
     state.audio.lock().await.stop();
     state.track_files.lock().await.clear();
 
+    let secret_key = state
+        .storage
+        .load_or_create_secret_key()
+        .map_err(|e| format!("{e:#}"))?;
+
     let (local_id, parsed_ticket, gossip_rx) = state
         .p2p
         .lock()
         .await
-        .join_with_ticket(trimmed_ticket)
+        .join_with_ticket(trimmed_ticket, secret_key)
         .await
         .map_err(|e| format!("{e:#}"))?;
+
+    let _ = state.storage.upsert_channel(SavedChannel {
+        id: parsed_ticket.topic_id().to_string(),
+        name: parsed_ticket.room_name.clone(),
+        topic_id: parsed_ticket.topic_id().to_string(),
+        ticket: trimmed_ticket.to_string(),
+        is_host: false,
+        is_public: false,
+        last_joined_at: now_unix_secs(),
+        saved_queue: Vec::new(),
+    });
 
     let mut manager = RoomManager::join_room(local_id.to_string());
     let local_peer = PeerInfo {
@@ -675,4 +720,53 @@ pub async fn seek_track(
         }
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn get_saved_channels(state: State<'_, AppState>) -> Result<Vec<SavedChannel>, String> {
+    Ok(state.storage.load_channels())
+}
+
+#[tauri::command]
+pub async fn delete_saved_channel(
+    channel_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<SavedChannel>, String> {
+    state
+        .storage
+        .delete_channel(&channel_id)
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub async fn get_favorites(state: State<'_, AppState>) -> Result<Vec<FavoriteTrack>, String> {
+    Ok(state.storage.load_favorites())
+}
+
+#[tauri::command]
+pub async fn toggle_favorite(
+    track: FavoriteTrack,
+    state: State<'_, AppState>,
+) -> Result<(bool, Vec<FavoriteTrack>), String> {
+    state
+        .storage
+        .toggle_favorite(track)
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub async fn get_user_settings(state: State<'_, AppState>) -> Result<UserSettings, String> {
+    Ok(state.storage.load_settings())
+}
+
+#[tauri::command]
+pub async fn update_user_settings(
+    settings: UserSettings,
+    state: State<'_, AppState>,
+) -> Result<UserSettings, String> {
+    state
+        .storage
+        .save_settings(&settings)
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(settings)
 }

@@ -71,7 +71,7 @@ export function Lobby() {
             <Disc3 className="h-6 w-6 text-indigo-400" />
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-white">
-            Vinyl P2P
+            LOS RODILLOS PLAYER
           </h1>
           <p className="mt-1.5 font-mono text-xs tracking-wide text-zinc-400">
             ÉCOUTE SYNCHRONISÉE LOSSLESS · IROH P2P · SANS SERVEUR CENTRAL

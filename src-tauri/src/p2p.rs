@@ -10,7 +10,7 @@ use anyhow::{anyhow, Context, Result};
 use bytes::Bytes;
 use iroh::endpoint::presets;
 use iroh::protocol::Router;
-use iroh::{Endpoint, EndpointId};
+use iroh::{Endpoint, EndpointId, SecretKey};
 use iroh_blobs::store::fs::FsStore;
 use iroh_blobs::{BlobsProtocol, Hash};
 use iroh_gossip::{Gossip, GossipReceiver, GossipSender, TopicId};
@@ -96,12 +96,15 @@ impl P2pManager {
     pub async fn start_host(
         &mut self,
         room_name: &str,
-    ) -> Result<(EndpointId, String, GossipReceiver)> {
+        secret_key: SecretKey,
+    ) -> Result<(EndpointId, TopicId, String, GossipReceiver)> {
         self.shutdown().await;
         self.status = P2pStatus::Connecting;
 
         // `presets::N0` active la découverte DNS n0 et les relais publics Iroh en secours NAT.
-        let endpoint = Endpoint::bind(presets::N0)
+        let endpoint = Endpoint::builder(presets::N0)
+            .secret_key(secret_key)
+            .bind()
             .await
             .map_err(|e| anyhow!("Impossible de démarrer l'endpoint Iroh: {e}"))?;
 
@@ -147,13 +150,14 @@ impl P2pManager {
             tasks: Vec::new(),
         });
 
-        Ok((host_id, ticket, gossip_receiver))
+        Ok((host_id, topic_id, ticket, gossip_receiver))
     }
 
     /// Rejoint un salon existant à partir d'un ticket `vinyl1:...`.
     pub async fn join_with_ticket(
         &mut self,
         raw_ticket: &str,
+        secret_key: SecretKey,
     ) -> Result<(EndpointId, RoomTicket, GossipReceiver)> {
         self.shutdown().await;
         self.status = P2pStatus::Connecting;
@@ -162,7 +166,9 @@ impl P2pManager {
         let host_id = ticket.host_endpoint_id()?;
         let topic_id = ticket.topic_id();
 
-        let endpoint = Endpoint::bind(presets::N0)
+        let endpoint = Endpoint::builder(presets::N0)
+            .secret_key(secret_key)
+            .bind()
             .await
             .map_err(|e| anyhow!("Impossible de démarrer l'endpoint Iroh invité: {e}"))?;
 

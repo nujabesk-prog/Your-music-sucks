@@ -5,20 +5,34 @@ pub mod p2p;
 pub mod p2p_runtime;
 pub mod p2p_sync;
 pub mod room;
+pub mod storage;
 pub mod ytdlp;
 
 use commands::AppState;
+use storage::StorageManager;
+use tauri::Manager;
 use tracing_subscriber::EnvFilter;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("vinyl_p2p_lib=info,warn"));
+        .unwrap_or_else(|_| EnvFilter::new("los_rodillos_player_lib=info,warn"));
     let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
 
     let app_result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState::default())
+        .setup(|app| {
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("los-rodillos-player-data"));
+            let storage = StorageManager::new(data_dir);
+            if let Err(err) = storage.load_or_create_secret_key() {
+                tracing::warn!("Impossible de précharger l'identité Iroh persistante: {err}");
+            }
+            app.manage(AppState::with_storage(storage));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::get_backend_health,
             commands::get_ytdlp_status,
@@ -36,6 +50,12 @@ pub fn run() {
             commands::resume_playback,
             commands::request_skip,
             commands::seek_track,
+            commands::get_saved_channels,
+            commands::delete_saved_channel,
+            commands::get_favorites,
+            commands::toggle_favorite,
+            commands::get_user_settings,
+            commands::update_user_settings,
         ])
         .run(tauri::generate_context!());
 

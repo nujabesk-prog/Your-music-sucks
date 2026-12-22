@@ -2942,6 +2942,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "los-rodillos-player"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "cpal",
+ "futures-lite",
+ "iroh",
+ "iroh-blobs",
+ "iroh-gossip",
+ "reqwest 0.12.28",
+ "ringbuf",
+ "rubato",
+ "serde",
+ "serde_json",
+ "symphonia",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "lru"
 version = "0.18.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6502,33 +6529,6 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
-name = "vinyl-p2p"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bytes",
- "cpal",
- "futures-lite",
- "iroh",
- "iroh-blobs",
- "iroh-gossip",
- "reqwest 0.12.28",
- "ringbuf",
- "rubato",
- "serde",
- "serde_json",
- "symphonia",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
 
 [[package]]
 name = "vswhom"
