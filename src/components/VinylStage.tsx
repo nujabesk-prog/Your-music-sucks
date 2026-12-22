@@ -122,7 +122,7 @@ export function VinylStage() {
       <div className="relative z-10 flex w-full max-w-xl items-center justify-between">
         <span className="font-mono text-[11px] uppercase tracking-widest text-zinc-500">
           {isBuffering
-            ? "Synchronisation / Ready Check…"
+            ? "Synchronisation…"
             : isPlaying
               ? "Lecture synchronisée"
               : track

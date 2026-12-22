@@ -207,7 +207,7 @@ export function formatQualityBadge(
 export function formatSourceLabel(source: TrackSource): string {
   switch (source) {
     case "local_file":
-      return "Fichier local (P2P bit-exact)";
+      return "Fichier local";
     case "you_tube":
       return "YouTube";
     case "sound_cloud":

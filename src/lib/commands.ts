@@ -85,7 +85,7 @@ export async function executeChatInput(rawInput: string): Promise<void> {
           "!queue — Affiche la file d'attente (local)",
           "!np — Affiche le morceau en cours et son format réel (local)",
           "!help — Affiche cette aide (local uniquement)",
-          "Glisser-déposer — Partage un fichier audio bit-exact via Iroh",
+          "Glisser-déposer — Partage un fichier audio dans le salon",
         ].join("\n"),
       );
       return;

@@ -5,8 +5,7 @@ import {
   Globe,
   Lock,
   LogOut,
-  Radio,
-  ShieldCheck,
+  Shield,
   Sliders,
   Speaker,
   Users,
@@ -33,29 +32,14 @@ export function TopBar() {
 
   const peers = Object.values(room.peers);
 
-  const privacyBadge = settings.privacy_relay_only
-    ? {
-        label: "IP Masquée (Relais)",
-        dotClass: "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]",
-        isProtected: true,
-      }
-    : p2pStatus === "connected_direct"
-      ? {
-          label: "P2P Direct",
-          dotClass: "bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.6)]",
-          isProtected: false,
-        }
-      : p2pStatus === "connecting"
-        ? {
-            label: "Connexion…",
-            dotClass: "bg-amber-400 animate-pulse",
-            isProtected: false,
-          }
-        : {
-            label: "Relais Iroh",
-            dotClass: "bg-sky-400",
-            isProtected: false,
-          };
+  const isConnected =
+    p2pStatus === "connected_direct" || p2pStatus === "connected_relay";
+  const statusLabel = isConnected ? "Connecté" : "En attente";
+  const statusDotClass = isConnected
+    ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]"
+    : p2pStatus === "connecting"
+      ? "bg-amber-400 animate-pulse"
+      : "bg-zinc-500";
 
   const handleCopyTicket = async () => {
     if (!ticket) {
@@ -133,7 +117,7 @@ export function TopBar() {
         </button>
       </div>
 
-      {/* Centre : pastilles des pairs connectés */}
+      {/* Centre : pastilles des auditeurs connectés */}
       <div className="hidden items-center gap-1.5 lg:flex">
         <Users className="mr-1 h-3.5 w-3.5 text-zinc-500" />
         {peers.slice(0, 5).map((peer) => (
@@ -156,7 +140,7 @@ export function TopBar() {
         )}
       </div>
 
-      {/* Droite : sélecteur cpal + badge IP Masquée / P2P + réglages + quitter */}
+      {/* Droite : sélecteur audio + statut + icône confidentialité + réglages + quitter */}
       <div className="flex items-center gap-2">
         <div className="flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#0B0C10] px-2 py-1">
           <Speaker className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
@@ -180,24 +164,27 @@ export function TopBar() {
           </select>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setSettingsOpen(true)}
-          title="Réglages confidentialité IP & audio"
-          className="flex cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#0B0C10] px-2.5 py-1 transition hover:border-white/[0.16]"
+        <div
+          className="flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#0B0C10] px-2.5 py-1"
+          title={statusLabel}
         >
-          {privacyBadge.isProtected ? (
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-          ) : (
-            <Radio className="h-3 w-3 text-sky-400" />
-          )}
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${privacyBadge.dotClass}`}
-          />
+          <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
           <span className="font-mono text-[11px] text-zinc-200">
-            {privacyBadge.label}
+            {statusLabel}
           </span>
-        </button>
+        </div>
+
+        {settings.privacy_relay_only && (
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            title="Connexion protégée"
+            aria-label="Connexion protégée"
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/[0.08] text-emerald-400 transition hover:border-white/[0.16] hover:text-emerald-300"
+          >
+            <Shield className="h-3.5 w-3.5" />
+          </button>
+        )}
 
         <button
           type="button"

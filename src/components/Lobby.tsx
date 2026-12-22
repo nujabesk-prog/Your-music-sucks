@@ -7,7 +7,7 @@ import {
   Lock,
   Plus,
   Radio,
-  ShieldCheck,
+  Shield,
   Sliders,
   Ticket,
   Trash2,
@@ -188,7 +188,7 @@ export function Lobby() {
             className="absolute right-0 top-0 flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#12141A] px-2.5 py-1.5 font-mono text-[11px] text-zinc-300 transition hover:border-white/[0.16] hover:text-white"
           >
             {settings.privacy_relay_only && (
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+              <Shield className="h-3.5 w-3.5 text-emerald-400" />
             )}
             <Sliders className="h-3.5 w-3.5 text-zinc-400" />
             <span>Réglages</span>
@@ -200,10 +200,6 @@ export function Lobby() {
           <h1 className="text-2xl font-semibold tracking-tight text-white">
             LOS RODILLOS PLAYER
           </h1>
-          <p className="mt-1 font-mono text-[11px] tracking-widest text-zinc-400">
-            ÉCOUTE SYNCHRONISÉE LOSSLESS · IROH P2P ·{" "}
-            {settings.privacy_relay_only ? "IP MASQUÉE (RELAIS)" : "P2P DIRECT"}
-          </p>
         </div>
 
         {/* Alerte yt-dlp si absent */}
@@ -392,7 +388,7 @@ export function Lobby() {
             {directoryTab === "public" ? (
               publicRooms.length === 0 ? (
                 <p className="py-6 text-center font-mono text-xs text-zinc-500">
-                  Écoute de l'annuaire P2P décentralisé… Aucun salon public
+                  Recherche de salons publics en cours… Aucun salon public
                   détecté pour l'instant.
                 </p>
               ) : (

@@ -11,7 +11,8 @@ export function DropOverlay() {
           Déposez vos fichiers audio
         </h3>
         <p className="mt-1.5 font-mono text-xs text-zinc-400">
-          FLAC · WAV · AIFF · MP3 · OGG · OPUS · AAC — Transfert bit-exact Iroh
+          FLAC · WAV · AIFF · MP3 · OGG · OPUS · AAC — Qualité d'origine
+          préservée
         </p>
       </div>
     </div>

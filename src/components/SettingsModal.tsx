@@ -1,4 +1,4 @@
-import { ShieldCheck, Sliders, Volume2, X } from "lucide-react";
+import { Shield, Sliders, Volume2, X } from "lucide-react";
 import { apiUpdateUserSettings } from "../lib/tauri";
 import { useRoomStore } from "../store/useRoomStore";
 
@@ -22,8 +22,8 @@ export function SettingsModal() {
       if (key === "privacy_relay_only") {
         showToast(
           saved.privacy_relay_only
-            ? "Mode Confidentiel IP activé (effectif au prochain salon)"
-            : "Mode P2P Direct autorisé (effectif au prochain salon)",
+            ? "Connexion protégée activée (effectif au prochain salon)"
+            : "Connexion directe autorisée (effectif au prochain salon)",
           "info",
         );
       } else {
@@ -63,12 +63,12 @@ export function SettingsModal() {
           <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0B0C10] p-3.5">
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-medium text-white">
-                <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                <span>Mode Confidentiel IP (Relais Iroh)</span>
+                <Shield className="h-4 w-4 text-emerald-400" />
+                <span>Connexion protégée</span>
               </div>
               <p className="text-[11px] leading-relaxed text-zinc-400">
-                Force tout le trafic via les relais chiffrés Iroh et n'expose
-                jamais votre adresse IP directe aux autres pairs.
+                Masque votre adresse IP en passant par une connexion chiffrée
+                avec les autres auditeurs du salon.
               </p>
             </div>
             <button
