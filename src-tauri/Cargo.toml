@@ -1,0 +1,43 @@
+[package]
+name = "vinyl-p2p"
+version = "0.1.0"
+description = "Application desktop d'écoute musicale P2P lossless (Tauri v2 + Rust + Iroh)"
+authors = ["nomaiden"]
+edition = "2024"
+
+[lib]
+name = "vinyl_p2p_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+
+# Async & Serialization
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+# Logging & Errors
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+anyhow = "1"
+thiserror = "2"
+
+# HTTP (Spotify oEmbed)
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+# P2P Networking (Iroh ecosystem — verified compatible versions)
+iroh = "1"
+iroh-gossip = "0.103"
+iroh-blobs = "0.105"
+
+# Native Audio Engine
+symphonia = { version = "0.5", features = ["all"] }
+rubato = "0.16"
+ringbuf = "0.4"
+cpal = "0.15"
