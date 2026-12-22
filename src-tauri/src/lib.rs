@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod audio_decode;
 pub mod commands;
 pub mod p2p;
 pub mod room;

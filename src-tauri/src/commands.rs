@@ -1,12 +1,15 @@
 //! Frontière Tauri — Commandes `#[tauri::command]` et émission d'événements backend -> frontend.
 
+use std::collections::HashMap;
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
-use crate::audio::{AudioDeviceInfo, AudioManager};
+use crate::audio::{probe_audio_metadata, AudioDeviceInfo, AudioManager};
 use crate::p2p::{P2pManager, P2pStatus};
-use crate::room::{PlaybackStatus, RoomManager, RoomState, SkipOutcome};
+use crate::room::{PlaybackStatus, RoomManager, RoomState, SkipOutcome, Track, TrackSource};
 use crate::ytdlp::{MediaResolver, YtDlpStatus};
 
 pub const EVENT_ROOM_STATE: &str = "room:state-updated";
@@ -22,6 +25,8 @@ pub struct AppState {
     pub audio: tokio::sync::Mutex<AudioManager>,
     pub media: MediaResolver,
     pub ticket: tokio::sync::Mutex<Option<String>>,
+    /// Associe chaque `TrackId` à son chemin local sur disque (local, cache yt-dlp ou blob Iroh).
+    pub track_files: tokio::sync::Mutex<HashMap<Uuid, PathBuf>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -65,6 +70,54 @@ fn emit_system_chat(app: &AppHandle, kind: ChatEntryKind, content: String, meta:
         meta,
     };
     let _ = app.emit(EVENT_CHAT_MESSAGE, entry);
+}
+
+async fn local_peer_identity(state: &AppState) -> (String, String) {
+    let room = state.room.lock().await;
+    let rs = room.state();
+    let id = rs.local_peer_id.clone();
+    let name = rs
+        .peers
+        .get(&id)
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| "Vous".to_string());
+    (id, name)
+}
+
+async fn enqueue_and_maybe_play(
+    track: Track,
+    file_path: PathBuf,
+    app: &AppHandle,
+    state: &AppState,
+) {
+    let track_id = track.id;
+    let badge = track.quality.badge_label(&track.source);
+    let summary = format!("{} — {}", track.title, track.artist);
+    let added_by = track.added_by_name.clone();
+
+    state.track_files.lock().await.insert(track_id, file_path.clone());
+
+    let (became_active, snapshot) = {
+        let mut room = state.room.lock().await;
+        let active = room.enqueue_track(track);
+        if active {
+            room.start_playback(track_id, 0, 0);
+        }
+        (active, room.state().clone())
+    };
+
+    if became_active {
+        let audio = state.audio.lock().await;
+        audio.load_file(file_path, true, 0);
+    }
+
+    let _ = app.emit(EVENT_ROOM_STATE, snapshot);
+    emit_system_chat(
+        app,
+        ChatEntryKind::TrackAdded,
+        format!("Ajouté : {summary}"),
+        Some(format!("{badge} · par {added_by}")),
+    );
 }
 
 #[tauri::command]
@@ -119,7 +172,6 @@ pub async fn create_room(
         return Err("Le nom du salon et le pseudo sont requis.".to_string());
     }
 
-    // Identifiant local temporaire avant intégration Iroh EndpointId à l'Étape 5.
     let local_peer_id = format!("local-host-{}", Uuid::new_v4().simple());
     let manager = RoomManager::create_room(
         trimmed_room.to_string(),
@@ -128,9 +180,10 @@ pub async fn create_room(
     );
     let snapshot_state = manager.state().clone();
     *state.room.lock().await = manager;
-
-    // Ticket non encore généré tant que la couche Iroh (Étape 5) n'est pas active.
     *state.ticket.lock().await = None;
+    state.track_files.lock().await.clear();
+    state.audio.lock().await.stop();
+
     let p2p_status = state.p2p.lock().await.status();
 
     let _ = app.emit(EVENT_ROOM_STATE, &snapshot_state);
@@ -139,8 +192,8 @@ pub async fn create_room(
     emit_system_chat(
         &app,
         ChatEntryKind::System,
-        format!("Salon « {trimmed_room} » initialisé localement."),
-        Some("Couche P2P Iroh & moteur audio natif à venir aux Étapes 4–5.".to_string()),
+        format!("Salon « {trimmed_room} » prêt (moteur audio natif actif)."),
+        Some("Couche P2P Iroh multi-pairs à venir à l'Étape 5.".to_string()),
     );
 
     Ok(RoomSessionSnapshot {
@@ -165,8 +218,10 @@ pub async fn join_room(
 
 #[tauri::command]
 pub async fn leave_room(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.audio.lock().await.stop();
     *state.room.lock().await = RoomManager::new();
     *state.ticket.lock().await = None;
+    state.track_files.lock().await.clear();
     let p2p_status = state.p2p.lock().await.status();
 
     let _ = app.emit(EVENT_ROOM_STATE, RoomState::default());
@@ -186,15 +241,7 @@ pub async fn send_chat_message(
         return Ok(());
     }
 
-    let sender_name = {
-        let room = state.room.lock().await;
-        let rs = room.state();
-        rs.peers
-            .get(&rs.local_peer_id)
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "Vous".to_string())
-    };
-
+    let (_, sender_name) = local_peer_identity(&state).await;
     let is_command = trimmed.starts_with('!') || trimmed.starts_with("m!");
     let entry = ChatEntry {
         id: Uuid::new_v4(),
@@ -217,17 +264,40 @@ pub async fn request_play(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let trimmed = query.trim();
+    let trimmed = query.trim().to_string();
     if trimmed.is_empty() {
         return Err("Indiquez une URL ou un titre à rechercher.".to_string());
     }
-    let _ = state;
+
     emit_system_chat(
         &app,
         ChatEntryKind::System,
-        format!("Demande reçue : {trimmed}"),
-        Some("La résolution yt-dlp / Spotify sera branchée à l'Étape 4.".to_string()),
+        format!("Résolution média : {trimmed}…"),
+        None,
     );
+
+    let resolved = state
+        .media
+        .resolve_and_download(&trimmed)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+
+    let (added_by, added_by_name) = local_peer_identity(&state).await;
+    let track = Track {
+        id: Uuid::new_v4(),
+        title: resolved.title,
+        artist: resolved.artist,
+        duration_ms: resolved.duration_ms,
+        source: resolved.source,
+        quality: resolved.quality,
+        cover_url: resolved.cover_url,
+        blob_hash: None,
+        file_ext: resolved.file_ext,
+        added_by,
+        added_by_name,
+    };
+
+    enqueue_and_maybe_play(track, resolved.file_path, &app, &state).await;
     Ok(())
 }
 
@@ -237,38 +307,63 @@ pub async fn add_local_file(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return Err("Chemin de fichier invalide.".to_string());
+    let file_path = PathBuf::from(path.trim());
+    if !file_path.is_file() {
+        return Err(format!("Fichier introuvable : {}", file_path.display()));
     }
-    let _ = state;
-    emit_system_chat(
-        &app,
-        ChatEntryKind::System,
-        format!("Fichier reçu : {trimmed}"),
-        Some("Le décodage Symphonia et le partage iroh-blobs seront branchés aux Étapes 4–5.".to_string()),
-    );
+
+    let probe_path = file_path.clone();
+    let probed = tokio::task::spawn_blocking(move || probe_audio_metadata(&probe_path))
+        .await
+        .map_err(|e| format!("Erreur thread probing: {e}"))?
+        .map_err(|e| format!("{e:#}"))?;
+
+    let (added_by, added_by_name) = local_peer_identity(&state).await;
+    let track = Track {
+        id: Uuid::new_v4(),
+        title: probed.title,
+        artist: probed.artist,
+        duration_ms: probed.duration_ms,
+        source: TrackSource::LocalFile,
+        quality: probed.quality,
+        cover_url: None,
+        blob_hash: None,
+        file_ext: probed.file_ext,
+        added_by,
+        added_by_name,
+    };
+
+    enqueue_and_maybe_play(track, file_path, &app, &state).await;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn toggle_play_pause(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let updated = {
+    let current_pos = state.audio.lock().await.position_ms();
+    let (new_playing, updated) = {
         let mut room = state.room.lock().await;
         let status = room.state().playback.status;
-        let pos = room.state().playback.position_ms;
-        let changed = match status {
-            PlaybackStatus::Playing => room.pause(pos),
-            PlaybackStatus::Paused | PlaybackStatus::Buffering => room.resume(pos, 0),
-            PlaybackStatus::Idle => false,
-        };
-        if changed {
-            Some(room.state().clone())
-        } else {
-            None
+        match status {
+            PlaybackStatus::Playing => {
+                let changed = room.pause(current_pos);
+                (Some(false), changed.then(|| room.state().clone()))
+            }
+            PlaybackStatus::Paused | PlaybackStatus::Buffering => {
+                let changed = room.resume(current_pos, 0);
+                (Some(true), changed.then(|| room.state().clone()))
+            }
+            PlaybackStatus::Idle => (None, None),
         }
     };
 
+    if let Some(play) = new_playing {
+        let audio = state.audio.lock().await;
+        if play {
+            audio.play();
+        } else {
+            audio.pause();
+        }
+    }
     if let Some(rs) = updated {
         let _ = app.emit(EVENT_ROOM_STATE, rs);
     }
@@ -277,14 +372,11 @@ pub async fn toggle_play_pause(app: AppHandle, state: State<'_, AppState>) -> Re
 
 #[tauri::command]
 pub async fn pause_playback(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let current_pos = state.audio.lock().await.position_ms();
+    state.audio.lock().await.pause();
     let updated = {
         let mut room = state.room.lock().await;
-        let pos = room.state().playback.position_ms;
-        if room.pause(pos) {
-            Some(room.state().clone())
-        } else {
-            None
-        }
+        room.pause(current_pos).then(|| room.state().clone())
     };
     if let Some(rs) = updated {
         let _ = app.emit(EVENT_ROOM_STATE, rs);
@@ -294,14 +386,11 @@ pub async fn pause_playback(app: AppHandle, state: State<'_, AppState>) -> Resul
 
 #[tauri::command]
 pub async fn resume_playback(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let current_pos = state.audio.lock().await.position_ms();
+    state.audio.lock().await.play();
     let updated = {
         let mut room = state.room.lock().await;
-        let pos = room.state().playback.position_ms;
-        if room.resume(pos, 0) {
-            Some(room.state().clone())
-        } else {
-            None
-        }
+        room.resume(current_pos, 0).then(|| room.state().clone())
     };
     if let Some(rs) = updated {
         let _ = app.emit(EVENT_ROOM_STATE, rs);
@@ -311,15 +400,40 @@ pub async fn resume_playback(app: AppHandle, state: State<'_, AppState>) -> Resu
 
 #[tauri::command]
 pub async fn request_skip(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let (outcome, updated_state) = {
+    let (outcome, next_track_id, updated_state) = {
         let mut room = state.room.lock().await;
         let local_id = room.state().local_peer_id.clone();
         let Some(track_id) = room.state().playback.current_track.as_ref().map(|t| t.id) else {
             return Ok(());
         };
         let outcome = room.request_skip(&local_id, track_id);
-        (outcome, room.state().clone())
+        let next_id = match &outcome {
+            SkipOutcome::OwnerSkip { next_track, .. }
+            | SkipOutcome::VotePassed { next_track, .. } => next_track.as_ref().map(|t| t.id),
+            _ => None,
+        };
+        if let Some(id) = next_id {
+            room.start_playback(id, 0, 0);
+        }
+        (outcome, next_id, room.state().clone())
     };
+
+    match &outcome {
+        SkipOutcome::OwnerSkip { .. } | SkipOutcome::VotePassed { .. } => {
+            if let Some(next_id) = next_track_id {
+                let maybe_path = state.track_files.lock().await.get(&next_id).cloned();
+                let audio = state.audio.lock().await;
+                if let Some(path) = maybe_path {
+                    audio.load_file(path, true, 0);
+                } else {
+                    audio.stop();
+                }
+            } else {
+                state.audio.lock().await.stop();
+            }
+        }
+        _ => {}
+    }
 
     let _ = app.emit(EVENT_ROOM_STATE, updated_state);
 
@@ -378,6 +492,7 @@ pub async fn seek_track(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    state.audio.lock().await.seek(position_ms);
     let updated = {
         let mut room = state.room.lock().await;
         if room.state().playback.current_track.is_some() {
