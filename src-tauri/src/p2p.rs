@@ -2,7 +2,7 @@
 //! Mode Confidentiel IP (relais chiffré uniquement via `clear_ip_transports`),
 //! tickets sans IP, distribution bit-exact et synchronisation horloge monotone.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
@@ -16,13 +16,16 @@ use iroh::protocol::Router;
 use iroh::{Endpoint, EndpointId, RelayMode, SecretKey};
 use iroh_blobs::api::blobs::BlobStatus;
 use iroh_blobs::api::downloader::DownloadProgressItem;
+use iroh_blobs::store::fs::options::Options as FsStoreOptions;
 use iroh_blobs::store::fs::FsStore;
+use iroh_blobs::store::{GcConfig, ProtectOutcome};
 use iroh_blobs::{BlobsProtocol, Hash};
 use iroh_gossip::{Gossip, GossipReceiver, GossipSender, TopicId};
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::JoinHandle;
 use uuid::Uuid;
 
+use crate::audio_decode::verify_audio_content;
 use crate::cover_art::{
     build_safe_cover_path, detect_cover_format, sanitize_cover_ext, MAX_COVER_SIZE_BYTES,
 };
@@ -118,6 +121,7 @@ pub struct P2pSession {
     pub router: Router,
     pub gossip: Gossip,
     pub store: FsStore,
+    ledger: SharedLedger,
     pub store_dir: PathBuf,
     pub gossip_sender: GossipSender,
     /// Topic Gossip réel, secret partagé entre membres admis.
@@ -192,14 +196,68 @@ where
         .map_err(|_| anyhow!("Téléchargement interrompu : aucune donnée reçue."))
 }
 
+/// Message affiché quand un fichier reçu n'est pas de l'audio malgré son extension.
+pub const NOT_AUDIO_ERROR: &str = "Fichier reçu refusé et supprimé : ce n'est pas de l'audio.";
+
+/// Fréquence d'effacement des blobs refusés dans le stockage de session.
+const REJECTED_BLOBS_SWEEP_INTERVAL: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
+
+/// Blobs demandés pendant la session : seuls ceux refusés après vérification sont effacés.
+#[derive(Debug, Default)]
+struct BlobLedger {
+    kept: HashSet<Hash>,
+    rejected: HashSet<Hash>,
+}
+
+type SharedLedger = Arc<Mutex<BlobLedger>>;
+
+fn lock_ledger(ledger: &SharedLedger) -> std::sync::MutexGuard<'_, BlobLedger> {
+    ledger
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Ouvre le stockage de session avec effacement périodique des blobs refusés.
+async fn open_session_store(store_dir: &Path, ledger: SharedLedger) -> Result<FsStore> {
+    let mut options = FsStoreOptions::new(store_dir);
+    options.gc = Some(GcConfig {
+        interval: REJECTED_BLOBS_SWEEP_INTERVAL,
+        add_protected: Some(Arc::new(move |live| {
+            live.extend(lock_ledger(&ledger).kept.iter().copied());
+            Box::pin(std::future::ready(ProtectOutcome::Continue))
+        })),
+    });
+    FsStore::load_with_opts(store_dir.join("blobs.db"), options)
+        .await
+        .map_err(|e| anyhow!("{e}"))
+}
+
 /// Partage et téléchargement de fichiers via `iroh-blobs`, indépendants du verrou `P2pManager`.
 #[derive(Debug, Clone)]
 pub struct BlobTransfers {
     store: FsStore,
     endpoint: Endpoint,
+    ledger: SharedLedger,
 }
 
 impl BlobTransfers {
+    /// Protège `hash` de l'effacement périodique, sauf s'il a déjà été refusé.
+    fn keep(&self, hash: Hash) -> Result<()> {
+        let mut ledger = lock_ledger(&self.ledger);
+        if ledger.rejected.contains(&hash) {
+            return Err(anyhow!(NOT_AUDIO_ERROR));
+        }
+        ledger.kept.insert(hash);
+        Ok(())
+    }
+
+    /// Refuse définitivement `hash` pour cette session et le laisse effacer du stockage.
+    fn reject(&self, hash: Hash) {
+        let mut ledger = lock_ledger(&self.ledger);
+        ledger.kept.remove(&hash);
+        ledger.rejected.insert(hash);
+    }
+
     /// Ingère un fichier local dans `iroh-blobs` sans recompression (transfert bit-exact).
     pub async fn share_file(&self, path: &Path) -> Result<String> {
         let abs = std::fs::canonicalize(path)
@@ -210,11 +268,13 @@ impl BlobTransfers {
             .add_path(&abs)
             .await
             .map_err(|e| anyhow!("Ajout iroh-blobs échoué: {e}"))?;
+        lock_ledger(&self.ledger).kept.insert(tag.hash);
         Ok(tag.hash.to_string())
     }
 
     /// Télécharge un blob bit-exact depuis les pairs fournisseurs et l'exporte dans `cache_dir`
-    /// après validation stricte de `file_ext` et confinement dans le dossier de cache.
+    /// après validation stricte de `file_ext`, confinement dans le dossier de cache et vérification
+    /// que le contenu est réellement de l'audio.
     pub async fn download_blob_to_file(
         &self,
         hash_str: &str,
@@ -239,6 +299,7 @@ impl BlobTransfers {
         if verified_dest.parent() != Some(canonical_cache.as_path()) {
             return Err(anyhow!("Chemin de destination hors du dossier cache."));
         }
+        self.keep(hash)?;
 
         let downloader = self.store.downloader(&self.endpoint);
         let mut progress = downloader
@@ -299,9 +360,31 @@ impl BlobTransfers {
             }
         }
 
-        if let Err(e) = self.store.blobs().export(hash, &verified_dest).await {
-            let _ = tokio::fs::remove_file(&verified_dest).await;
+        // Le fichier ne prend son nom définitif qu'une fois son contenu vérifié.
+        let tmp_path =
+            canonical_cache.join(format!(".{track_id}.{}.tmp", Uuid::new_v4().simple()));
+        if let Err(e) = self.store.blobs().export(hash, &tmp_path).await {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
             tracing::error!("Export iroh-blobs vers disque échoué: {e}");
+            return Err(anyhow!("Impossible d'enregistrer le fichier audio."));
+        }
+
+        let ext = sanitize_audio_ext(file_ext.unwrap_or_default())?;
+        let checked_path = tmp_path.clone();
+        // Un échec du thread (panique du décodeur) vaut refus.
+        let verdict = tokio::task::spawn_blocking(move || verify_audio_content(&checked_path, ext))
+            .await
+            .unwrap_or_else(|e| Err(anyhow!("Analyse interrompue : {e}")));
+        if let Err(err) = verdict {
+            tracing::warn!("Fichier reçu refusé ({hash_str}): {err:#}");
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            self.reject(hash);
+            return Err(anyhow!(NOT_AUDIO_ERROR));
+        }
+
+        if let Err(e) = tokio::fs::rename(&tmp_path, &verified_dest).await {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            tracing::error!("Renommage du fichier audio échoué: {e}");
             return Err(anyhow!("Impossible d'enregistrer le fichier audio."));
         }
 
@@ -334,6 +417,7 @@ impl BlobTransfers {
         if verified_dest.parent() != Some(canonical_covers.as_path()) {
             return Err(anyhow!("Chemin d'image hors du dossier cache."));
         }
+        self.keep(hash)?;
 
         let downloader = self.store.downloader(&self.endpoint);
         let mut progress = downloader
@@ -658,7 +742,8 @@ impl P2pManager {
                 anyhow!("Impossible d'ouvrir le stockage local.")
             })?;
         let store_dir = sessions_root_dir.join(format!("session-{}", Uuid::new_v4()));
-        let store = FsStore::load(&store_dir).await.map_err(|e| {
+        let ledger = SharedLedger::default();
+        let store = open_session_store(&store_dir, ledger.clone()).await.map_err(|e| {
             tracing::error!("Initialisation iroh-blobs FsStore échouée: {e}");
             anyhow!("Impossible d'ouvrir le stockage local.")
         })?;
@@ -699,6 +784,7 @@ impl P2pManager {
             router,
             gossip,
             store,
+            ledger,
             store_dir,
             gossip_sender,
             topic_id: ids.topic_id,
@@ -752,6 +838,7 @@ impl P2pManager {
         self.session.as_ref().map(|s| BlobTransfers {
             store: s.store.clone(),
             endpoint: s.endpoint.clone(),
+            ledger: s.ledger.clone(),
         })
     }
 

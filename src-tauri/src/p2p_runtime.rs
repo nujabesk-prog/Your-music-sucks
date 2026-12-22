@@ -21,7 +21,7 @@ use crate::commands::{
 };
 use crate::cover_art::store_validated_cover;
 use crate::cover_lookup::CoverLookupQuery;
-use crate::p2p::{build_safe_cache_track_path, P2pStatus};
+use crate::p2p::{build_safe_cache_track_path, P2pStatus, NOT_AUDIO_ERROR};
 use crate::p2p_directory::spawn_public_room_announcer;
 use crate::p2p_guards::{
     decode_gossip_payload, is_authorized_play_request, sanitize_cover_url_option,
@@ -560,6 +560,8 @@ pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
                                 tracing::error!("Téléchargement blob échoué pour {track_id}: {err}");
                                 let user_msg = if err.to_string().contains("Fichier trop volumineux.") {
                                     "Fichier trop volumineux.".to_string()
+                                } else if err.to_string() == NOT_AUDIO_ERROR {
+                                    NOT_AUDIO_ERROR.to_string()
                                 } else {
                                     "Impossible de récupérer le fichier audio.".to_string()
                                 };

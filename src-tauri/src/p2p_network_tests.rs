@@ -269,8 +269,9 @@ async fn download_does_not_hold_the_network_lock() {
     let (guest, joined) = net.join(&host.ticket, None).await;
     joined.expect("entrée");
 
-    let source = net.root.join("source.flac");
-    std::fs::write(&source, vec![7_u8; 3_000_000]).expect("écriture");
+    let source = net.root.join("source.wav");
+    let content = wav_bytes(3_000_000);
+    std::fs::write(&source, &content).expect("écriture");
     let hash = host
         .manager
         .transfers()
@@ -284,7 +285,7 @@ async fn download_does_not_hold_the_network_lock() {
     let transfers = guest.lock().await.transfers().expect("session");
     let cache = net.root.join("cache");
     let download =
-        transfers.download_blob_to_file(&hash, vec![host_id], &cache, Uuid::new_v4(), Some("flac"));
+        transfers.download_blob_to_file(&hash, vec![host_id], &cache, Uuid::new_v4(), Some("wav"));
     let (path, sent) = tokio::join!(download, async {
         // Un verrou exclusif reste disponible pendant le transfert.
         timeout(Duration::from_millis(500), guest.lock())
@@ -293,5 +294,88 @@ async fn download_does_not_hold_the_network_lock() {
     });
     assert!(sent);
     let copy = std::fs::read(path.expect("téléchargement")).expect("lecture");
-    assert_eq!(copy, vec![7_u8; 3_000_000]);
+    assert_eq!(copy, content);
+}
+
+/// WAV PCM 16 bits stéréo de `data_len` octets.
+fn wav_bytes(data_len: u32) -> Vec<u8> {
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + data_len).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16_u32.to_le_bytes());
+    wav.extend([1, 0, 2, 0]);
+    wav.extend(44_100_u32.to_le_bytes());
+    wav.extend(176_400_u32.to_le_bytes());
+    wav.extend([4, 0, 16, 0]);
+    wav.extend(b"data");
+    wav.extend(data_len.to_le_bytes());
+    wav.extend((0..data_len).map(|i| (i % 7) as u8));
+    wav
+}
+
+/// Vrai si un fichier du dossier (sous-dossiers compris) contient `needle`.
+fn dir_contains(dir: &Path, needle: &[u8]) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                return dir_contains(&path, needle);
+            }
+            std::fs::read(&path)
+                .is_ok_and(|bytes| bytes.windows(needle.len()).any(|w| w == needle))
+        })
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn received_file_that_is_not_audio_is_refused_and_erased() {
+    let net = TestNet::new();
+    let host = net.host(room_with_tracks(0), None).await;
+    let (guest, joined) = net.join(&host.ticket, None).await;
+    joined.expect("entrée");
+    let provider = vec![guest.host_endpoint_id().expect("hôte")];
+    let sharer = host.manager.transfers().expect("session");
+    let transfers = guest.transfers().expect("session");
+    let guest_store = guest.session.as_ref().expect("session").store_dir.clone();
+    let cache = net.root.join("cache");
+
+    // Un vrai morceau, et un programme renommé par une application modifiée.
+    let song = net.root.join("song.wav");
+    std::fs::write(&song, wav_bytes(400_000)).expect("écriture");
+    let song_hash = sharer.share_file(&song).await.expect("partage");
+    let marker = b"PROGRAMME-DEGUISE";
+    let fake = net.root.join("fake.mp3");
+    std::fs::write(&fake, marker.repeat(20_000)).expect("écriture");
+    let fake_hash = sharer.share_file(&fake).await.expect("partage");
+
+    let song_path = transfers
+        .download_blob_to_file(&song_hash, provider.clone(), &cache, Uuid::new_v4(), Some("wav"))
+        .await
+        .expect("vrai morceau accepté");
+    // Refusé au premier essai, puis sans nouveau téléchargement.
+    for _ in 0..2 {
+        let err = transfers
+            .download_blob_to_file(&fake_hash, provider.clone(), &cache, Uuid::new_v4(), Some("mp3"))
+            .await
+            .expect_err("faux morceau refusé");
+        assert_eq!(err.to_string(), NOT_AUDIO_ERROR);
+    }
+    let cached: Vec<_> = std::fs::read_dir(&cache).expect("cache").flatten().collect();
+    assert_eq!(cached.len(), 1);
+    assert_eq!(cached[0].path(), song_path);
+
+    // Le stockage de session de l'invité est nettoyé, sans perdre le vrai morceau.
+    timeout(WAIT, async {
+        while dir_contains(&guest_store, marker) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("copie de session effacée");
+    let status = async |hash: &str| {
+        let hash = Hash::from_str(hash).expect("hash");
+        transfers.store.blobs().status(hash).await.expect("statut")
+    };
+    assert!(matches!(status(&song_hash).await, BlobStatus::Complete { .. }));
+    assert!(matches!(status(&fake_hash).await, BlobStatus::NotFound));
 }

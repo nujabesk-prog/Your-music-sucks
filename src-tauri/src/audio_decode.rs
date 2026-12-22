@@ -562,3 +562,107 @@ pub fn run_decode_loop(
         }
     }
 }
+
+/// Paquets analysés au début d'un fichier reçu (environ une seconde de musique).
+const VERIFY_PACKETS: usize = 64;
+
+/// Vérifie d'après son contenu qu'un fichier est réellement de l'audio, quelle que soit
+/// l'extension annoncée. Reconnaître l'en-tête ne suffit pas : le lecteur MP3 trouve de faux
+/// débuts de trame dans n'importe quelles données, d'où le décodage des premiers paquets.
+pub fn verify_audio_content(path: &Path, ext: &str) -> Result<()> {
+    let (good, bad) = count_decodable_packets(path, ext)?;
+    if good == 0 || bad * 4 > good {
+        return Err(anyhow!("Contenu non audio ({good} paquets valides, {bad} invalides)."));
+    }
+    Ok(())
+}
+
+fn count_decodable_packets(path: &Path, ext: &str) -> Result<(usize, usize)> {
+    let mut hint = Hint::new();
+    hint.with_extension(ext);
+    let stream = MediaSourceStream::new(Box::new(File::open(path)?), Default::default());
+    let mut format = symphonia::default::get_probe()
+        .format(
+            &hint,
+            stream,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .map_err(|e| anyhow!("Format audio non reconnu : {e}"))?
+        .format;
+    let track = format
+        .default_track()
+        .ok_or_else(|| anyhow!("Aucune piste audio trouvée."))?;
+    let track_id = track.id;
+    let codec = track.codec_params.codec;
+    // Opus n'a pas de décodeur ici : seule la structure du conteneur est vérifiée.
+    let mut decoder = match symphonia::default::get_codecs()
+        .make(&track.codec_params, &DecoderOptions::default())
+    {
+        Ok(decoder) => Some(decoder),
+        Err(_) if codec == CODEC_TYPE_OPUS => None,
+        Err(e) => return Err(anyhow!("Codec audio non pris en charge : {e}")),
+    };
+
+    let (mut good, mut bad) = (0, 0);
+    while good + bad < VERIFY_PACKETS {
+        let Ok(packet) = format.next_packet() else {
+            break;
+        };
+        if packet.track_id() != track_id {
+            continue;
+        }
+        let valid = match decoder.as_mut() {
+            Some(decoder) => decoder.decode(&packet).is_ok(),
+            None => !packet.data.is_empty(),
+        };
+        if valid {
+            good += 1;
+        } else {
+            bad += 1;
+        }
+    }
+    Ok((good, bad))
+}
+
+#[cfg(test)]
+mod verify_tests {
+    use super::*;
+
+    fn verify(bytes: &[u8], ext: &str) -> Result<()> {
+        let path = std::env::temp_dir().join(format!("rodillos-verify-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&path, bytes).expect("écriture");
+        let verdict = verify_audio_content(&path, ext);
+        let _ = std::fs::remove_file(&path);
+        verdict
+    }
+
+    /// Trame MP3 silencieuse valide (MPEG-1 Layer III, 128 kbit/s, 44,1 kHz).
+    fn silent_mp3_frame() -> Vec<u8> {
+        let mut frame = vec![0xFF, 0xFB, 0x90, 0x00];
+        frame.resize(417, 0);
+        frame
+    }
+
+    #[test]
+    fn content_decides_not_the_extension() {
+        let mp3 = silent_mp3_frame().repeat(100);
+        assert!(verify(&mp3, "mp3").is_ok());
+        assert!(verify(&mp3, "flac").is_ok());
+        assert!(verify(b"MZ\x90 programme".repeat(5_000).as_slice(), "mp3").is_err());
+        assert!(verify(&[0; 200_000], "wav").is_err());
+        assert!(verify(b"", "mp3").is_err());
+    }
+
+    #[test]
+    fn recognized_header_followed_by_other_data_is_refused() {
+        // Des en-têtes de trame plausibles, mais un contenu impossible à décoder.
+        let mut fake = silent_mp3_frame().repeat(4);
+        for _ in 0..100 {
+            let mut frame = silent_mp3_frame();
+            frame[4..].fill(0xFF);
+            fake.extend(frame);
+        }
+        assert!(verify(&fake, "mp3").is_err());
+    }
+}
