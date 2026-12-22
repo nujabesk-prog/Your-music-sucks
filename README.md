@@ -79,7 +79,7 @@ L'application fonctionne sans `yt-dlp` pour les fichiers locaux, mais nécessite
 Prérequis : **Rust (stable)**, **Node.js 20+**, et sous Linux `webkit2gtk-4.1`, `gtk3`, `alsa-lib`.
 
 ```bash
-git clone https://github.com/<votre-compte>/vinyl-p2p.git
+git clone https://github.com/nujabesk-prog/vinyl-p2p.git
 cd vinyl-p2p
 npm install
 
@@ -164,7 +164,7 @@ Local file sharing works without `yt-dlp`, while `!play` requires `yt-dlp` in yo
 Requirements: **Rust (stable)**, **Node.js 20+**, and on Linux `webkit2gtk-4.1`, `gtk3`, `alsa-lib`.
 
 ```bash
-git clone https://github.com/<your-account>/vinyl-p2p.git
+git clone https://github.com/nujabesk-prog/vinyl-p2p.git
 cd vinyl-p2p
 npm install
 

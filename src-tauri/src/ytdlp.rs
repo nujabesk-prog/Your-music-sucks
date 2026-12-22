@@ -113,6 +113,7 @@ fn detect_format_from_ytdlp(ext: Option<&str>, acodec: Option<&str>) -> AudioFor
 
 /// Construit une commande `yt-dlp` sans flash de console sous Windows (`CREATE_NO_WINDOW`).
 fn ytdlp_command() -> Command {
+    #[allow(unused_mut)]
     let mut cmd = Command::new("yt-dlp");
     #[cfg(target_os = "windows")]
     {
