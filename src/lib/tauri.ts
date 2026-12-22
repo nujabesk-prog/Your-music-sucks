@@ -5,9 +5,13 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type {
   AudioDeviceInfo,
   ChatEntry,
+  FavoriteTrack,
   P2pStatus,
+  PublicRoomAnnouncement,
   RoomSessionSnapshot,
   RoomState,
+  SavedChannel,
+  UserSettings,
   YtDlpStatus,
 } from "../types/room";
 
@@ -34,15 +38,27 @@ export function isSupportedAudioPath(path: string): boolean {
 export async function apiCreateRoom(
   roomName: string,
   username: string,
+  isPublic = false,
+  password?: string,
 ): Promise<RoomSessionSnapshot> {
-  return invoke<RoomSessionSnapshot>("create_room", { roomName, username });
+  return invoke<RoomSessionSnapshot>("create_room", {
+    roomName,
+    username,
+    isPublic,
+    password: password?.trim() ? password.trim() : null,
+  });
 }
 
 export async function apiJoinRoom(
   ticket: string,
   username: string,
+  password?: string,
 ): Promise<RoomSessionSnapshot> {
-  return invoke<RoomSessionSnapshot>("join_room", { ticket, username });
+  return invoke<RoomSessionSnapshot>("join_room", {
+    ticket,
+    username,
+    password: password?.trim() ? password.trim() : null,
+  });
 }
 
 export async function apiLeaveRoom(): Promise<void> {
@@ -78,7 +94,9 @@ export async function apiRequestSkip(): Promise<void> {
 }
 
 export async function apiSeekTrack(positionMs: number): Promise<void> {
-  return invoke("seek_track", { positionMs: Math.max(0, Math.round(positionMs)) });
+  return invoke("seek_track", {
+    positionMs: Math.max(0, Math.round(positionMs)),
+  });
 }
 
 export async function apiSetVolume(volume: number): Promise<number> {
@@ -97,6 +115,50 @@ export async function apiGetYtDlpStatus(): Promise<YtDlpStatus> {
   return invoke<YtDlpStatus>("get_ytdlp_status");
 }
 
+export async function apiGetSavedChannels(): Promise<SavedChannel[]> {
+  return invoke<SavedChannel[]>("get_saved_channels");
+}
+
+export async function apiDeleteSavedChannel(
+  channelId: string,
+): Promise<SavedChannel[]> {
+  return invoke<SavedChannel[]>("delete_saved_channel", { channelId });
+}
+
+export async function apiGetFavorites(): Promise<FavoriteTrack[]> {
+  return invoke<FavoriteTrack[]>("get_favorites");
+}
+
+export async function apiToggleFavorite(
+  track: FavoriteTrack,
+): Promise<[boolean, FavoriteTrack[]]> {
+  return invoke<[boolean, FavoriteTrack[]]>("toggle_favorite", { track });
+}
+
+export async function apiGetUserSettings(): Promise<UserSettings> {
+  return invoke<UserSettings>("get_user_settings");
+}
+
+export async function apiUpdateUserSettings(
+  settings: UserSettings,
+): Promise<UserSettings> {
+  return invoke<UserSettings>("update_user_settings", { settings });
+}
+
+export async function apiStartPublicDirectory(): Promise<
+  PublicRoomAnnouncement[]
+> {
+  return invoke<PublicRoomAnnouncement[]>("start_public_directory");
+}
+
+export async function apiStopPublicDirectory(): Promise<void> {
+  return invoke("stop_public_directory");
+}
+
+export async function apiListPublicRooms(): Promise<PublicRoomAnnouncement[]> {
+  return invoke<PublicRoomAnnouncement[]>("list_public_rooms");
+}
+
 export async function openAudioFileDialog(): Promise<string[] | null> {
   const selected = await open({
     multiple: true,
@@ -113,11 +175,16 @@ export async function openAudioFileDialog(): Promise<string[] | null> {
   return Array.isArray(selected) ? selected : [selected];
 }
 
+export type OsMediaAction = "play" | "pause" | "toggle" | "next";
+
 export interface BackendEventHandlers {
   onRoomState: (state: RoomState) => void;
   onTicket: (ticket: string | null) => void;
   onP2pStatus: (status: P2pStatus) => void;
   onChatMessage: (entry: ChatEntry) => void;
+  onDirectoryRooms: (rooms: PublicRoomAnnouncement[]) => void;
+  onAuthRejected: (reason: string) => void;
+  onOsMediaAction: (action: OsMediaAction) => void;
   onDragEnter: () => void;
   onDragLeave: () => void;
   onFilesDropped: (paths: string[]) => void;
@@ -125,8 +192,7 @@ export interface BackendEventHandlers {
 
 /**
  * Abonne proprement tous les listeners Tauri en un seul point.
- * Retourne une fonction de nettoyage qui garantit l'appel à `unlisten()` même
- * en cas de démontage rapide (React 19 StrictMode).
+ * Nettoie tous les `unlisten()` au démontage (compatible React 19 StrictMode).
  */
 export function subscribeBackendEvents(
   handlers: BackendEventHandlers,
@@ -168,6 +234,24 @@ export function subscribeBackendEvents(
   void register(
     listen<ChatEntry>("chat:message", (event) => {
       handlers.onChatMessage(event.payload);
+    }),
+  );
+
+  void register(
+    listen<PublicRoomAnnouncement[]>("directory:rooms-updated", (event) => {
+      handlers.onDirectoryRooms(event.payload);
+    }),
+  );
+
+  void register(
+    listen<string>("room:auth-rejected", (event) => {
+      handlers.onAuthRejected(event.payload);
+    }),
+  );
+
+  void register(
+    listen<OsMediaAction>("media:os-action", (event) => {
+      handlers.onOsMediaAction(event.payload);
     }),
   );
 

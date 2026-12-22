@@ -1,13 +1,19 @@
 import { create } from "zustand";
-import type {
-  AudioDeviceInfo,
-  ChatEntry,
-  P2pStatus,
-  RoomState,
-  YtDlpStatus,
+import {
+  formatQualityBadge,
+  type AudioDeviceInfo,
+  type ChatEntry,
+  type FavoriteTrack,
+  type P2pStatus,
+  type PublicRoomAnnouncement,
+  type RoomState,
+  type SavedChannel,
+  type SessionHistoryItem,
+  type UserSettings,
+  type YtDlpStatus,
 } from "../types/room";
 
-export type RightPanelTab = "chat" | "queue";
+export type RightPanelTab = "chat" | "queue" | "history";
 
 interface ToastMessage {
   id: number;
@@ -24,11 +30,16 @@ interface RoomStoreState {
   selectedDeviceId: string;
   volume: number;
   ytdlpStatus: YtDlpStatus | null;
+  settings: UserSettings;
+  savedChannels: SavedChannel[];
+  publicRooms: PublicRoomAnnouncement[];
+  favorites: FavoriteTrack[];
+  sessionHistory: SessionHistoryItem[];
   messages: ChatEntry[];
   activeTab: RightPanelTab;
   isDraggingFile: boolean;
+  settingsOpen: boolean;
   toast: ToastMessage | null;
-  /** Horodatage local `performance.now()` du dernier snapshot position_ms reçu du backend. */
   positionAnchorMs: number;
   positionSyncedAt: number;
 
@@ -39,16 +50,22 @@ interface RoomStoreState {
   setSelectedDeviceId: (id: string) => void;
   setVolume: (volume: number) => void;
   setYtDlpStatus: (status: YtDlpStatus) => void;
+  setSettings: (settings: UserSettings) => void;
+  setSavedChannels: (channels: SavedChannel[]) => void;
+  setPublicRooms: (rooms: PublicRoomAnnouncement[]) => void;
+  setFavorites: (favorites: FavoriteTrack[]) => void;
   appendMessage: (entry: ChatEntry) => void;
   clearMessages: () => void;
   setActiveTab: (tab: RightPanelTab) => void;
   setIsDraggingFile: (dragging: boolean) => void;
+  setSettingsOpen: (open: boolean) => void;
   showToast: (text: string, tone?: "info" | "success" | "error") => void;
   clearToast: () => void;
   resetSession: () => void;
 }
 
 const MAX_CHAT_HISTORY = 200;
+const MAX_TRACK_HISTORY = 100;
 let toastCounter = 0;
 
 export const useRoomStore = create<RoomStoreState>((set) => ({
@@ -60,20 +77,52 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   selectedDeviceId: "default",
   volume: 0.85,
   ytdlpStatus: null,
+  settings: {
+    privacy_relay_only: true,
+    audio_normalization: false,
+    username: null,
+  },
+  savedChannels: [],
+  publicRooms: [],
+  favorites: [],
+  sessionHistory: [],
   messages: [],
   activeTab: "chat",
   isDraggingFile: false,
+  settingsOpen: false,
   toast: null,
   positionAnchorMs: 0,
   positionSyncedAt: 0,
 
   applyRoomState: (roomState) => {
     const active = roomState.room_name.trim().length > 0;
-    set({
-      inRoom: active,
-      room: active ? roomState : null,
-      positionAnchorMs: roomState.playback.position_ms,
-      positionSyncedAt: performance.now(),
+    set((prev) => {
+      let nextHistory = prev.sessionHistory;
+      const cur = roomState.playback.current_track;
+      if (active && cur && prev.sessionHistory[0]?.id !== cur.id) {
+        const item: SessionHistoryItem = {
+          id: cur.id,
+          title: cur.title,
+          artist: cur.artist,
+          duration_ms: cur.duration_ms,
+          quality_badge: formatQualityBadge(cur.quality, cur.source),
+          added_by_name: cur.added_by_name,
+          cover_url: cur.cover_url,
+          played_at: Math.floor(Date.now() / 1000),
+        };
+        nextHistory = [
+          item,
+          ...prev.sessionHistory.filter((h) => h.id !== cur.id),
+        ].slice(0, MAX_TRACK_HISTORY);
+      }
+
+      return {
+        inRoom: active,
+        room: active ? roomState : null,
+        sessionHistory: nextHistory,
+        positionAnchorMs: roomState.playback.position_ms,
+        positionSyncedAt: performance.now(),
+      };
     });
   },
 
@@ -94,6 +143,10 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   setSelectedDeviceId: (selectedDeviceId) => set({ selectedDeviceId }),
   setVolume: (volume) => set({ volume: Math.max(0, Math.min(1, volume)) }),
   setYtDlpStatus: (ytdlpStatus) => set({ ytdlpStatus }),
+  setSettings: (settings) => set({ settings }),
+  setSavedChannels: (savedChannels) => set({ savedChannels }),
+  setPublicRooms: (publicRooms) => set({ publicRooms }),
+  setFavorites: (favorites) => set({ favorites }),
 
   appendMessage: (entry) =>
     set((prev) => {
@@ -109,6 +162,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   clearMessages: () => set({ messages: [] }),
   setActiveTab: (activeTab) => set({ activeTab }),
   setIsDraggingFile: (isDraggingFile) => set({ isDraggingFile }),
+  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
 
   showToast: (text, tone = "info") => {
     toastCounter += 1;
@@ -124,6 +178,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
       ticket: null,
       p2pStatus: "disconnected",
       messages: [],
+      sessionHistory: [],
       isDraggingFile: false,
       positionAnchorMs: 0,
       positionSyncedAt: 0,

@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  Copy,
+  Heart,
   HelpCircle,
+  History,
   ListMusic,
   MessageSquare,
   Music2,
@@ -9,12 +12,14 @@ import {
   Terminal,
 } from "lucide-react";
 import { executeChatInput } from "../lib/commands";
+import { apiToggleFavorite } from "../lib/tauri";
 import { useRoomStore } from "../store/useRoomStore";
 import {
   formatDuration,
   formatQualityBadge,
   isTrackLossless,
   type ChatEntry,
+  type FavoriteTrack,
 } from "../types/room";
 
 function ChatItem({ entry }: { entry: ChatEntry }) {
@@ -107,9 +112,15 @@ export function RightPanel() {
   const setActiveTab = useRoomStore((s) => s.setActiveTab);
   const messages = useRoomStore((s) => s.messages);
   const queue = useRoomStore((s) => s.room?.queue ?? []);
+  const sessionHistory = useRoomStore((s) => s.sessionHistory);
+  const favorites = useRoomStore((s) => s.favorites);
+  const setFavorites = useRoomStore((s) => s.setFavorites);
   const showToast = useRoomStore((s) => s.showToast);
 
   const [input, setInput] = useState("");
+  const [historyFilter, setHistoryFilter] = useState<"session" | "favorites">(
+    "session",
+  );
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -131,14 +142,38 @@ export function RightPanel() {
     }
   };
 
+  const favoriteIds = new Set(favorites.map((f) => f.id));
+
+  const handleToggleFav = async (track: FavoriteTrack) => {
+    try {
+      const [added, updated] = await apiToggleFavorite(track);
+      setFavorites(updated);
+      showToast(
+        added ? "Ajouté aux favoris locaux" : "Retiré des favoris",
+        "info",
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  };
+
+  const handleCopyTrack = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("Copié dans le presse-papiers", "success");
+    } catch {
+      showToast("Impossible d'accéder au presse-papiers", "error");
+    }
+  };
+
   return (
     <aside className="flex w-80 shrink-0 flex-col border-l border-white/[0.08] bg-[#12141A]/90 backdrop-blur-md xl:w-96">
-      {/* Onglets Chat / Queue */}
-      <div className="flex h-11 shrink-0 border-b border-white/[0.08] px-2">
+      {/* Onglets Chat / File / Historique */}
+      <div className="flex h-11 shrink-0 border-b border-white/[0.08] px-1.5">
         <button
           type="button"
           onClick={() => setActiveTab("chat")}
-          className={`flex flex-1 cursor-pointer items-center justify-center gap-2 border-b-2 text-xs font-medium transition ${
+          className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 border-b-2 text-xs font-medium transition ${
             activeTab === "chat"
               ? "border-indigo-400 text-white"
               : "border-transparent text-zinc-400 hover:text-zinc-200"
@@ -151,22 +186,35 @@ export function RightPanel() {
         <button
           type="button"
           onClick={() => setActiveTab("queue")}
-          className={`flex flex-1 cursor-pointer items-center justify-center gap-2 border-b-2 text-xs font-medium transition ${
+          className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 border-b-2 text-xs font-medium transition ${
             activeTab === "queue"
               ? "border-indigo-400 text-white"
               : "border-transparent text-zinc-400 hover:text-zinc-200"
           }`}
         >
           <ListMusic className="h-3.5 w-3.5" />
-          <span>File d'attente</span>
+          <span>File</span>
           <span className="rounded-full bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
             {queue.length}
           </span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("history")}
+          className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 border-b-2 text-xs font-medium transition ${
+            activeTab === "history"
+              ? "border-indigo-400 text-white"
+              : "border-transparent text-zinc-400 hover:text-zinc-200"
+          }`}
+        >
+          <History className="h-3.5 w-3.5" />
+          <span>Historique</span>
+        </button>
       </div>
 
       {/* Contenu */}
-      {activeTab === "chat" ? (
+      {activeTab === "chat" && (
         <>
           <div className="flex-1 space-y-2.5 overflow-y-auto px-3.5 py-3">
             {messages.length === 0 ? (
@@ -205,7 +253,9 @@ export function RightPanel() {
             </div>
           </form>
         </>
-      ) : (
+      )}
+
+      {activeTab === "queue" && (
         <div className="flex-1 space-y-2 overflow-y-auto px-3.5 py-3">
           {queue.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
@@ -265,6 +315,159 @@ export function RightPanel() {
               );
             })
           )}
+        </div>
+      )}
+
+      {activeTab === "history" && (
+        <div className="flex flex-1 flex-col overflow-hidden">
+          <div className="flex gap-1.5 border-b border-white/[0.06] px-3.5 py-2">
+            <button
+              type="button"
+              onClick={() => setHistoryFilter("session")}
+              className={`flex-1 cursor-pointer rounded-md py-1 font-mono text-[11px] transition ${
+                historyFilter === "session"
+                  ? "bg-white/[0.1] text-white"
+                  : "text-zinc-500 hover:text-zinc-300"
+              }`}
+            >
+              Session ({sessionHistory.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryFilter("favorites")}
+              className={`flex-1 cursor-pointer rounded-md py-1 font-mono text-[11px] transition ${
+                historyFilter === "favorites"
+                  ? "bg-rose-500/20 text-rose-200"
+                  : "text-zinc-500 hover:text-zinc-300"
+              }`}
+            >
+              Favoris ({favorites.length})
+            </button>
+          </div>
+
+          <div className="flex-1 space-y-2 overflow-y-auto px-3.5 py-3">
+            {historyFilter === "session" ? (
+              sessionHistory.length === 0 ? (
+                <div className="flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
+                  <History className="mb-2 h-5 w-5 text-zinc-600" />
+                  <p>Aucun morceau joué dans cette session.</p>
+                </div>
+              ) : (
+                sessionHistory.map((item) => {
+                  const isFav = favoriteIds.has(item.id);
+                  const favPayload: FavoriteTrack = {
+                    id: item.id,
+                    title: item.title,
+                    artist: item.artist,
+                    duration_ms: item.duration_ms,
+                    source_url: null,
+                    quality_badge: item.quality_badge,
+                    added_by_name: item.added_by_name,
+                    saved_at: Math.floor(Date.now() / 1000),
+                  };
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#0B0C10]/70 p-2.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-medium text-zinc-100">
+                          {item.title}
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] text-zinc-400">
+                          {item.artist} · {item.added_by_name}
+                        </div>
+                        <div className="mt-1 flex items-center gap-2 font-mono text-[10px] text-zinc-500">
+                          <span>{item.quality_badge}</span>
+                          <span>{formatDuration(item.duration_ms)}</span>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopyTrack(`${item.title} - ${item.artist}`)
+                          }
+                          title="Copier le titre"
+                          className="cursor-pointer rounded-md p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleFav(favPayload)}
+                          title={
+                            isFav
+                              ? "Retirer des favoris"
+                              : "Sauvegarder en favoris"
+                          }
+                          className={`cursor-pointer rounded-md p-1.5 transition ${
+                            isFav
+                              ? "text-rose-400 hover:bg-rose-500/15"
+                              : "text-zinc-500 hover:bg-white/[0.06] hover:text-rose-300"
+                          }`}
+                        >
+                          <Heart
+                            className={`h-3.5 w-3.5 ${isFav ? "fill-current" : ""}`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )
+            ) : favorites.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
+                <Heart className="mb-2 h-5 w-5 text-zinc-600" />
+                <p>Aucun favori enregistré.</p>
+                <p className="mt-1 font-mono text-[11px] text-zinc-600">
+                  Cliquez sur le cœur dans l'historique
+                </p>
+              </div>
+            ) : (
+              favorites.map((fav) => (
+                <div
+                  key={fav.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#0B0C10]/70 p-2.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-medium text-zinc-100">
+                      {fav.title}
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] text-zinc-400">
+                      {fav.artist} · {fav.added_by_name}
+                    </div>
+                    <div className="mt-1 flex items-center gap-2 font-mono text-[10px] text-zinc-500">
+                      <span>{fav.quality_badge}</span>
+                      <span>{formatDuration(fav.duration_ms)}</span>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopyTrack(
+                          fav.source_url || `${fav.title} - ${fav.artist}`,
+                        )
+                      }
+                      title="Copier"
+                      className="cursor-pointer rounded-md p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleFav(fav)}
+                      title="Retirer des favoris"
+                      className="cursor-pointer rounded-md p-1.5 text-rose-400 transition hover:bg-rose-500/15"
+                    >
+                      <Heart className="h-3.5 w-3.5 fill-current" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       )}
     </aside>

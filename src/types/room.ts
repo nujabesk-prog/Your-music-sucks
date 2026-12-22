@@ -58,11 +58,61 @@ export interface RoomState {
   host_id: string;
   local_peer_id: string;
   is_host: boolean;
+  is_public: boolean;
+  requires_password: boolean;
   peers: Record<string, PeerInfo>;
   queue: Track[];
   playback: PlaybackState;
   skip_vote_track_id: string | null;
   skip_votes: string[];
+}
+
+export interface UserSettings {
+  privacy_relay_only: boolean;
+  audio_normalization: boolean;
+  username: string | null;
+}
+
+export interface SavedChannel {
+  id: string;
+  name: string;
+  topic_id: string;
+  ticket: string;
+  is_host: boolean;
+  is_public: boolean;
+  last_joined_at: number;
+  saved_queue: Track[];
+}
+
+export interface FavoriteTrack {
+  id: string;
+  title: string;
+  artist: string;
+  duration_ms: number;
+  source_url: string | null;
+  quality_badge: string;
+  added_by_name: string;
+  saved_at: number;
+}
+
+export interface PublicRoomAnnouncement {
+  room_id: string;
+  name: string;
+  current_track_title: string | null;
+  peer_count: number;
+  ticket: string;
+  host_id: string;
+}
+
+export interface SessionHistoryItem {
+  id: string;
+  title: string;
+  artist: string;
+  duration_ms: number;
+  quality_badge: string;
+  added_by_name: string;
+  cover_url: string | null;
+  played_at: number;
 }
 
 export type P2pStatus =

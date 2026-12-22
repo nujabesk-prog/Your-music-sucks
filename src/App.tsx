@@ -1,13 +1,22 @@
 import { useEffect } from "react";
+import { ChannelsRail } from "./components/ChannelsRail";
 import { DropOverlay } from "./components/DropOverlay";
 import { Lobby } from "./components/Lobby";
 import { RightPanel } from "./components/RightPanel";
+import { SettingsModal } from "./components/SettingsModal";
 import { TopBar } from "./components/TopBar";
 import { VinylStage } from "./components/VinylStage";
 import {
   apiAddLocalFile,
+  apiGetFavorites,
+  apiGetSavedChannels,
+  apiGetUserSettings,
   apiGetYtDlpStatus,
   apiListAudioDevices,
+  apiPausePlayback,
+  apiRequestSkip,
+  apiResumePlayback,
+  apiTogglePlayPause,
   isSupportedAudioPath,
   subscribeBackendEvents,
 } from "./lib/tauri";
@@ -56,6 +65,20 @@ function App() {
       onTicket: (ticket) => useRoomStore.getState().setTicket(ticket),
       onP2pStatus: (status) => useRoomStore.getState().setP2pStatus(status),
       onChatMessage: (entry) => useRoomStore.getState().appendMessage(entry),
+      onDirectoryRooms: (rooms) =>
+        useRoomStore.getState().setPublicRooms(rooms),
+      onAuthRejected: (reason) => {
+        const s = useRoomStore.getState();
+        s.resetSession();
+        s.showToast(reason || "Mot de passe du salon incorrect", "error");
+      },
+      onOsMediaAction: (action) => {
+        if (!useRoomStore.getState().inRoom) return;
+        if (action === "play") void apiResumePlayback().catch(() => {});
+        else if (action === "pause") void apiPausePlayback().catch(() => {});
+        else if (action === "toggle") void apiTogglePlayPause().catch(() => {});
+        else if (action === "next") void apiRequestSkip().catch(() => {});
+      },
       onDragEnter: () => {
         if (useRoomStore.getState().inRoom) {
           useRoomStore.getState().setIsDraggingFile(true);
@@ -79,13 +102,25 @@ function App() {
       },
     });
 
-    // Chargement initial des périphériques audio et du statut yt-dlp
+    // Chargement initial : sorties cpal, statut yt-dlp, réglages, carnet de salons & favoris
     void apiListAudioDevices()
       .then((devices) => store.setDevices(devices))
       .catch(() => {});
 
     void apiGetYtDlpStatus()
       .then((status) => store.setYtDlpStatus(status))
+      .catch(() => {});
+
+    void apiGetUserSettings()
+      .then((settings) => store.setSettings(settings))
+      .catch(() => {});
+
+    void apiGetSavedChannels()
+      .then((channels) => store.setSavedChannels(channels))
+      .catch(() => {});
+
+    void apiGetFavorites()
+      .then((favs) => store.setFavorites(favs))
       .catch(() => {});
 
     return () => {
@@ -99,6 +134,7 @@ function App() {
         <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0B0C10] text-zinc-100">
           <TopBar />
           <div className="flex min-h-0 flex-1 overflow-hidden">
+            <ChannelsRail />
             <VinylStage />
             <RightPanel />
           </div>
@@ -108,6 +144,7 @@ function App() {
       )}
 
       {isDraggingFile && <DropOverlay />}
+      <SettingsModal />
       <ToastBanner />
     </>
   );

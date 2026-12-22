@@ -1,0 +1,128 @@
+import { ShieldCheck, Sliders, Volume2, X } from "lucide-react";
+import { apiUpdateUserSettings } from "../lib/tauri";
+import { useRoomStore } from "../store/useRoomStore";
+
+export function SettingsModal() {
+  const settingsOpen = useRoomStore((s) => s.settingsOpen);
+  const setSettingsOpen = useRoomStore((s) => s.setSettingsOpen);
+  const settings = useRoomStore((s) => s.settings);
+  const setSettings = useRoomStore((s) => s.setSettings);
+  const showToast = useRoomStore((s) => s.showToast);
+
+  if (!settingsOpen) return null;
+
+  const toggleSetting = async (
+    key: "privacy_relay_only" | "audio_normalization",
+  ) => {
+    const next = { ...settings, [key]: !settings[key] };
+    setSettings(next);
+    try {
+      const saved = await apiUpdateUserSettings(next);
+      setSettings(saved);
+      if (key === "privacy_relay_only") {
+        showToast(
+          saved.privacy_relay_only
+            ? "Mode Confidentiel IP activé (effectif au prochain salon)"
+            : "Mode P2P Direct autorisé (effectif au prochain salon)",
+          "info",
+        );
+      } else {
+        showToast(
+          saved.audio_normalization
+            ? "Normalisation audio activée"
+            : "Normalisation audio désactivée",
+          "info",
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(msg, "error");
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 backdrop-blur-sm">
+      <div className="w-full max-w-md rounded-2xl border border-white/[0.1] bg-[#12141A] p-5 shadow-2xl">
+        <div className="mb-4 flex items-center justify-between border-b border-white/[0.08] pb-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <Sliders className="h-4 w-4 text-indigo-400" />
+            <span>Réglages — LOS RODILLOS PLAYER</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(false)}
+            aria-label="Fermer les réglages"
+            className="cursor-pointer rounded-md p-1 text-zinc-400 transition hover:bg-white/[0.06] hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-4">
+          {/* Confidentialité IP */}
+          <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0B0C10] p-3.5">
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-white">
+                <ShieldCheck className="h-4 w-4 text-emerald-400" />
+                <span>Mode Confidentiel IP (Relais Iroh)</span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-zinc-400">
+                Force tout le trafic via les relais chiffrés Iroh et n'expose
+                jamais votre adresse IP directe aux autres pairs.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.privacy_relay_only}
+              onClick={() => void toggleSetting("privacy_relay_only")}
+              className={`relative mt-0.5 h-5 w-9 shrink-0 cursor-pointer rounded-full transition ${
+                settings.privacy_relay_only ? "bg-emerald-500" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                  settings.privacy_relay_only
+                    ? "translate-x-4.5"
+                    : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Normalisation audio */}
+          <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0B0C10] p-3.5">
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-white">
+                <Volume2 className="h-4 w-4 text-indigo-400" />
+                <span>Normalisation audio</span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-zinc-400">
+                Égalise automatiquement le volume entre les fichiers locaux
+                (FLAC/WAV) et les flux YouTube / SoundCloud sans altérer le
+                signal.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.audio_normalization}
+              onClick={() => void toggleSetting("audio_normalization")}
+              className={`relative mt-0.5 h-5 w-9 shrink-0 cursor-pointer rounded-full transition ${
+                settings.audio_normalization ? "bg-indigo-500" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                  settings.audio_normalization
+                    ? "translate-x-4.5"
+                    : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

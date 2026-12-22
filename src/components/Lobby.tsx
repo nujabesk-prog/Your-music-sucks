@@ -1,100 +1,228 @@
-import { useState, type FormEvent } from "react";
-import { AlertTriangle, Disc3, Plus, Ticket, User } from "lucide-react";
-import { apiCreateRoom, apiJoinRoom } from "../lib/tauri";
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  AlertTriangle,
+  Bookmark,
+  Disc3,
+  Globe,
+  Lock,
+  Plus,
+  Radio,
+  ShieldCheck,
+  Sliders,
+  Ticket,
+  Trash2,
+  User,
+  Users,
+} from "lucide-react";
+import {
+  apiCreateRoom,
+  apiDeleteSavedChannel,
+  apiGetSavedChannels,
+  apiJoinRoom,
+  apiStartPublicDirectory,
+  apiStopPublicDirectory,
+  apiUpdateUserSettings,
+} from "../lib/tauri";
 import { useRoomStore } from "../store/useRoomStore";
+import type { PublicRoomAnnouncement, SavedChannel } from "../types/room";
 
 export function Lobby() {
   const ytdlpStatus = useRoomStore((s) => s.ytdlpStatus);
+  const settings = useRoomStore((s) => s.settings);
+  const setSettings = useRoomStore((s) => s.setSettings);
+  const savedChannels = useRoomStore((s) => s.savedChannels);
+  const setSavedChannels = useRoomStore((s) => s.setSavedChannels);
+  const publicRooms = useRoomStore((s) => s.publicRooms);
+  const setPublicRooms = useRoomStore((s) => s.setPublicRooms);
   const applyRoomState = useRoomStore((s) => s.applyRoomState);
   const setTicket = useRoomStore((s) => s.setTicket);
   const setP2pStatus = useRoomStore((s) => s.setP2pStatus);
+  const setSettingsOpen = useRoomStore((s) => s.setSettingsOpen);
   const showToast = useRoomStore((s) => s.showToast);
 
-  const [username, setUsername] = useState("nomaiden");
-  const [roomName, setRoomName] = useState("Studio Lossless");
+  const [username, setUsername] = useState(settings.username || "nomaiden");
+  const [roomName, setRoomName] = useState("Studio Los Rodillos");
+  const [isPublic, setIsPublic] = useState(false);
+  const [createPassword, setCreatePassword] = useState("");
   const [ticketInput, setTicketInput] = useState("");
+  const [joinPassword, setJoinPassword] = useState("");
+  const [directoryTab, setDirectoryTab] = useState<"public" | "saved">("public");
   const [busyMode, setBusyMode] = useState<"create" | "join" | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (settings.username && !username) {
+      setUsername(settings.username);
+    }
+  }, [settings.username, username]);
+
+  // Démarre l'écoute de l'annuaire public Iroh tant qu'on est dans le Lobby
+  useEffect(() => {
+    void apiStartPublicDirectory()
+      .then((rooms) => setPublicRooms(rooms))
+      .catch(() => {});
+    return () => {
+      void apiStopPublicDirectory().catch(() => {});
+    };
+  }, [setPublicRooms]);
+
+  const persistUsername = async (name: string) => {
+    if (settings.username === name) return;
+    const next = { ...settings, username: name };
+    setSettings(next);
+    void apiUpdateUserSettings(next).catch(() => {});
+  };
+
+  const refreshSavedChannels = () => {
+    void apiGetSavedChannels()
+      .then((list) => setSavedChannels(list))
+      .catch(() => {});
+  };
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!username.trim() || !roomName.trim()) {
+    const cleanUser = username.trim();
+    const cleanRoom = roomName.trim();
+    if (!cleanUser || !cleanRoom) {
       setError("Veuillez renseigner votre pseudo et le nom du salon.");
       return;
     }
     setBusyMode("create");
     try {
-      const snapshot = await apiCreateRoom(roomName.trim(), username.trim());
+      await persistUsername(cleanUser);
+      const snapshot = await apiCreateRoom(
+        cleanRoom,
+        cleanUser,
+        isPublic,
+        isPublic ? undefined : createPassword,
+      );
       applyRoomState(snapshot.state);
       setTicket(snapshot.ticket);
       setP2pStatus(snapshot.p2p_status);
+      refreshSavedChannels();
       showToast(`Salon « ${snapshot.state.room_name} » ouvert`, "success");
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setError(msg);
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusyMode(null);
     }
   };
 
-  const handleJoin = async (e: FormEvent) => {
-    e.preventDefault();
+  const joinWithTicket = async (ticket: string, password?: string) => {
     setError(null);
-    if (!username.trim() || !ticketInput.trim()) {
+    const cleanUser = username.trim();
+    if (!cleanUser || !ticket.trim()) {
       setError("Veuillez renseigner votre pseudo et un ticket valide.");
       return;
     }
     setBusyMode("join");
     try {
-      const snapshot = await apiJoinRoom(ticketInput.trim(), username.trim());
+      await persistUsername(cleanUser);
+      const snapshot = await apiJoinRoom(ticket.trim(), cleanUser, password);
       applyRoomState(snapshot.state);
       setTicket(snapshot.ticket);
       setP2pStatus(snapshot.p2p_status);
+      refreshSavedChannels();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setError(msg);
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusyMode(null);
     }
   };
 
-  return (
-    <div className="relative flex h-screen w-screen flex-col items-center justify-center overflow-hidden bg-[#0B0C10] px-6 text-zinc-100">
-      {/* Halo subtil d'ambiance */}
-      <div className="pointer-events-none absolute -top-40 left-1/2 h-96 w-[38rem] -translate-x-1/2 rounded-full bg-indigo-500/10 blur-[120px]" />
+  const handleJoinSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    await joinWithTicket(ticketInput, joinPassword);
+  };
 
-      <div className="relative z-10 w-full max-w-2xl">
-        {/* En-tête minimaliste */}
-        <div className="mb-8 flex flex-col items-center text-center">
-          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#12141A] shadow-lg">
+  const handleLaunchSavedChannel = async (ch: SavedChannel) => {
+    const cleanUser = username.trim();
+    if (!cleanUser) {
+      setError("Veuillez renseigner votre pseudo.");
+      return;
+    }
+    if (ch.is_host) {
+      setBusyMode("create");
+      try {
+        await persistUsername(cleanUser);
+        const snapshot = await apiCreateRoom(ch.name, cleanUser, ch.is_public);
+        applyRoomState(snapshot.state);
+        setTicket(snapshot.ticket);
+        setP2pStatus(snapshot.p2p_status);
+        refreshSavedChannels();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusyMode(null);
+      }
+    } else {
+      await joinWithTicket(ch.ticket);
+    }
+  };
+
+  const handleDeleteSaved = async (channelId: string) => {
+    try {
+      const updated = await apiDeleteSavedChannel(channelId);
+      setSavedChannels(updated);
+      showToast("Salon retiré du carnet", "info");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  };
+
+  const handleJoinPublic = async (room: PublicRoomAnnouncement) => {
+    await joinWithTicket(room.ticket);
+  };
+
+  return (
+    <div className="relative flex h-screen w-screen flex-col items-center overflow-y-auto bg-[#0B0C10] px-6 py-8 text-zinc-100">
+      <div className="pointer-events-none fixed -top-40 left-1/2 h-96 w-[38rem] -translate-x-1/2 rounded-full bg-indigo-500/10 blur-[120px]" />
+
+      <div className="relative z-10 w-full max-w-3xl space-y-5">
+        {/* En-tête + bouton réglages */}
+        <div className="relative flex flex-col items-center text-center">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="absolute right-0 top-0 flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#12141A] px-2.5 py-1.5 font-mono text-[11px] text-zinc-300 transition hover:border-white/[0.16] hover:text-white"
+          >
+            {settings.privacy_relay_only && (
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+            )}
+            <Sliders className="h-3.5 w-3.5 text-zinc-400" />
+            <span>Réglages</span>
+          </button>
+
+          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#12141A] shadow-lg">
             <Disc3 className="h-6 w-6 text-indigo-400" />
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-white">
             LOS RODILLOS PLAYER
           </h1>
-          <p className="mt-1.5 font-mono text-xs tracking-wide text-zinc-400">
-            ÉCOUTE SYNCHRONISÉE LOSSLESS · IROH P2P · SANS SERVEUR CENTRAL
+          <p className="mt-1 font-mono text-[11px] tracking-widest text-zinc-400">
+            ÉCOUTE SYNCHRONISÉE LOSSLESS · IROH P2P ·{" "}
+            {settings.privacy_relay_only ? "IP MASQUÉE (RELAIS)" : "P2P DIRECT"}
           </p>
         </div>
 
         {/* Alerte yt-dlp si absent */}
         {ytdlpStatus && !ytdlpStatus.available && (
-          <div className="mb-5 flex items-center gap-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+          <div className="flex items-center gap-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
             <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
             <span>
               <code className="font-mono font-medium">yt-dlp</code> non détecté
-              (ou vérification en attente de l'Étape 4) : le partage de fichiers
-              locaux reste disponible.
+              dans le PATH : le partage de fichiers locaux FLAC/WAV/MP3 reste
+              pleinement disponible.
             </span>
           </div>
         )}
 
         {/* Champ Pseudo */}
-        <div className="mb-5 rounded-xl border border-white/[0.08] bg-[#12141A]/90 p-4 backdrop-blur-md">
+        <div className="rounded-xl border border-white/[0.08] bg-[#12141A]/90 p-3.5 backdrop-blur-md">
           <label
             htmlFor="lobby-username"
-            className="mb-2 flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-zinc-400"
+            className="mb-1.5 flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-zinc-400"
           >
             <User className="h-3.5 w-3.5 text-zinc-500" />
             Votre pseudo
@@ -110,22 +238,46 @@ export function Lobby() {
           />
         </div>
 
-        {/* Deux cartes : Créer / Rejoindre */}
+        {/* Cartes Créer / Rejoindre */}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {/* Créer un salon */}
           <form
             onSubmit={handleCreate}
-            className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#12141A]/90 p-5 backdrop-blur-md transition hover:border-white/[0.14]"
+            className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#12141A]/90 p-4 backdrop-blur-md transition hover:border-white/[0.14]"
           >
-            <div>
-              <div className="mb-3 flex items-center gap-2 text-sm font-medium text-white">
-                <Plus className="h-4 w-4 text-indigo-400" />
-                Créer un salon
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-sm font-medium text-white">
+                  <Plus className="h-4 w-4 text-indigo-400" />
+                  Créer un salon
+                </div>
+                <div className="flex rounded-lg border border-white/[0.08] bg-[#0B0C10] p-0.5 font-mono text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => setIsPublic(false)}
+                    className={`flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 transition ${
+                      !isPublic
+                        ? "bg-white/[0.1] text-white"
+                        : "text-zinc-500 hover:text-zinc-300"
+                    }`}
+                  >
+                    <Lock className="h-3 w-3" />
+                    Privé
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsPublic(true)}
+                    className={`flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 transition ${
+                      isPublic
+                        ? "bg-indigo-500/25 text-indigo-200"
+                        : "text-zinc-500 hover:text-zinc-300"
+                    }`}
+                  >
+                    <Globe className="h-3 w-3" />
+                    Public
+                  </button>
+                </div>
               </div>
-              <p className="mb-4 text-xs leading-relaxed text-zinc-400">
-                Démarrez une session hôte P2P, partagez vos fichiers FLAC/WAV en
-                bit-exact et générez un ticket pour vos amis.
-              </p>
+
               <input
                 type="text"
                 value={roomName}
@@ -134,38 +286,56 @@ export function Lobby() {
                 placeholder="Nom du salon"
                 className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
               />
+
+              {!isPublic && (
+                <input
+                  type="password"
+                  value={createPassword}
+                  onChange={(e) => setCreatePassword(e.target.value)}
+                  placeholder="Mot de passe (optionnel)"
+                  className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3 py-1.5 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
+                />
+              )}
             </div>
+
             <button
               type="submit"
               disabled={busyMode !== null}
               className="mt-4 w-full cursor-pointer rounded-lg bg-indigo-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {busyMode === "create" ? "Initialisation..." : "Ouvrir le salon"}
+              {busyMode === "create"
+                ? "Initialisation..."
+                : isPublic
+                  ? "Ouvrir en Public"
+                  : "Ouvrir en Privé"}
             </button>
           </form>
 
-          {/* Rejoindre avec un ticket */}
           <form
-            onSubmit={handleJoin}
-            className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#12141A]/90 p-5 backdrop-blur-md transition hover:border-white/[0.14]"
+            onSubmit={handleJoinSubmit}
+            className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#12141A]/90 p-4 backdrop-blur-md transition hover:border-white/[0.14]"
           >
-            <div>
-              <div className="mb-3 flex items-center gap-2 text-sm font-medium text-white">
+            <div className="space-y-3">
+              <div className="flex items-center gap-2 text-sm font-medium text-white">
                 <Ticket className="h-4 w-4 text-emerald-400" />
                 Rejoindre avec un ticket
               </div>
-              <p className="mb-4 text-xs leading-relaxed text-zinc-400">
-                Collez le ticket Iroh communiqué par l'hôte pour rejoindre le
-                salon en P2P direct (avec relais de secours).
-              </p>
               <input
                 type="text"
                 value={ticketInput}
                 onChange={(e) => setTicketInput(e.target.value)}
-                placeholder="ticket-iroh..."
+                placeholder="vinyl1:..."
                 className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3 py-2 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-emerald-500/60"
               />
+              <input
+                type="password"
+                value={joinPassword}
+                onChange={(e) => setJoinPassword(e.target.value)}
+                placeholder="Mot de passe du salon (si privé protégé)"
+                className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3 py-1.5 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-emerald-500/60"
+              />
             </div>
+
             <button
               type="submit"
               disabled={busyMode !== null}
@@ -177,10 +347,134 @@ export function Lobby() {
         </div>
 
         {error && (
-          <div className="mt-4 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-center text-xs text-rose-200">
+          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-center text-xs text-rose-200">
             {error}
           </div>
         )}
+
+        {/* Salons Publics en direct & Mes Salons */}
+        <div className="rounded-xl border border-white/[0.08] bg-[#12141A]/90 backdrop-blur-md">
+          <div className="flex border-b border-white/[0.08] px-3">
+            <button
+              type="button"
+              onClick={() => setDirectoryTab("public")}
+              className={`flex cursor-pointer items-center gap-2 border-b-2 px-3 py-2.5 text-xs font-medium transition ${
+                directoryTab === "public"
+                  ? "border-indigo-400 text-white"
+                  : "border-transparent text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              <Radio className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Salons Publics en direct</span>
+              <span className="rounded-full bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px]">
+                {publicRooms.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDirectoryTab("saved")}
+              className={`flex cursor-pointer items-center gap-2 border-b-2 px-3 py-2.5 text-xs font-medium transition ${
+                directoryTab === "saved"
+                  ? "border-indigo-400 text-white"
+                  : "border-transparent text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              <Bookmark className="h-3.5 w-3.5 text-indigo-400" />
+              <span>Mes Salons</span>
+              <span className="rounded-full bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px]">
+                {savedChannels.length}
+              </span>
+            </button>
+          </div>
+
+          <div className="max-h-52 overflow-y-auto p-3">
+            {directoryTab === "public" ? (
+              publicRooms.length === 0 ? (
+                <p className="py-6 text-center font-mono text-xs text-zinc-500">
+                  Écoute de l'annuaire P2P décentralisé… Aucun salon public
+                  détecté pour l'instant.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {publicRooms.map((r) => (
+                    <div
+                      key={r.room_id}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-[#0B0C10] px-3.5 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-xs font-medium text-white">
+                            {r.name}
+                          </span>
+                          <span className="flex items-center gap-1 font-mono text-[10px] text-emerald-300">
+                            <Users className="h-3 w-3" />
+                            {r.peer_count}
+                          </span>
+                        </div>
+                        <div className="truncate font-mono text-[11px] text-zinc-500">
+                          {r.current_track_title || "En attente de lecture"}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyMode !== null}
+                        onClick={() => void handleJoinPublic(r)}
+                        className="shrink-0 cursor-pointer rounded-md bg-indigo-500/20 px-3 py-1.5 text-xs font-medium text-indigo-200 transition hover:bg-indigo-500/35"
+                      >
+                        Rejoindre
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )
+            ) : savedChannels.length === 0 ? (
+              <p className="py-6 text-center font-mono text-xs text-zinc-500">
+                Aucun salon enregistré dans votre carnet. Créez ou rejoignez un
+                salon pour le retrouver ici.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {savedChannels.map((ch) => (
+                  <div
+                    key={ch.id}
+                    className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-[#0B0C10] px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-xs font-medium text-white">
+                          {ch.name}
+                        </span>
+                        <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9px] text-zinc-400">
+                          {ch.is_public ? "PUBLIC" : "PRIVÉ"} ·{" "}
+                          {ch.is_host ? "HÔTE" : "INVITÉ"}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={busyMode !== null}
+                        onClick={() => void handleLaunchSavedChannel(ch)}
+                        className="cursor-pointer rounded-md bg-white/[0.07] px-2.5 py-1 text-xs text-zinc-200 transition hover:bg-white/[0.14]"
+                      >
+                        {ch.is_host ? "Relancer" : "Rejoindre"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteSaved(ch.id)}
+                        aria-label="Supprimer du carnet"
+                        className="cursor-pointer rounded-md p-1 text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-300"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );
