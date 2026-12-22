@@ -1,5 +1,7 @@
 # Your music sucks
 
+[English version](README.en.md)
+
 Écoutez de la musique à plusieurs, en même temps et sans perte de qualité. Partagez vos fichiers ou un lien YouTube, et votez pour passer les morceaux des autres. Pas de serveur à héberger.
 
 Application de bureau pour Linux, Windows et macOS. Version actuelle : 0.2.0, à compiler soi-même.
@@ -92,9 +94,9 @@ Puis reprenez à l'étape 3.
 
 ## Utiliser
 
-1. **Créer un salon** : choisissez un pseudo, un nom de salon, **Privé** ou **Public**, puis ouvrez-le.
+1. **Créer un salon** : choisissez un pseudo et un nom de salon, laissez **Privé**, puis cliquez sur **Ouvrir en Privé**.
 2. **Inviter** : cliquez sur **Copier le ticket** et envoyez-le à vos amis.
-3. **Rejoindre** : collez le ticket dans **Rejoindre avec un ticket**, ou choisissez un salon public.
+3. **Rejoindre** : collez le ticket dans **Rejoindre avec un ticket**, puis cliquez sur **Rejoindre**.
 4. **Ajouter de la musique** : glissez un fichier dans la fenêtre (FLAC, WAV, AIFF, ALAC, MP3, OGG, AAC) ou tapez `!play` dans le chat.
 
 Les morceaux reçus sont effacés à la sortie du salon, sauf si vous choisissez de les garder.
