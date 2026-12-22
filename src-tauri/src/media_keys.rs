@@ -41,8 +41,8 @@ impl MediaKeysManager {
         };
 
         let config = PlatformConfig {
-            dbus_name: "los_rodillos_player",
-            display_name: "LOS RODILLOS PLAYER",
+            dbus_name: "your_music_sucks",
+            display_name: "Your music sucks",
             hwnd,
         };
 
@@ -90,7 +90,7 @@ impl MediaKeysManager {
             let metadata = MediaMetadata {
                 title: Some(&t.title),
                 artist: Some(&t.artist),
-                album: Some("LOS RODILLOS PLAYER"),
+                album: Some("Your music sucks"),
                 cover_url: safe_cover.as_deref(),
                 duration: (t.duration_ms > 0).then(|| Duration::from_millis(t.duration_ms)),
             };

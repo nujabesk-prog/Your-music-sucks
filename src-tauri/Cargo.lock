@@ -3033,36 +3033,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "los-rodillos-player"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "argon2",
- "bytes",
- "cpal",
- "futures-lite",
- "iroh",
- "iroh-blobs",
- "iroh-gossip",
- "reqwest 0.12.28",
- "ringbuf",
- "rubato",
- "serde",
- "serde_json",
- "souvlaki",
- "symphonia",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "url",
- "uuid",
-]
-
-[[package]]
 name = "lru"
 version = "0.18.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7521,6 +7491,36 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "synstructure 0.14.0",
+]
+
+[[package]]
+name = "your-music-sucks"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "bytes",
+ "cpal",
+ "futures-lite",
+ "iroh",
+ "iroh-blobs",
+ "iroh-gossip",
+ "reqwest 0.12.28",
+ "ringbuf",
+ "rubato",
+ "serde",
+ "serde_json",
+ "souvlaki",
+ "symphonia",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
 ]
 
 [[package]]

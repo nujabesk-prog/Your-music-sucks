@@ -1,12 +1,12 @@
 [package]
-name = "los-rodillos-player"
+name = "your-music-sucks"
 version = "0.2.0"
-description = "LOS RODILLOS PLAYER — Application desktop d'écoute musicale P2P lossless (Tauri v2 + Rust + Iroh)"
+description = "Your music sucks — Application desktop d'écoute musicale P2P lossless (Tauri v2 + Rust + Iroh)"
 authors = ["nomaiden"]
 edition = "2024"
 
 [lib]
-name = "los_rodillos_player_lib"
+name = "your_music_sucks_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

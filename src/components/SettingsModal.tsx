@@ -81,7 +81,7 @@ export function SettingsModal() {
         <div className="mb-4 flex items-center justify-between border-b border-white/[0.08] pb-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
             <Sliders className="h-4 w-4 text-indigo-400" />
-            <span>Réglages — LOS RODILLOS PLAYER</span>
+            <span>Réglages — Your music sucks</span>
           </div>
           <button
             type="button"

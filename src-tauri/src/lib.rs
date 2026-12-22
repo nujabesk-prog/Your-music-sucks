@@ -26,7 +26,7 @@ use ytdlp::MediaResolver;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("los_rodillos_player_lib=info,warn"));
+        .unwrap_or_else(|_| EnvFilter::new("your_music_sucks_lib=info,warn"));
     let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
 
     let app_result = tauri::Builder::default()

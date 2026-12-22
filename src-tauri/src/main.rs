@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    los_rodillos_player_lib::run();
+    your_music_sucks_lib::run();
 }

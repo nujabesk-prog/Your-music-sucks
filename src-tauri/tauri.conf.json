@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "LOS RODILLOS PLAYER",
+  "productName": "Your music sucks",
   "version": "0.2.0",
   "identifier": "dev.nomaiden.los-rodillos-player",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "LOS RODILLOS PLAYER",
+        "title": "Your music sucks",
         "width": 1280,
         "height": 800,
         "minWidth": 960,

@@ -43,7 +43,7 @@ export function Lobby() {
   // `null` tant que rien n'est saisi : les réglages arrivent après le premier affichage.
   const [typedUsername, setUsername] = useState<string | null>(null);
   const username = typedUsername ?? (settings.username || "nomaiden");
-  const [roomName, setRoomName] = useState("Studio Los Rodillos");
+  const [roomName, setRoomName] = useState("Studio Your music sucks");
   const [isPublic, setIsPublic] = useState(false);
   const [createPassword, setCreatePassword] = useState("");
   const [ticketInput, setTicketInput] = useState("");
@@ -194,7 +194,7 @@ export function Lobby() {
             <Disc3 className="h-6 w-6 text-indigo-400" />
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-white">
-            LOS RODILLOS PLAYER
+            Your music sucks
           </h1>
         </div>
 
