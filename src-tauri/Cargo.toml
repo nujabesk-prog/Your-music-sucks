@@ -50,3 +50,11 @@ rubato = "0.16"
 ringbuf = "0.4"
 cpal = "0.15"
 souvlaki = "0.9"
+
+# Application publiée la plus légère possible (compilation plus longue).
+# « s » garde le décodage audio à plus de 200 fois le temps réel.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
