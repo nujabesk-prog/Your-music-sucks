@@ -1,11 +1,27 @@
 //! P2P Manager — Couche réseau Iroh (`iroh`, `iroh-gossip`, `iroh-blobs`),
 //! tickets de salon, distribution bit-exact et synchronisation horloge monotone.
-//!
-//! STUB MINIMAL (Étape 1) : Sera implémenté intégralement à l'Étape 5.
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::{Arc, Mutex};
+
+use anyhow::{anyhow, Context, Result};
+use bytes::Bytes;
+use iroh::endpoint::presets;
+use iroh::protocol::Router;
+use iroh::{Endpoint, EndpointId};
+use iroh_blobs::store::fs::FsStore;
+use iroh_blobs::{BlobsProtocol, Hash};
+use iroh_gossip::{Gossip, GossipReceiver, GossipSender, TopicId};
 use serde::{Deserialize, Serialize};
+use tauri::async_runtime::JoinHandle;
+use uuid::Uuid;
 
-/// Statut de la connexion P2P (stub Étape 1).
+use crate::p2p_sync::{MonotonicClockSync, RoomTicket};
+use crate::room::{GossipMessage, PeerId};
+
+/// Statut de la connexion P2P affiché dans la TopBar.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum P2pStatus {
@@ -16,10 +32,25 @@ pub enum P2pStatus {
     ConnectedRelay,
 }
 
-/// Gestionnaire P2P Iroh (stub Étape 1).
-#[derive(Debug, Default)]
+/// Session Iroh active (hôte ou invité).
+pub struct P2pSession {
+    pub endpoint: Endpoint,
+    pub router: Router,
+    pub store: FsStore,
+    pub store_dir: PathBuf,
+    pub gossip_sender: GossipSender,
+    pub topic_id: TopicId,
+    pub host_endpoint_id: EndpointId,
+    pub clock: Arc<Mutex<MonotonicClockSync>>,
+    pub peer_rtts_ms: Arc<Mutex<HashMap<PeerId, u64>>>,
+    pub tasks: Vec<JoinHandle<()>>,
+}
+
+/// Gestionnaire P2P Iroh (`iroh` + `iroh-gossip` + `iroh-blobs`).
+#[derive(Default)]
 pub struct P2pManager {
     status: P2pStatus,
+    session: Option<P2pSession>,
 }
 
 impl P2pManager {
@@ -29,5 +60,226 @@ impl P2pManager {
 
     pub fn status(&self) -> P2pStatus {
         self.status
+    }
+
+    pub fn set_status(&mut self, status: P2pStatus) {
+        self.status = status;
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.session.is_some()
+    }
+
+    pub fn local_endpoint_id(&self) -> Option<EndpointId> {
+        self.session.as_ref().map(|s| s.endpoint.id())
+    }
+
+    pub fn host_endpoint_id(&self) -> Option<EndpointId> {
+        self.session.as_ref().map(|s| s.host_endpoint_id)
+    }
+
+    pub fn clock(&self) -> Option<Arc<Mutex<MonotonicClockSync>>> {
+        self.session.as_ref().map(|s| Arc::clone(&s.clock))
+    }
+
+    pub fn peer_rtts(&self) -> Option<Arc<Mutex<HashMap<PeerId, u64>>>> {
+        self.session.as_ref().map(|s| Arc::clone(&s.peer_rtts_ms))
+    }
+
+    pub fn register_task(&mut self, handle: JoinHandle<()>) {
+        if let Some(ref mut sess) = self.session {
+            sess.tasks.push(handle);
+        }
+    }
+
+    /// Démarre un nœud Iroh en tant qu'hôte, crée un topic Gossip et retourne le ticket de salon.
+    pub async fn start_host(
+        &mut self,
+        room_name: &str,
+    ) -> Result<(EndpointId, String, GossipReceiver)> {
+        self.shutdown().await;
+        self.status = P2pStatus::Connecting;
+
+        // `presets::N0` active la découverte DNS n0 et les relais publics Iroh en secours NAT.
+        let endpoint = Endpoint::bind(presets::N0)
+            .await
+            .map_err(|e| anyhow!("Impossible de démarrer l'endpoint Iroh: {e}"))?;
+
+        let store_dir = std::env::temp_dir().join(format!("vinyl-p2p-blobs-{}", Uuid::new_v4()));
+        let store = FsStore::load(&store_dir)
+            .await
+            .map_err(|e| anyhow!("Initialisation iroh-blobs FsStore échouée: {e}"))?;
+
+        let gossip = Gossip::builder().spawn(endpoint.clone());
+        let blobs = BlobsProtocol::new(&store, None);
+
+        let router = Router::builder(endpoint.clone())
+            .accept(iroh_gossip::ALPN, gossip.clone())
+            .accept(iroh_blobs::ALPN, blobs)
+            .spawn();
+
+        // Génère un TopicId aléatoire 32 octets via 2 UUID v4.
+        let mut topic_bytes = [0u8; 32];
+        topic_bytes[..16].copy_from_slice(Uuid::new_v4().as_bytes());
+        topic_bytes[16..].copy_from_slice(Uuid::new_v4().as_bytes());
+        let topic_id = TopicId::from_bytes(topic_bytes);
+
+        let topic = gossip
+            .subscribe(topic_id, vec![])
+            .await
+            .map_err(|e| anyhow!("Souscription iroh-gossip hôte échouée: {e}"))?;
+        let (gossip_sender, gossip_receiver) = topic.split();
+
+        let host_id = endpoint.id();
+        let ticket = RoomTicket::new(topic_id, host_id, room_name.to_string()).encode()?;
+
+        self.status = P2pStatus::ConnectedDirect;
+        self.session = Some(P2pSession {
+            endpoint,
+            router,
+            store,
+            store_dir,
+            gossip_sender,
+            topic_id,
+            host_endpoint_id: host_id,
+            clock: Arc::new(Mutex::new(MonotonicClockSync::new())),
+            peer_rtts_ms: Arc::new(Mutex::new(HashMap::new())),
+            tasks: Vec::new(),
+        });
+
+        Ok((host_id, ticket, gossip_receiver))
+    }
+
+    /// Rejoint un salon existant à partir d'un ticket `vinyl1:...`.
+    pub async fn join_with_ticket(
+        &mut self,
+        raw_ticket: &str,
+    ) -> Result<(EndpointId, RoomTicket, GossipReceiver)> {
+        self.shutdown().await;
+        self.status = P2pStatus::Connecting;
+
+        let ticket = RoomTicket::decode(raw_ticket)?;
+        let host_id = ticket.host_endpoint_id()?;
+        let topic_id = ticket.topic_id();
+
+        let endpoint = Endpoint::bind(presets::N0)
+            .await
+            .map_err(|e| anyhow!("Impossible de démarrer l'endpoint Iroh invité: {e}"))?;
+
+        let store_dir = std::env::temp_dir().join(format!("vinyl-p2p-blobs-{}", Uuid::new_v4()));
+        let store = FsStore::load(&store_dir)
+            .await
+            .map_err(|e| anyhow!("Initialisation iroh-blobs FsStore échouée: {e}"))?;
+
+        let gossip = Gossip::builder().spawn(endpoint.clone());
+        let blobs = BlobsProtocol::new(&store, None);
+
+        let router = Router::builder(endpoint.clone())
+            .accept(iroh_gossip::ALPN, gossip.clone())
+            .accept(iroh_blobs::ALPN, blobs)
+            .spawn();
+
+        let topic = gossip
+            .subscribe(topic_id, vec![host_id])
+            .await
+            .map_err(|e| anyhow!("Souscription iroh-gossip invité échouée: {e}"))?;
+        let (gossip_sender, gossip_receiver) = topic.split();
+
+        let local_id = endpoint.id();
+        self.status = P2pStatus::ConnectedRelay;
+        self.session = Some(P2pSession {
+            endpoint,
+            router,
+            store,
+            store_dir,
+            gossip_sender,
+            topic_id,
+            host_endpoint_id: host_id,
+            clock: Arc::new(Mutex::new(MonotonicClockSync::new())),
+            peer_rtts_ms: Arc::new(Mutex::new(HashMap::new())),
+            tasks: Vec::new(),
+        });
+
+        Ok((local_id, ticket, gossip_receiver))
+    }
+
+    /// Diffuse un `GossipMessage` sérialisé en JSON sur le topic du salon.
+    pub async fn broadcast(&self, msg: &GossipMessage) -> Result<()> {
+        let Some(ref sess) = self.session else {
+            return Ok(());
+        };
+        let payload = serde_json::to_vec(msg).context("Sérialisation GossipMessage échouée")?;
+        sess.gossip_sender
+            .broadcast(Bytes::from(payload))
+            .await
+            .map_err(|e| anyhow!("Diffusion iroh-gossip échouée: {e}"))
+    }
+
+    /// Retourne un clone léger du `GossipSender` pour émettre sans retenir le verrou `P2pManager`.
+    pub fn sender_clone(&self) -> Option<GossipSender> {
+        self.session.as_ref().map(|s| s.gossip_sender.clone())
+    }
+
+    /// Ingère un fichier local dans `iroh-blobs` sans recompression (transfert bit-exact)
+    /// et retourne son hash BLAKE3 hexadécimal.
+    pub async fn share_file(&self, path: &Path) -> Result<String> {
+        let sess = self
+            .session
+            .as_ref()
+            .ok_or_else(|| anyhow!("Aucune session Iroh active"))?;
+        let abs = std::fs::canonicalize(path)
+            .with_context(|| format!("Chemin canonique introuvable pour {}", path.display()))?;
+        let tag = sess
+            .store
+            .blobs()
+            .add_path(&abs)
+            .await
+            .map_err(|e| anyhow!("Ajout iroh-blobs échoué: {e}"))?;
+        Ok(tag.hash.to_string())
+    }
+
+    /// Télécharge un blob bit-exact depuis les pairs fournisseurs et l'exporte vers `dest_path`.
+    pub async fn download_blob_to_file(
+        &self,
+        hash_str: &str,
+        providers: Vec<EndpointId>,
+        dest_path: &Path,
+    ) -> Result<PathBuf> {
+        let sess = self
+            .session
+            .as_ref()
+            .ok_or_else(|| anyhow!("Aucune session Iroh active"))?;
+        let hash = Hash::from_str(hash_str)
+            .map_err(|e| anyhow!("Hash BLAKE3 invalide ({hash_str}): {e}"))?;
+
+        if let Some(parent) = dest_path.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+
+        let downloader = sess.store.downloader(&sess.endpoint);
+        downloader
+            .download(hash, providers)
+            .await
+            .map_err(|e| anyhow!("Téléchargement iroh-blobs échoué: {e}"))?;
+
+        sess.store
+            .blobs()
+            .export(hash, dest_path)
+            .await
+            .map_err(|e| anyhow!("Export iroh-blobs vers disque échoué: {e}"))?;
+
+        Ok(dest_path.to_path_buf())
+    }
+
+    /// Ferme proprement le routeur Iroh, les tâches de fond et le store temporaire.
+    pub async fn shutdown(&mut self) {
+        if let Some(sess) = self.session.take() {
+            for task in sess.tasks {
+                task.abort();
+            }
+            let _ = sess.router.shutdown().await;
+            let _ = tokio::fs::remove_dir_all(&sess.store_dir).await;
+        }
+        self.status = P2pStatus::Disconnected;
     }
 }

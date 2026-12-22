@@ -35,6 +35,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 iroh = "1"
 iroh-gossip = "0.103"
 iroh-blobs = "0.105"
+bytes = "1"
+futures-lite = "2"
 
 # Native Audio Engine
 symphonia = { version = "0.5", features = ["all"] }

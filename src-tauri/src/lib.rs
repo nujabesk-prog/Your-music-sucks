@@ -2,6 +2,8 @@ pub mod audio;
 pub mod audio_decode;
 pub mod commands;
 pub mod p2p;
+pub mod p2p_runtime;
+pub mod p2p_sync;
 pub mod room;
 pub mod ytdlp;
 

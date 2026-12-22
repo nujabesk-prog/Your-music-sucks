@@ -9,7 +9,14 @@ use uuid::Uuid;
 
 use crate::audio::{probe_audio_metadata, AudioDeviceInfo, AudioManager};
 use crate::p2p::{P2pManager, P2pStatus};
-use crate::room::{PlaybackStatus, RoomManager, RoomState, SkipOutcome, Track, TrackSource};
+use crate::p2p_runtime::{
+    broadcast_gossip, prepare_track_for_playback, schedule_local_play, spawn_gossip_loop,
+    spawn_guest_clock_sync_loop, spawn_host_heartbeat_loop,
+};
+use crate::room::{
+    GossipMessage, PeerInfo, PlaybackStatus, RoomManager, RoomState, SkipOutcome, Track,
+    TrackSource,
+};
 use crate::ytdlp::{MediaResolver, YtDlpStatus};
 
 pub const EVENT_ROOM_STATE: &str = "room:state-updated";
@@ -61,7 +68,12 @@ pub struct RoomSessionSnapshot {
     pub p2p_status: P2pStatus,
 }
 
-fn emit_system_chat(app: &AppHandle, kind: ChatEntryKind, content: String, meta: Option<String>) {
+pub fn emit_system_chat(
+    app: &AppHandle,
+    kind: ChatEntryKind,
+    content: String,
+    meta: Option<String>,
+) {
     let entry = ChatEntry {
         id: Uuid::new_v4(),
         kind,
@@ -72,7 +84,7 @@ fn emit_system_chat(app: &AppHandle, kind: ChatEntryKind, content: String, meta:
     let _ = app.emit(EVENT_CHAT_MESSAGE, entry);
 }
 
-async fn local_peer_identity(state: &AppState) -> (String, String) {
+async fn local_peer_identity(state: &AppState) -> (String, String, bool) {
     let room = state.room.lock().await;
     let rs = room.state();
     let id = rs.local_peer_id.clone();
@@ -81,10 +93,20 @@ async fn local_peer_identity(state: &AppState) -> (String, String) {
         .get(&id)
         .map(|p| p.name.clone())
         .unwrap_or_else(|| "Vous".to_string());
-    (id, name)
+    (id, name, rs.is_host)
 }
 
-async fn enqueue_and_maybe_play(
+async fn host_scheduled_now_plus(state: &AppState, margin_ms: u64) -> u64 {
+    state
+        .p2p
+        .lock()
+        .await
+        .clock()
+        .and_then(|c| c.lock().ok().map(|clk| clk.local_now_ms().saturating_add(margin_ms)))
+        .unwrap_or(margin_ms)
+}
+
+async fn enqueue_and_broadcast_track(
     track: Track,
     file_path: PathBuf,
     app: &AppHandle,
@@ -95,29 +117,30 @@ async fn enqueue_and_maybe_play(
     let summary = format!("{} — {}", track.title, track.artist);
     let added_by = track.added_by_name.clone();
 
-    state.track_files.lock().await.insert(track_id, file_path.clone());
+    state.track_files.lock().await.insert(track_id, file_path);
 
-    let (became_active, snapshot) = {
+    let (became_active, is_host, snapshot) = {
         let mut room = state.room.lock().await;
-        let active = room.enqueue_track(track);
-        if active {
-            room.start_playback(track_id, 0, 0);
-        }
-        (active, room.state().clone())
+        let active = room.enqueue_track(track.clone());
+        (active, room.state().is_host, room.state().clone())
     };
 
-    if became_active {
-        let audio = state.audio.lock().await;
-        audio.load_file(file_path, true, 0);
-    }
-
-    let _ = app.emit(EVENT_ROOM_STATE, snapshot);
+    let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
     emit_system_chat(
         app,
         ChatEntryKind::TrackAdded,
         format!("Ajouté : {summary}"),
         Some(format!("{badge} · par {added_by}")),
     );
+
+    broadcast_gossip(state, &GossipMessage::TrackAdded { track: track.clone() }).await;
+    if is_host {
+        broadcast_gossip(state, &GossipMessage::StateSync { state: snapshot }).await;
+    }
+
+    if became_active {
+        prepare_track_for_playback(app.clone(), track);
+    }
 }
 
 #[tauri::command]
@@ -172,33 +195,48 @@ pub async fn create_room(
         return Err("Le nom du salon et le pseudo sont requis.".to_string());
     }
 
-    let local_peer_id = format!("local-host-{}", Uuid::new_v4().simple());
+    state.audio.lock().await.stop();
+    state.track_files.lock().await.clear();
+
+    let (host_id, ticket, gossip_rx) = state
+        .p2p
+        .lock()
+        .await
+        .start_host(trimmed_room)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+
     let manager = RoomManager::create_room(
         trimmed_room.to_string(),
-        local_peer_id,
+        host_id.to_string(),
         trimmed_user.to_string(),
     );
     let snapshot_state = manager.state().clone();
     *state.room.lock().await = manager;
-    *state.ticket.lock().await = None;
-    state.track_files.lock().await.clear();
-    state.audio.lock().await.stop();
+    *state.ticket.lock().await = Some(ticket.clone());
+
+    let gossip_task = spawn_gossip_loop(app.clone(), gossip_rx);
+    let hb_task = spawn_host_heartbeat_loop(app.clone());
+    {
+        let mut p2p = state.p2p.lock().await;
+        p2p.register_task(gossip_task);
+        p2p.register_task(hb_task);
+    }
 
     let p2p_status = state.p2p.lock().await.status();
-
     let _ = app.emit(EVENT_ROOM_STATE, &snapshot_state);
-    let _ = app.emit(EVENT_ROOM_TICKET, Option::<String>::None);
+    let _ = app.emit(EVENT_ROOM_TICKET, Some(ticket.clone()));
     let _ = app.emit(EVENT_P2P_STATUS, p2p_status);
     emit_system_chat(
         &app,
         ChatEntryKind::System,
-        format!("Salon « {trimmed_room} » prêt (moteur audio natif actif)."),
-        Some("Couche P2P Iroh multi-pairs à venir à l'Étape 5.".to_string()),
+        format!("Salon P2P Iroh « {trimmed_room} » ouvert."),
+        Some("Copiez le ticket en haut à gauche pour inviter vos amis.".to_string()),
     );
 
     Ok(RoomSessionSnapshot {
         state: snapshot_state,
-        ticket: None,
+        ticket: Some(ticket),
         p2p_status,
     })
 }
@@ -207,26 +245,88 @@ pub async fn create_room(
 pub async fn join_room(
     ticket: String,
     username: String,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<RoomSessionSnapshot, String> {
-    if ticket.trim().is_empty() || username.trim().is_empty() {
+    let trimmed_ticket = ticket.trim();
+    let trimmed_user = username.trim();
+    if trimmed_ticket.is_empty() || trimmed_user.is_empty() {
         return Err("Le ticket de salon et le pseudo sont requis.".to_string());
     }
-    let _ = state;
-    Err("La connexion P2P par ticket Iroh sera activée à l'Étape 5.".to_string())
+
+    state.audio.lock().await.stop();
+    state.track_files.lock().await.clear();
+
+    let (local_id, parsed_ticket, gossip_rx) = state
+        .p2p
+        .lock()
+        .await
+        .join_with_ticket(trimmed_ticket)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+
+    let mut manager = RoomManager::join_room(local_id.to_string());
+    let local_peer = PeerInfo {
+        id: local_id.to_string(),
+        name: trimmed_user.to_string(),
+        is_host: false,
+    };
+    manager.upsert_peer(local_peer.clone());
+    // Pré-remplit le nom du salon issu du ticket en attendant le premier StateSync
+    let mut initial_state = manager.state().clone();
+    initial_state.room_name = parsed_ticket.room_name.clone();
+    initial_state.host_id = parsed_ticket.host_id.clone();
+    manager.apply_state_sync(initial_state);
+
+    let snapshot_state = manager.state().clone();
+    *state.room.lock().await = manager;
+    *state.ticket.lock().await = Some(trimmed_ticket.to_string());
+
+    let gossip_task = spawn_gossip_loop(app.clone(), gossip_rx);
+    let clock_task = spawn_guest_clock_sync_loop(app.clone());
+    {
+        let mut p2p = state.p2p.lock().await;
+        p2p.register_task(gossip_task);
+        p2p.register_task(clock_task);
+    }
+
+    // Annonce notre présence sur le topic Gossip
+    broadcast_gossip(&state, &GossipMessage::PeerHello { peer: local_peer }).await;
+
+    let p2p_status = state.p2p.lock().await.status();
+    let _ = app.emit(EVENT_ROOM_STATE, &snapshot_state);
+    let _ = app.emit(EVENT_ROOM_TICKET, Some(trimmed_ticket.to_string()));
+    let _ = app.emit(EVENT_P2P_STATUS, p2p_status);
+    emit_system_chat(
+        &app,
+        ChatEntryKind::System,
+        format!("Connexion au salon « {} » via Iroh P2P…", parsed_ticket.room_name),
+        None,
+    );
+
+    Ok(RoomSessionSnapshot {
+        state: snapshot_state,
+        ticket: Some(trimmed_ticket.to_string()),
+        p2p_status,
+    })
 }
 
 #[tauri::command]
 pub async fn leave_room(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let local_id = state.room.lock().await.state().local_peer_id.clone();
+    if !local_id.is_empty() {
+        broadcast_gossip(&state, &GossipMessage::PeerGoodbye { peer_id: local_id }).await;
+    }
+
     state.audio.lock().await.stop();
+    state.p2p.lock().await.shutdown().await;
     *state.room.lock().await = RoomManager::new();
     *state.ticket.lock().await = None;
     state.track_files.lock().await.clear();
-    let p2p_status = state.p2p.lock().await.status();
 
     let _ = app.emit(EVENT_ROOM_STATE, RoomState::default());
     let _ = app.emit(EVENT_ROOM_TICKET, Option::<String>::None);
-    let _ = app.emit(EVENT_P2P_STATUS, p2p_status);
+    let _ = app.emit(EVENT_P2P_STATUS, P2pStatus::Disconnected);
     Ok(())
 }
 
@@ -241,20 +341,32 @@ pub async fn send_chat_message(
         return Ok(());
     }
 
-    let (_, sender_name) = local_peer_identity(&state).await;
+    let (sender_id, sender_name, _) = local_peer_identity(&state).await;
+    let id = Uuid::new_v4();
     let is_command = trimmed.starts_with('!') || trimmed.starts_with("m!");
     let entry = ChatEntry {
-        id: Uuid::new_v4(),
+        id,
         kind: if is_command {
             ChatEntryKind::Command
         } else {
             ChatEntryKind::User
         },
-        sender_name,
+        sender_name: sender_name.clone(),
         content: trimmed.to_string(),
         meta: None,
     };
     let _ = app.emit(EVENT_CHAT_MESSAGE, entry);
+
+    broadcast_gossip(
+        &state,
+        &GossipMessage::Chat {
+            id,
+            sender_id,
+            sender_name,
+            content: trimmed.to_string(),
+        },
+    )
+    .await;
     Ok(())
 }
 
@@ -269,10 +381,32 @@ pub async fn request_play(
         return Err("Indiquez une URL ou un titre à rechercher.".to_string());
     }
 
+    let (requester_id, requester_name, is_host) = local_peer_identity(&state).await;
+
+    // Distribution unifiée : un invité délègue le téléchargement yt-dlp à l'hôte
+    if !is_host {
+        emit_system_chat(
+            &app,
+            ChatEntryKind::System,
+            format!("Demande envoyée à l'hôte : {trimmed}…"),
+            None,
+        );
+        broadcast_gossip(
+            &state,
+            &GossipMessage::PlayRequest {
+                requester_id,
+                requester_name,
+                query: trimmed,
+            },
+        )
+        .await;
+        return Ok(());
+    }
+
     emit_system_chat(
         &app,
         ChatEntryKind::System,
-        format!("Résolution média : {trimmed}…"),
+        format!("Résolution média (hôte) : {trimmed}…"),
         None,
     );
 
@@ -282,7 +416,14 @@ pub async fn request_play(
         .await
         .map_err(|e| format!("{e:#}"))?;
 
-    let (added_by, added_by_name) = local_peer_identity(&state).await;
+    let blob_hash = state
+        .p2p
+        .lock()
+        .await
+        .share_file(&resolved.file_path)
+        .await
+        .ok();
+
     let track = Track {
         id: Uuid::new_v4(),
         title: resolved.title,
@@ -291,13 +432,13 @@ pub async fn request_play(
         source: resolved.source,
         quality: resolved.quality,
         cover_url: resolved.cover_url,
-        blob_hash: None,
+        blob_hash,
         file_ext: resolved.file_ext,
-        added_by,
-        added_by_name,
+        added_by: requester_id,
+        added_by_name: requester_name,
     };
 
-    enqueue_and_maybe_play(track, resolved.file_path, &app, &state).await;
+    enqueue_and_broadcast_track(track, resolved.file_path, &app, &state).await;
     Ok(())
 }
 
@@ -318,7 +459,9 @@ pub async fn add_local_file(
         .map_err(|e| format!("Erreur thread probing: {e}"))?
         .map_err(|e| format!("{e:#}"))?;
 
-    let (added_by, added_by_name) = local_peer_identity(&state).await;
+    let blob_hash = state.p2p.lock().await.share_file(&file_path).await.ok();
+    let (added_by, added_by_name, _) = local_peer_identity(&state).await;
+
     let track = Track {
         id: Uuid::new_v4(),
         title: probed.title,
@@ -327,124 +470,115 @@ pub async fn add_local_file(
         source: TrackSource::LocalFile,
         quality: probed.quality,
         cover_url: None,
-        blob_hash: None,
+        blob_hash,
         file_ext: probed.file_ext,
         added_by,
         added_by_name,
     };
 
-    enqueue_and_maybe_play(track, file_path, &app, &state).await;
+    enqueue_and_broadcast_track(track, file_path, &app, &state).await;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn toggle_play_pause(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let current_pos = state.audio.lock().await.position_ms();
-    let (new_playing, updated) = {
-        let mut room = state.room.lock().await;
-        let status = room.state().playback.status;
-        match status {
-            PlaybackStatus::Playing => {
-                let changed = room.pause(current_pos);
-                (Some(false), changed.then(|| room.state().clone()))
-            }
-            PlaybackStatus::Paused | PlaybackStatus::Buffering => {
-                let changed = room.resume(current_pos, 0);
-                (Some(true), changed.then(|| room.state().clone()))
-            }
-            PlaybackStatus::Idle => (None, None),
-        }
-    };
-
-    if let Some(play) = new_playing {
-        let audio = state.audio.lock().await;
-        if play {
-            audio.play();
-        } else {
-            audio.pause();
-        }
+    let status = state.room.lock().await.state().playback.status;
+    match status {
+        PlaybackStatus::Playing => pause_playback(app, state).await,
+        PlaybackStatus::Paused | PlaybackStatus::Buffering => resume_playback(app, state).await,
+        PlaybackStatus::Idle => Ok(()),
     }
-    if let Some(rs) = updated {
-        let _ = app.emit(EVENT_ROOM_STATE, rs);
-    }
-    Ok(())
 }
 
 #[tauri::command]
 pub async fn pause_playback(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let (requester_id, _, _) = local_peer_identity(&state).await;
     let current_pos = state.audio.lock().await.position_ms();
     state.audio.lock().await.pause();
+
     let updated = {
         let mut room = state.room.lock().await;
         room.pause(current_pos).then(|| room.state().clone())
     };
     if let Some(rs) = updated {
-        let _ = app.emit(EVENT_ROOM_STATE, rs);
+        let _ = app.emit(EVENT_ROOM_STATE, &rs);
+        broadcast_gossip(
+            &state,
+            &GossipMessage::Pause {
+                requester_id,
+                position_ms: current_pos,
+            },
+        )
+        .await;
     }
     Ok(())
 }
 
 #[tauri::command]
 pub async fn resume_playback(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let (requester_id, _, _) = local_peer_identity(&state).await;
     let current_pos = state.audio.lock().await.position_ms();
-    state.audio.lock().await.play();
+    let host_start_at_ms = host_scheduled_now_plus(&state, 250).await;
+
     let updated = {
         let mut room = state.room.lock().await;
-        room.resume(current_pos, 0).then(|| room.state().clone())
+        room.resume(current_pos, host_start_at_ms)
+            .then(|| room.state().clone())
     };
     if let Some(rs) = updated {
-        let _ = app.emit(EVENT_ROOM_STATE, rs);
+        let _ = app.emit(EVENT_ROOM_STATE, &rs);
+        broadcast_gossip(
+            &state,
+            &GossipMessage::Resume {
+                requester_id,
+                position_ms: current_pos,
+                host_start_at_ms,
+            },
+        )
+        .await;
+        schedule_local_play(app, host_start_at_ms, None);
     }
     Ok(())
 }
 
 #[tauri::command]
 pub async fn request_skip(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let (outcome, next_track_id, updated_state) = {
+    let (requester_id, track_id, outcome, updated_state) = {
         let mut room = state.room.lock().await;
         let local_id = room.state().local_peer_id.clone();
         let Some(track_id) = room.state().playback.current_track.as_ref().map(|t| t.id) else {
             return Ok(());
         };
         let outcome = room.request_skip(&local_id, track_id);
-        let next_id = match &outcome {
-            SkipOutcome::OwnerSkip { next_track, .. }
-            | SkipOutcome::VotePassed { next_track, .. } => next_track.as_ref().map(|t| t.id),
-            _ => None,
-        };
-        if let Some(id) = next_id {
-            room.start_playback(id, 0, 0);
-        }
-        (outcome, next_id, room.state().clone())
+        (local_id, track_id, outcome, room.state().clone())
     };
 
-    match &outcome {
-        SkipOutcome::OwnerSkip { .. } | SkipOutcome::VotePassed { .. } => {
-            if let Some(next_id) = next_track_id {
-                let maybe_path = state.track_files.lock().await.get(&next_id).cloned();
-                let audio = state.audio.lock().await;
-                if let Some(path) = maybe_path {
-                    audio.load_file(path, true, 0);
-                } else {
-                    audio.stop();
-                }
-            } else {
-                state.audio.lock().await.stop();
-            }
-        }
-        _ => {}
-    }
-
-    let _ = app.emit(EVENT_ROOM_STATE, updated_state);
+    let _ = app.emit(EVENT_ROOM_STATE, &updated_state);
+    broadcast_gossip(
+        &state,
+        &GossipMessage::VoteSkip {
+            requester_id,
+            track_id,
+        },
+    )
+    .await;
 
     match outcome {
-        SkipOutcome::OwnerSkip { skipped_track, .. } => {
+        SkipOutcome::OwnerSkip {
+            skipped_track,
+            next_track,
+        } => {
             emit_system_chat(
                 &app,
                 ChatEntryKind::VoteSkip,
                 format!("Morceau passé par son auteur : {}", skipped_track.title),
                 None,
             );
+            if let Some(next) = next_track {
+                prepare_track_for_playback(app, next);
+            } else {
+                state.audio.lock().await.stop();
+            }
         }
         SkipOutcome::VoteRecorded {
             votes, required, ..
@@ -460,7 +594,7 @@ pub async fn request_skip(app: AppHandle, state: State<'_, AppState>) -> Result<
             votes,
             required,
             skipped_track,
-            ..
+            next_track,
         } => {
             emit_system_chat(
                 &app,
@@ -471,6 +605,11 @@ pub async fn request_skip(app: AppHandle, state: State<'_, AppState>) -> Result<
                 ),
                 None,
             );
+            if let Some(next) = next_track {
+                prepare_track_for_playback(app, next);
+            } else {
+                state.audio.lock().await.stop();
+            }
         }
         SkipOutcome::AlreadyVoted { votes, required } => {
             emit_system_chat(
@@ -492,23 +631,48 @@ pub async fn seek_track(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    state.audio.lock().await.seek(position_ms);
-    let updated = {
+    let (requester_id, _, _) = local_peer_identity(&state).await;
+    let host_start_at_ms = host_scheduled_now_plus(&state, 200).await;
+
+    let (was_playing, updated) = {
         let mut room = state.room.lock().await;
         if room.state().playback.current_track.is_some() {
             let is_playing = room.state().playback.status == PlaybackStatus::Playing;
             if is_playing {
-                room.resume(position_ms, 0);
+                room.resume(position_ms, host_start_at_ms);
             } else {
                 room.pause(position_ms);
             }
-            Some(room.state().clone())
+            (is_playing, Some(room.state().clone()))
         } else {
-            None
+            (false, None)
         }
     };
+
     if let Some(rs) = updated {
-        let _ = app.emit(EVENT_ROOM_STATE, rs);
+        let _ = app.emit(EVENT_ROOM_STATE, &rs);
+        if was_playing {
+            broadcast_gossip(
+                &state,
+                &GossipMessage::Seek {
+                    requester_id,
+                    position_ms,
+                    host_start_at_ms,
+                },
+            )
+            .await;
+            schedule_local_play(app, host_start_at_ms, Some(position_ms));
+        } else {
+            state.audio.lock().await.seek(position_ms);
+            broadcast_gossip(
+                &state,
+                &GossipMessage::Pause {
+                    requester_id,
+                    position_ms,
+                },
+            )
+            .await;
+        }
     }
     Ok(())
 }

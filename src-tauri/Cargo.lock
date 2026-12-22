@@ -6508,7 +6508,9 @@ name = "vinyl-p2p"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytes",
  "cpal",
+ "futures-lite",
  "iroh",
  "iroh-blobs",
  "iroh-gossip",
