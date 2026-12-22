@@ -111,6 +111,17 @@ fn detect_format_from_ytdlp(ext: Option<&str>, acodec: Option<&str>) -> AudioFor
     }
 }
 
+/// Construit une commande `yt-dlp` sans flash de console sous Windows (`CREATE_NO_WINDOW`).
+fn ytdlp_command() -> Command {
+    let mut cmd = Command::new("yt-dlp");
+    #[cfg(target_os = "windows")]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 /// Gestionnaire de résolution média (`yt-dlp` + Spotify oEmbed).
 #[derive(Debug, Clone)]
 pub struct MediaResolver {
@@ -139,7 +150,7 @@ impl MediaResolver {
 
     /// Vérifie la présence de `yt-dlp` dans le `PATH`.
     pub async fn check_availability(&self) -> YtDlpStatus {
-        let output = Command::new("yt-dlp").arg("--version").output().await;
+        let output = ytdlp_command().arg("--version").output().await;
         match output {
             Ok(out) if out.status.success() => {
                 let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -211,7 +222,7 @@ impl MediaResolver {
             .to_string();
 
         // Préférence m4a/opus/bestaudio compatible symphonia (m4a/aac/mp3/ogg/opus)
-        let out = Command::new("yt-dlp")
+        let out = ytdlp_command()
             .args([
                 "-f",
                 "bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio[ext=ogg]/bestaudio/best",
