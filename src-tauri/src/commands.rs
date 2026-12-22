@@ -24,7 +24,7 @@ use crate::p2p_runtime::{
     schedule_local_play, spawn_gossip_loop, spawn_guest_clock_sync_loop, spawn_host_heartbeat_loop,
     spawn_host_track_end_loop, spawn_online_cover_lookup, sync_local_playback,
 };
-use crate::p2p_sync::PublicRoomAnnouncement;
+use crate::p2p_sync::{displayed_position_ms, PublicRoomAnnouncement};
 use crate::room::{
     hash_room_password, GossipMessage, PeerInfo, PlaybackStatus, RoomManager, RoomState,
     SkipOutcome, Track, TrackSource,
@@ -330,6 +330,15 @@ pub struct RoomSessionSnapshot {
     pub p2p_status: P2pStatus,
 }
 
+/// Envoie l'état du salon à l'interface avec la position de lecture du moment, et le retourne.
+pub async fn emit_room_state(app: &AppHandle, room: &RoomState) -> RoomState {
+    let host_now = host_now_ms(&app.state::<AppState>(), room.is_host).await;
+    let mut shown = room.clone();
+    shown.playback.position_ms = displayed_position_ms(&room.playback, host_now);
+    let _ = app.emit(EVENT_ROOM_STATE, &shown);
+    shown
+}
+
 pub fn emit_system_chat(
     app: &AppHandle,
     kind: ChatEntryKind,
@@ -386,7 +395,7 @@ async fn enqueue_and_broadcast_track(
 
     state.remember_track_file(&track, file_path).await;
 
-    let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
+    emit_room_state(&app, &snapshot).await;
     emit_system_chat(
         app,
         ChatEntryKind::TrackAdded,
@@ -552,7 +561,7 @@ pub async fn create_room(
     }
 
     let p2p_status = state.p2p.lock().await.status();
-    let _ = app.emit(EVENT_ROOM_STATE, &snapshot_state);
+    let snapshot_state = emit_room_state(&app, &snapshot_state).await;
     let _ = app.emit(EVENT_ROOM_TICKET, Some(ticket.clone()));
     let _ = app.emit(EVENT_P2P_STATUS, p2p_status);
     let visibility = if is_public {
@@ -675,7 +684,7 @@ pub async fn join_room(
     sync_local_playback(&app).await;
 
     let p2p_status = state.p2p.lock().await.status();
-    let _ = app.emit(EVENT_ROOM_STATE, &snapshot_state);
+    let snapshot_state = emit_room_state(&app, &snapshot_state).await;
     let _ = app.emit(EVENT_ROOM_TICKET, Some(trimmed_ticket.to_string()));
     let _ = app.emit(EVENT_P2P_STATUS, p2p_status);
     emit_system_chat(
@@ -1016,7 +1025,7 @@ pub async fn pause_playback(app: AppHandle, state: State<'_, AppState>) -> Resul
         room.pause(current_pos).then(|| room.state().clone())
     };
     if let Some(rs) = updated {
-        let _ = app.emit(EVENT_ROOM_STATE, &rs);
+        emit_room_state(&app, &rs).await;
         state.media_keys.sync_state(
             rs.playback.current_track.as_ref(),
             rs.playback.status,
@@ -1054,7 +1063,7 @@ pub async fn resume_playback(app: AppHandle, state: State<'_, AppState>) -> Resu
             .then(|| room.state().clone())
     };
     if let Some(rs) = updated {
-        let _ = app.emit(EVENT_ROOM_STATE, &rs);
+        emit_room_state(&app, &rs).await;
         state.media_keys.sync_state(
             rs.playback.current_track.as_ref(),
             rs.playback.status,
@@ -1086,7 +1095,7 @@ pub async fn request_skip(app: AppHandle, state: State<'_, AppState>) -> Result<
         (local_id, track_id, outcome, room.state().clone())
     };
 
-    let _ = app.emit(EVENT_ROOM_STATE, &updated_state);
+    emit_room_state(&app, &updated_state).await;
     broadcast_gossip(
         &state,
         &GossipMessage::VoteSkip {
@@ -1187,7 +1196,7 @@ pub async fn seek_track(
     };
 
     if let Some(rs) = updated {
-        let _ = app.emit(EVENT_ROOM_STATE, &rs);
+        emit_room_state(&app, &rs).await;
         if was_playing {
             broadcast_gossip(
                 &state,

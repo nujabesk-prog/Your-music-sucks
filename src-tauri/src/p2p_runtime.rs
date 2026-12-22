@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::audio::compute_normalization_gain;
 use crate::commands::{
     AppState, ChatEntry, ChatEntryKind, EVENT_CHAT_MESSAGE, EVENT_COVER_READY, EVENT_P2P_STATUS,
-    EVENT_ROOM_STATE, emit_system_chat,
+    emit_room_state, emit_system_chat,
 };
 use crate::cover_art::store_validated_cover;
 use crate::cover_lookup::CoverLookupQuery;
@@ -188,7 +188,7 @@ async fn host_advance_from(app: &AppHandle, finished_id: Uuid) {
         }
         room.state().clone()
     };
-    let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
+    emit_room_state(app, &snapshot).await;
     broadcast_gossip(&state, &GossipMessage::StateSync { state: snapshot }).await;
     sync_local_playback(app).await;
 }
@@ -245,7 +245,7 @@ pub async fn host_maybe_launch_track(app: &AppHandle, track_id: Uuid, force_time
         room.state().clone()
     };
 
-    let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
+    emit_room_state(app, &snapshot).await;
     broadcast_gossip(
         &state,
         &GossipMessage::StartPlayback {
@@ -464,7 +464,7 @@ pub fn spawn_online_cover_lookup(
         };
 
         state.track_covers.lock().await.insert(track_id, stored_path);
-        let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
+        emit_room_state(&app, &snapshot).await;
         let _ = app.emit(EVENT_COVER_READY, track_id.to_string());
 
         broadcast_gossip(
@@ -843,7 +843,7 @@ async fn handle_disconnect(app: &AppHandle, peer_id: String) {
     }
 
     let snapshot = state.room.lock().await.state().clone();
-    let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
+    emit_room_state(app, &snapshot).await;
     if is_host {
         broadcast_gossip(&state, &GossipMessage::StateSync { state: snapshot }).await;
     }
@@ -892,7 +892,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                 (newcomer, room.state().is_host, room.state().clone())
             };
             if newcomer {
-                let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
+                emit_room_state(app, &snapshot).await;
                 announce_newcomer(app, &peer.name);
             }
             // Répond aussi à un membre connu : il se présente à nouveau quand il a perdu le fil.
@@ -922,7 +922,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                 room.apply_state_sync(remote);
                 (newcomers, known_by_host, room.state().clone())
             };
-            let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
+            emit_room_state(app, &snapshot).await;
             for name in newcomers {
                 announce_newcomer(app, &name);
             }
@@ -1074,7 +1074,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
 
                         st.remember_track_file(&track, resolved.file_path).await;
 
-                        let _ = app_clone.emit(EVENT_ROOM_STATE, &snapshot);
+                        emit_room_state(&app_clone, &snapshot).await;
                         broadcast_gossip(&st, &GossipMessage::TrackAdded { track: track.clone() })
                             .await;
                         broadcast_gossip(&st, &GossipMessage::StateSync { state: snapshot }).await;
@@ -1123,7 +1123,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                     return;
                 }
             };
-            let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
+            emit_room_state(app, &snapshot).await;
             emit_system_chat(
                 app,
                 ChatEntryKind::TrackAdded,
@@ -1158,7 +1158,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
             };
 
             if let Some((updated_track, snapshot)) = updated {
-                let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
+                emit_room_state(app, &snapshot).await;
                 ensure_track_cover_downloaded(app.clone(), updated_track);
             }
         }
@@ -1172,7 +1172,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                 let outcome = room.request_skip(&requester_id, track_id);
                 (outcome, room.state().clone())
             };
-            let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
+            emit_room_state(app, &snapshot).await;
             match outcome {
                 SkipOutcome::OwnerSkip {
                     skipped_track,
@@ -1236,7 +1236,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                 state.next_play_epoch();
                 audio.pause();
             }
-            let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
+            emit_room_state(app, &snapshot).await;
         }
 
         GossipMessage::Resume {
@@ -1254,7 +1254,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                 room.resume(position_ms, host_start_at_ms);
                 room.state().clone()
             };
-            let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
+            emit_room_state(app, &snapshot).await;
             schedule_local_play(app.clone(), host_start_at_ms, Some(position_ms));
         }
 
@@ -1279,7 +1279,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                 room.start_playback(track_id, host_start_at_ms, position_ms);
                 room.state().clone()
             };
-            let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
+            emit_room_state(app, &snapshot).await;
             state.media_keys.sync_state(
                 snapshot.playback.current_track.as_ref(),
                 snapshot.playback.status,
@@ -1333,7 +1333,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                 return;
             }
             if let Some(snapshot) = snapshot {
-                let _ = app.emit(EVENT_ROOM_STATE, &snapshot);
+                emit_room_state(app, &snapshot).await;
             }
             if !room_playing || !state.tracker().is_loaded(track_id) {
                 return;
@@ -1414,9 +1414,11 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
             if target_id != local_id {
                 return;
             }
-            let p2p = state.p2p.lock().await;
-            if let Some(clock) = p2p.clock() {
+            let clock = state.p2p.lock().await.clock();
+            let mut first_sample = false;
+            if let Some(clock) = clock {
                 if let Ok(mut clk) = clock.lock() {
+                    first_sample = !clk.has_samples();
                     let recv_ms = clk.local_now_ms();
                     let sample =
                         clk.record_pong(client_send_ms, host_recv_ms, host_send_ms, recv_ms);
@@ -1426,6 +1428,11 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                         sample.offset_ms
                     );
                 }
+            }
+            if first_sample {
+                // Arrivée en plein morceau : la vraie position n'est connue qu'à partir d'ici.
+                let snapshot = state.room.lock().await.state().clone();
+                emit_room_state(app, &snapshot).await;
             }
         }
     }

@@ -14,6 +14,8 @@ use iroh::EndpointId;
 use iroh_gossip::TopicId;
 use serde::{Deserialize, Serialize};
 
+use crate::room::{PlaybackState, PlaybackStatus};
+
 const TICKET_PREFIX: &str = "vinyl1:";
 const MAX_CLOCK_SAMPLES: usize = 5;
 pub const HEARTBEAT_DRIFT_THRESHOLD_MS: u64 = 100;
@@ -363,6 +365,17 @@ pub fn position_at_host_time(position_ms: u64, host_start_at_ms: u64, host_time_
     position_ms.saturating_add(host_time_ms.saturating_sub(host_start_at_ms))
 }
 
+/// Position à afficher maintenant. L'état du salon ne garde que le dernier point de départ connu.
+/// `host_now_ms` vaut `None` tant que l'horloge de l'hôte n'a pas été mesurée.
+pub fn displayed_position_ms(playback: &PlaybackState, host_now_ms: Option<u64>) -> u64 {
+    match (playback.status, playback.host_start_at_ms, host_now_ms) {
+        (PlaybackStatus::Playing, Some(start_at), Some(now)) => {
+            position_at_host_time(playback.position_ms, start_at, now)
+        }
+        _ => playback.position_ms,
+    }
+}
+
 /// Vérifie la dérive lors d'un Heartbeat Sync : retourne `Some(expected_pos_ms)`
 /// uniquement si l'écart dépasse strictement 100 ms.
 pub fn compute_heartbeat_correction(local_pos_ms: u64, expected_pos_ms: u64) -> Option<u64> {
@@ -600,5 +613,23 @@ mod tests {
         assert_eq!(position_at_host_time(5_000, 1_000, 900), 5_000);
         assert_eq!(position_at_host_time(5_000, 1_000, 1_000), 5_000);
         assert_eq!(position_at_host_time(5_000, 1_000, 4_500), 8_500);
+    }
+
+    #[test]
+    fn displayed_position_moves_only_while_playing_with_a_known_clock() {
+        let mut playback = PlaybackState {
+            status: PlaybackStatus::Playing,
+            position_ms: 5_000,
+            host_start_at_ms: Some(1_000),
+            ..PlaybackState::default()
+        };
+        assert_eq!(displayed_position_ms(&playback, Some(23_000)), 27_000);
+        // Départ planifié mais pas encore atteint, puis horloge inconnue.
+        assert_eq!(displayed_position_ms(&playback, Some(800)), 5_000);
+        assert_eq!(displayed_position_ms(&playback, None), 5_000);
+
+        playback.status = PlaybackStatus::Paused;
+        playback.host_start_at_ms = None;
+        assert_eq!(displayed_position_ms(&playback, Some(23_000)), 5_000);
     }
 }
