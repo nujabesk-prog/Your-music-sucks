@@ -396,7 +396,7 @@ export function Lobby() {
 
         {/* Salons Publics en direct & Mes Salons */}
         <div className="rounded-xl border border-white/[0.08] bg-panel/90 backdrop-blur-md">
-          <div className="flex border-b border-white/[0.08] px-3">
+          <div className="flex flex-wrap border-b border-white/[0.08] px-3">
             <button
               type="button"
               onClick={() => setDirectoryTab("public")}

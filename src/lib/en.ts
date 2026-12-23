@@ -142,6 +142,7 @@ export const interfaceEn = {
   Chat: "Chat",
   Queue: "Queue",
   Historique: "History",
+  "Fermer le panneau": "Close panel",
   "Tapez un message ou une commande.": "Type a message or a command.",
   "Message ou !play, !skip, !help...": "Message or !play, !skip, !help...",
   Envoyer: "Send",

@@ -14,6 +14,7 @@ import {
   Send,
   SkipForward,
   Terminal,
+  X,
 } from "./icons";
 import { HistoryExport } from "./HistoryExport";
 import { QueueModePicker, QueueTrackActions } from "./QueueControls";
@@ -254,7 +255,8 @@ function ReplayButton({
   );
 }
 
-export function RightPanel() {
+/** `shown` : faux quand le panneau est replié ; il reste monté pour garder la saisie en cours. */
+export function RightPanel({ shown }: { shown: boolean }) {
   const retro = useIsRetro();
   const ChatLine = retro ? RetroChatItem : ChatItem;
   const activeTab = useRoomStore((s) => s.activeTab);
@@ -265,13 +267,14 @@ export function RightPanel() {
   const favorites = useRoomStore((s) => s.favorites);
   const setFavorites = useRoomStore((s) => s.setFavorites);
   const showToast = useRoomStore((s) => s.showToast);
+  const setPanelOpen = useRoomStore((s) => s.setPanelOpen);
 
   const [input, setInput] = useState("");
   const [membersOpen, setMembersOpen] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<"session" | "favorites">(
     "session",
   );
-  const chat = useChatScroll(messages.at(-1)?.id, activeTab === "chat");
+  const chat = useChatScroll(messages.at(-1)?.id, shown && activeTab === "chat");
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -309,7 +312,9 @@ export function RightPanel() {
   };
 
   return (
-    <aside className="flex w-80 shrink-0 flex-col border-l border-white/[0.08] bg-panel/90 backdrop-blur-md xl:w-96">
+    <aside
+      className={`${shown ? "flex" : "hidden"} w-80 shrink-0 flex-col border-l border-white/[0.08] bg-panel/90 backdrop-blur-md max-[960px]:w-[22rem] max-[760px]:w-full max-[760px]:border-l-0 xl:w-96`}
+    >
       {/* Onglets Chat / Queue / Historique */}
       <div className="flex h-11 shrink-0 border-b border-white/[0.08] px-1.5">
         <button
@@ -362,6 +367,16 @@ export function RightPanel() {
             setActiveTab("chat");
           }}
         />
+
+        <button
+          type="button"
+          onClick={() => setPanelOpen(false)}
+          aria-label={t("Fermer le panneau")}
+          title={t("Fermer le panneau")}
+          className="my-auto hidden shrink-0 cursor-pointer rounded-md p-1.5 text-zinc-400 transition hover:bg-white/[0.06] hover:text-zinc-200 max-[960px]:block"
+        >
+          <X className="h-4 w-4" />
+        </button>
       </div>
 
       {/* Contenu */}

@@ -10,6 +10,7 @@ import {
   Volume2,
   VolumeX,
 } from "./icons";
+import { PanelToggles } from "./PanelToggles";
 import { errorText, t, tExact } from "../lib/i18n";
 import { saveTrack } from "../lib/saveTrack";
 import { useTrackCover } from "../lib/useTrackCover";
@@ -156,7 +157,7 @@ export function VinylStage() {
   };
 
   return (
-    <section className="relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-ground px-8 py-7">
+    <section className="stage relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-ground px-8 py-7">
       {/* Ambiance dynamique subtile derrière le vinyle */}
       <div className="decor pointer-events-none absolute inset-0 overflow-hidden">
         {safeCoverUrl ? (
@@ -173,8 +174,8 @@ export function VinylStage() {
       </div>
 
       {/* Haut : statut / bouton ajout rapide */}
-      <div className="relative z-10 flex w-full max-w-xl items-center justify-between">
-        <span className="font-mono text-[11px] uppercase tracking-widest text-zinc-500">
+      <div className="stage-status relative z-10 flex w-full max-w-xl items-center justify-between">
+        <span className="stage-status-label font-mono text-[11px] uppercase tracking-widest text-zinc-500">
           {isBuffering
             ? t("Synchronisation…")
             : isPlaying
@@ -195,7 +196,7 @@ export function VinylStage() {
       </div>
 
       {/* Centre : Disque Vinyle réaliste */}
-      <div className="relative z-10 my-auto flex flex-col items-center">
+      <div className="stage-center relative z-10 my-auto flex flex-col items-center">
         {retro ? (
           <AsciiVinyl
             playing={isPlaying}
@@ -203,7 +204,7 @@ export function VinylStage() {
             coverUrl={safeCoverUrl}
           />
         ) : (
-          <div className="relative flex h-64 w-64 items-center justify-center sm:h-72 sm:w-72">
+          <div className="stage-disc relative flex h-64 w-64 items-center justify-center sm:h-72 sm:w-72">
             {/* Ombre portée douce */}
             <div className="decor absolute inset-2 rounded-full bg-black/70 blur-2xl" />
 
@@ -221,7 +222,7 @@ export function VinylStage() {
               <div className="vinyl-sheen pointer-events-none absolute inset-0 rounded-full" />
 
               {/* Macaron central (pochette du morceau) */}
-              <div className="relative z-10 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 border-ground bg-raised shadow-inner sm:h-28 sm:w-28">
+              <div className="stage-label relative z-10 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 border-ground bg-raised shadow-inner sm:h-28 sm:w-28">
                 {safeCoverUrl ? (
                   <img
                     src={safeCoverUrl}
@@ -240,7 +241,7 @@ export function VinylStage() {
         )}
 
         {/* Métadonnées du morceau */}
-        <div className="mt-6 flex max-w-lg flex-col items-center text-center">
+        <div className="stage-meta mt-6 flex max-w-lg flex-col items-center text-center">
           <h2 className="line-clamp-1 text-xl font-semibold tracking-tight text-white">
             {track ? track.title : t("Aucun morceau en lecture")}
           </h2>
@@ -256,7 +257,7 @@ export function VinylStage() {
           </p>
 
           {badge && (
-            <div className="mt-3 flex items-center gap-2">
+            <div className="stage-badge mt-3 flex items-center gap-2">
               <span
                 className={`rounded-md border px-2.5 py-0.5 font-mono text-[11px] font-medium tracking-wider ${
                   lossless
@@ -283,7 +284,7 @@ export function VinylStage() {
       </div>
 
       {/* Bas : Barre de progression + Contrôles transport & volume */}
-      <div className="relative z-10 w-full max-w-xl space-y-4">
+      <div className="stage-bottom relative z-10 w-full max-w-xl space-y-4">
         {/* Barre de progression fluide (DOM refs, 0 re-render/ms) */}
         <div className="space-y-1.5">
           <div className="relative flex h-4 items-center">
@@ -315,16 +316,16 @@ export function VinylStage() {
               className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
             />
           </div>
-          <div className="flex items-center justify-between font-mono text-[11px] text-zinc-500">
+          <div className="stage-times flex items-center justify-between font-mono text-[11px] text-zinc-500">
             <span ref={elapsedRef}>0:00</span>
             <span>{formatDuration(durationMs)}</span>
           </div>
         </div>
 
         {/* Boutons Play/Pause, Skip + votes, Volume local */}
-        <div className="flex items-center justify-between gap-4">
+        <div className="stage-controls flex items-center justify-between gap-4">
           {/* Volume local */}
-          <div className="flex w-36 items-center gap-2">
+          <div className="stage-volume flex w-36 items-center gap-2">
             <button
               type="button"
               onClick={() => handleVolumeChange(volume > 0 ? 0 : savedVolume)}
@@ -358,7 +359,7 @@ export function VinylStage() {
               type="button"
               disabled={!track}
               onClick={() => void apiTogglePlayPause()}
-              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-white text-ground shadow-lg transition hover:scale-105 disabled:cursor-not-allowed disabled:opacity-35"
+              className="stage-play flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-white text-ground shadow-lg transition hover:scale-105 disabled:cursor-not-allowed disabled:opacity-35"
               aria-label={isPlaying ? t("Mettre en pause") : t("Lire")}
             >
               {isPlaying ? (
@@ -376,7 +377,7 @@ export function VinylStage() {
               title={t("Voter pour passer (!skip)")}
             >
               <SkipForward className="h-4 w-4" />
-              <span>Skip</span>
+              <span className="stage-skip-label">Skip</span>
               {track && (
                 <span className="rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
                   {skipVotes}/{skipRequired}
@@ -386,8 +387,11 @@ export function VinylStage() {
           </div>
 
           {/* Équilibreur droite */}
-          <div className="hidden w-36 text-right font-mono text-[11px] text-zinc-500 sm:block">
-            {Math.round(volume * 100)}%
+          <div className="stage-side flex w-36 justify-end font-mono text-[11px] text-zinc-500">
+            <span className="max-[960px]:hidden">
+              {Math.round(volume * 100)}%
+            </span>
+            <PanelToggles />
           </div>
         </div>
       </div>

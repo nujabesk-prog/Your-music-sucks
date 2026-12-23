@@ -33,7 +33,7 @@ export function KeepTracksPrompt() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="keep-tracks-title"
-        className="w-full max-w-md rounded-2xl border border-white/[0.1] bg-panel p-5 shadow-2xl"
+        className="max-h-[calc(100vh-1rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-white/[0.1] bg-panel p-5 shadow-2xl"
       >
         <h2
           id="keep-tracks-title"

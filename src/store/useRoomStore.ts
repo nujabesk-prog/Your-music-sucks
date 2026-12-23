@@ -37,6 +37,8 @@ interface RoomStoreState {
   sessionHistory: SessionHistoryItem[];
   messages: ChatEntry[];
   activeTab: RightPanelTab;
+  /** Fenêtre étroite seulement : ailleurs, le panneau reste toujours affiché. */
+  panelOpen: boolean;
   isDraggingFile: boolean;
   settingsOpen: boolean;
   toast: ToastMessage | null;
@@ -58,6 +60,7 @@ interface RoomStoreState {
   appendMessage: (entry: ChatEntry) => void;
   clearMessages: () => void;
   setActiveTab: (tab: RightPanelTab) => void;
+  setPanelOpen: (open: boolean) => void;
   setIsDraggingFile: (dragging: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   showToast: (text: string, tone?: "info" | "success" | "error") => void;
@@ -99,6 +102,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   sessionHistory: [],
   messages: [],
   activeTab: "chat",
+  panelOpen: false,
   isDraggingFile: false,
   settingsOpen: false,
   toast: null,
@@ -174,6 +178,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
 
   clearMessages: () => set({ messages: [] }),
   setActiveTab: (activeTab) => set({ activeTab }),
+  setPanelOpen: (panelOpen) => set({ panelOpen }),
   setIsDraggingFile: (isDraggingFile) => set({ isDraggingFile }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
 
