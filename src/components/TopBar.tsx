@@ -1,5 +1,6 @@
 import {
   Check,
+  ChevronDown,
   Copy,
   Disc3,
   Globe,
@@ -8,9 +9,9 @@ import {
   Shield,
   Sliders,
   Speaker,
-  Users,
-} from "lucide-react";
+} from "./icons";
 import { useState } from "react";
+import { errorText, t, tBackend } from "../lib/i18n";
 import { apiLeaveRoom, apiSelectAudioDevice } from "../lib/tauri";
 import { useRoomStore } from "../store/useRoomStore";
 
@@ -30,11 +31,9 @@ export function TopBar() {
 
   if (!room) return null;
 
-  const peers = Object.values(room.peers);
-
   const isConnected =
     p2pStatus === "connected_direct" || p2pStatus === "connected_relay";
-  const statusLabel = isConnected ? "Connecté" : "En attente";
+  const statusLabel = isConnected ? t("Connecté") : t("En attente");
   const statusDotClass = isConnected
     ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]"
     : p2pStatus === "connecting"
@@ -43,16 +42,16 @@ export function TopBar() {
 
   const handleCopyTicket = async () => {
     if (!ticket) {
-      showToast("Aucun ticket disponible pour ce salon", "info");
+      showToast(t("Aucun ticket disponible pour ce salon"), "info");
       return;
     }
     try {
       await navigator.clipboard.writeText(ticket);
       setCopied(true);
-      showToast("Ticket de salon copié dans le presse-papiers", "success");
+      showToast(t("Ticket de salon copié dans le presse-papiers"), "success");
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      showToast("Impossible d'accéder au presse-papiers", "error");
+      showToast(t("Impossible d'accéder au presse-papiers"), "error");
     }
   };
 
@@ -62,11 +61,13 @@ export function TopBar() {
       await apiSelectAudioDevice(deviceId);
       const chosen = devices.find((d) => d.id === deviceId);
       if (chosen) {
-        showToast(`Sortie audio : ${chosen.name}`, "info");
+        showToast(
+          t("Sortie audio : {device}", { device: tBackend(chosen.name) }),
+          "info",
+        );
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(msg, "error");
+      showToast(errorText(err), "error");
     }
   };
 
@@ -81,7 +82,7 @@ export function TopBar() {
   return (
     <header
       data-tauri-drag-region
-      className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#12141A]/90 px-4 backdrop-blur-md"
+      className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.08] bg-panel/90 px-4 backdrop-blur-md"
     >
       {/* Gauche : identité du salon + visibilité + bouton ticket */}
       <div className="flex min-w-0 items-center gap-2.5">
@@ -91,15 +92,15 @@ export function TopBar() {
             {room.room_name}
           </span>
           <span
-            className="hidden items-center gap-1 rounded border border-white/[0.08] bg-[#0B0C10] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 sm:inline-flex"
-            title={room.is_public ? "Salon public" : "Salon privé"}
+            className="hidden items-center gap-1 rounded border border-white/[0.08] bg-ground px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 sm:inline-flex"
+            title={room.is_public ? t("Salon public") : t("Salon privé")}
           >
             {room.is_public ? (
               <Globe className="h-2.5 w-2.5 text-indigo-400" />
             ) : (
               <Lock className="h-2.5 w-2.5 text-zinc-500" />
             )}
-            {room.is_public ? "PUBLIC" : "PRIVÉ"}
+            {room.is_public ? t("PUBLIC") : t("PRIVÉ")}
           </span>
         </div>
 
@@ -109,63 +110,43 @@ export function TopBar() {
           className="flex cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 font-mono text-[11px] text-zinc-300 transition hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white"
         >
           {copied ? (
-            <Check className="h-3.5 w-3.5 text-emerald-400" />
+            <Check decor className="h-3.5 w-3.5 text-emerald-400" />
           ) : (
-            <Copy className="h-3.5 w-3.5 text-zinc-400" />
+            <Copy decor className="h-3.5 w-3.5 text-zinc-400" />
           )}
-          <span>{copied ? "Copié" : "Copier le ticket"}</span>
+          <span>{copied ? t("Copié") : t("Copier le ticket")}</span>
         </button>
-      </div>
-
-      {/* Centre : pastilles des auditeurs connectés */}
-      <div className="hidden items-center gap-1.5 lg:flex">
-        <Users className="mr-1 h-3.5 w-3.5 text-zinc-500" />
-        {peers.slice(0, 5).map((peer) => (
-          <span
-            key={peer.id}
-            className="flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#0B0C10] px-2.5 py-0.5 text-[11px] text-zinc-300"
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                peer.is_host ? "bg-indigo-400" : "bg-emerald-400"
-              }`}
-            />
-            <span className="max-w-24 truncate">{peer.name}</span>
-          </span>
-        ))}
-        {peers.length > 5 && (
-          <span className="font-mono text-[11px] text-zinc-400">
-            +{peers.length - 5}
-          </span>
-        )}
       </div>
 
       {/* Droite : sélecteur audio + statut + icône confidentialité + réglages + quitter */}
       <div className="flex items-center gap-2">
-        <div className="flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#0B0C10] px-2 py-1">
+        <div className="flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-ground px-2 py-1">
           <Speaker className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-          <select
-            aria-label="Périphérique de sortie audio"
-            value={selectedDeviceId}
-            onChange={(e) => void handleDeviceChange(e.target.value)}
-            className="max-w-40 cursor-pointer bg-transparent font-mono text-[11px] text-zinc-200 outline-none"
-          >
-            {devices.length === 0 ? (
-              <option value="default" className="bg-[#12141A]">
-                Sortie par défaut
-              </option>
-            ) : (
-              devices.map((dev) => (
-                <option key={dev.id} value={dev.id} className="bg-[#12141A]">
-                  {dev.name}
+          <div className="relative flex items-center">
+            <select
+              aria-label={t("Périphérique de sortie audio")}
+              value={selectedDeviceId}
+              onChange={(e) => void handleDeviceChange(e.target.value)}
+              className="max-w-40 cursor-pointer appearance-none truncate bg-transparent pr-5 font-mono text-[11px] text-zinc-200 outline-none"
+            >
+              {devices.length === 0 ? (
+                <option value="default" className="bg-panel">
+                  {t("Sortie par défaut")}
                 </option>
-              ))
-            )}
-          </select>
+              ) : (
+                devices.map((dev) => (
+                  <option key={dev.id} value={dev.id} className="bg-panel">
+                    {tBackend(dev.name)}
+                  </option>
+                ))
+              )}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-0 h-3.5 w-3.5 text-zinc-400" />
+          </div>
         </div>
 
         <div
-          className="flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#0B0C10] px-2.5 py-1"
+          className="flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-ground px-2.5 py-1"
           title={statusLabel}
         >
           <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
@@ -178,8 +159,8 @@ export function TopBar() {
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            title="Connexion protégée"
-            aria-label="Connexion protégée"
+            title={t("Connexion protégée")}
+            aria-label={t("Connexion protégée")}
             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/[0.08] text-emerald-400 transition hover:border-white/[0.16] hover:text-emerald-300"
           >
             <Shield className="h-3.5 w-3.5" />
@@ -189,7 +170,7 @@ export function TopBar() {
         <button
           type="button"
           onClick={() => setSettingsOpen(true)}
-          title="Réglages"
+          title={t("Réglages")}
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/[0.08] text-zinc-400 transition hover:border-white/[0.16] hover:text-white"
         >
           <Sliders className="h-3.5 w-3.5" />
@@ -198,7 +179,7 @@ export function TopBar() {
         <button
           type="button"
           onClick={() => void handleLeave()}
-          title="Quitter le salon"
+          title={t("Quitter le salon")}
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/[0.08] text-zinc-400 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
         >
           <LogOut className="h-3.5 w-3.5" />

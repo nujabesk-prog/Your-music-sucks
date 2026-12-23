@@ -3,6 +3,12 @@
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Fonds de l'application, du plus profond au plus proche. */
+  --color-ground: #0B0C10;
+  --color-sidebar: #101218;
+  --color-panel: #12141A;
+  --color-raised: #171A22;
 }
 
 html,
@@ -12,7 +18,7 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
-  background-color: #0B0C10;
+  background-color: var(--color-ground);
   color: #f4f4f5;
 }
 
@@ -74,4 +80,225 @@ body,
 }
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.2);
+}
+
+/* Mode sobre : aucun effet décoratif, le vinyle reste fixe. */
+html[data-plain] .decor {
+  display: none;
+}
+html[data-plain] *,
+html[data-plain] *::before,
+html[data-plain] *::after {
+  animation: none !important;
+  transition: none !important;
+  /* Cet ordre compte : inversé, la compilation supprime la forme standard. */
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+  will-change: auto !important;
+}
+
+/*
+ * Thème rétro, inspiré de Konsole : police Hack, blanc sur gris foncé, traits
+ * droits et dessins en caractères. Pour ajouter un thème : une entrée dans
+ * `Theme` (Rust et TypeScript), une dans `THEMES`, et un bloc comme celui-ci.
+ */
+@font-face {
+  font-family: "Hack";
+  src: url("./assets/fonts/hack-regular.woff2") format("woff2");
+  font-weight: 400;
+}
+@font-face {
+  font-family: "Hack";
+  src: url("./assets/fonts/hack-bold.woff2") format("woff2");
+  font-weight: 700;
+}
+
+html[data-theme="retro"] {
+  --font-sans: "Hack", ui-monospace, monospace;
+  --font-mono: var(--font-sans);
+  --font-weight-medium: 400;
+  --font-weight-semibold: 700;
+
+  /* Fond et texte du profil « Breeze » de Konsole. */
+  --color-ground: #232627;
+  --color-sidebar: #232627;
+  --color-panel: #2a2e32;
+  --color-raised: #31363b;
+  --color-white: #fcfcfc;
+  --retro-line: #6b747a;
+
+  /* Pas encore de couleur : toutes les teintes deviennent des gris. */
+  --color-zinc-100: #fcfcfc;
+  --color-zinc-200: #fcfcfc;
+  --color-zinc-300: #e3e5e7;
+  --color-zinc-400: #bdc3c7;
+  --color-zinc-500: #a8b0b5;
+  --color-zinc-600: #a8b0b5;
+  --color-indigo-200: #fcfcfc;
+  --color-indigo-300: #fcfcfc;
+  --color-indigo-400: #fcfcfc;
+  --color-indigo-500: #6b747a;
+  --color-emerald-100: #fcfcfc;
+  --color-emerald-300: #fcfcfc;
+  --color-emerald-400: #fcfcfc;
+  --color-emerald-500: #6b747a;
+  --color-emerald-950: #31363b;
+  --color-amber-200: #fcfcfc;
+  --color-amber-300: #fcfcfc;
+  --color-amber-400: #bdc3c7;
+  --color-amber-500: #6b747a;
+  --color-rose-100: #fcfcfc;
+  --color-rose-200: #fcfcfc;
+  --color-rose-300: #fcfcfc;
+  --color-rose-400: #fcfcfc;
+  --color-rose-500: #6b747a;
+  --color-rose-950: #31363b;
+}
+
+html[data-theme="retro"] * {
+  border-radius: 0 !important;
+  letter-spacing: normal !important;
+}
+html[data-theme="retro"] [class*="border-white/"] {
+  border-color: var(--retro-line);
+}
+html[data-theme="retro"] ::selection,
+html[data-theme="retro"] [aria-pressed="true"] {
+  background: #fcfcfc;
+  color: #232627;
+}
+html[data-theme="retro"] :focus-visible {
+  outline: 1px solid #fcfcfc;
+  outline-offset: 1px;
+}
+html[data-theme="retro"] ::-webkit-scrollbar {
+  width: 10px;
+}
+html[data-theme="retro"] ::-webkit-scrollbar-thumb {
+  background: var(--retro-line);
+}
+
+html[data-theme="retro"] input[type="range"].accent-indigo-400 {
+  appearance: none;
+  height: 14px;
+  background: linear-gradient(var(--retro-line), var(--retro-line)) center /
+    100% 1px no-repeat;
+}
+html[data-theme="retro"] input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 8px;
+  height: 14px;
+  background: #fcfcfc;
+}
+
+html[data-theme="retro"] button {
+  white-space: nowrap;
+}
+html[data-theme="retro"] [role="dialog"] button {
+  white-space: normal;
+}
+
+.ascii-icon {
+  width: auto;
+  height: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 1;
+  white-space: pre;
+}
+button.w-7:has(> .ascii-icon) {
+  width: auto;
+  padding-inline: 0.4rem;
+}
+
+.ascii-vinyl,
+.ascii-banner {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 11px;
+  text-align: left;
+  color: #fcfcfc;
+}
+.ascii-vinyl {
+  position: relative;
+  width: 56ch;
+  height: 297px;
+  /* Le bras dépasse à droite : on recentre le disque. */
+  margin-left: 7ch;
+  contain: strict;
+}
+/* Pochettes du thème rétro : la seule touche de couleur. */
+.retro-cover {
+  flex-shrink: 0;
+  object-fit: cover;
+}
+/* Centrée sur l'étiquette du disque, qui occupe les 49 premières colonnes. */
+.ascii-vinyl-cover {
+  position: absolute;
+  top: 50%;
+  left: 24.5ch;
+  width: 10em;
+  height: 10em;
+  transform: translate(-50%, -50%);
+  clip-path: circle();
+}
+.ascii-banner {
+  font-size: 10px;
+  line-height: 10px;
+}
+@media (max-height: 700px) {
+  .ascii-vinyl {
+    height: 243px;
+    font-size: 9px;
+    line-height: 9px;
+  }
+}
+
+.ascii-bar {
+  display: flex;
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 16px;
+  color: #fcfcfc;
+}
+.ascii-bar::before {
+  content: "[";
+}
+.ascii-bar::after {
+  content: "]";
+}
+.ascii-bar-done {
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.ascii-bar-left {
+  flex: 1;
+  overflow: hidden;
+  color: var(--retro-line);
+}
+
+/* Interrupteur : un bloc plein d'un côté, l'état écrit de l'autre. */
+.ascii-switch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 56px;
+  height: 22px;
+  border: 1px solid #fcfcfc;
+  cursor: pointer;
+  font-size: 11px;
+}
+.ascii-switch[aria-checked="true"] {
+  border-right-width: 22px;
+}
+.ascii-switch[aria-checked="false"] {
+  border-color: var(--retro-line);
+  border-left-width: 22px;
+  color: var(--color-zinc-400);
 }

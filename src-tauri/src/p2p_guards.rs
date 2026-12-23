@@ -1,5 +1,5 @@
 //! Garde-fous réseau P2P :
-//! - Plafond de taille des payloads Gossip avant désérialisation JSON (64 Ko)
+//! - Plafond de taille des payloads Gossip avant désérialisation JSON (512 Ko)
 //! - Vérification d'appartenance au salon sur `PlayRequest`
 //! - Rate-limit par pair à fenêtre glissante avec nettoyage des entrées expirées
 //! - Plafond de concurrence pour les téléchargements `yt-dlp` côté hôte
@@ -83,8 +83,9 @@ pub fn sanitize_cover_url_option(raw: Option<String>) -> Option<String> {
     raw.as_deref().and_then(sanitize_cover_url)
 }
 
-/// Taille maximale autorisée d'un payload brut reçu sur `iroh-gossip` (64 Ko).
-pub const MAX_GOSSIP_PAYLOAD_BYTES: usize = 64 * 1024;
+/// Taille maximale d'un message `iroh-gossip`, à l'envoi comme à la réception (512 Ko).
+/// Suffit pour l'état complet d'un salon avec une file pleine (`MAX_QUEUE_LEN`).
+pub const MAX_GOSSIP_PAYLOAD_BYTES: usize = 512 * 1024;
 
 /// Nombre maximal de requêtes `PlayRequest` acceptées par pair sur la fenêtre glissante.
 pub const PLAY_REQUEST_MAX_PER_WINDOW: usize = 3;
@@ -188,14 +189,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gossip_payload_above_64kib_is_rejected_before_json_parsing() {
+    fn oversized_gossip_payload_is_rejected_before_json_parsing() {
         let oversized = vec![b' '; MAX_GOSSIP_PAYLOAD_BYTES + 1];
         assert_eq!(
             decode_gossip_payload(&oversized),
             Err("Payload gossip trop volumineux")
         );
 
-        // Un payload valide sous 64 Ko est accepté
+        // Un payload valide sous la limite est accepté
         let valid = serde_json::to_vec(&GossipMessage::PeerGoodbye {
             peer_id: "peer-1".to_string(),
         })

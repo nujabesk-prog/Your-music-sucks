@@ -6,19 +6,18 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, Context, Result};
-use iroh::SecretKey;
+use iroh::{EndpointId, SecretKey};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::p2p::sanitize_audio_ext;
+use crate::p2p_sync::RoomTicket;
 use crate::room::{Track, MAX_QUEUE_LEN};
 
 const SECRET_KEY_FILE: &str = "iroh_secret_key.bin";
 const CHANNELS_FILE: &str = "channels.json";
 const FAVORITES_FILE: &str = "favorites.json";
 const SETTINGS_FILE: &str = "settings.json";
-/// Limite du cache disque LRU `iroh-blobs` / médias : 2 Go.
-pub const BLOB_CACHE_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Limite du cache disque LRU des pochettes validées : 100 Mo.
 pub const COVER_CACHE_MAX_BYTES: u64 = 100 * 1024 * 1024;
 
@@ -92,6 +91,23 @@ pub fn enforce_lru_cache_limit(cache_dir: &Path, max_bytes: u64) -> Result<Cache
     })
 }
 
+/// Langue de l'interface. Rust écrit en français, l'interface traduit (`src/lib/en.ts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    Fr,
+    En,
+}
+
+/// Thème de l'interface. Son apparence est décrite dans `src/index.css`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Modern,
+    Retro,
+}
+
 /// Réglages persistants de l'utilisateur.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserSettings {
@@ -104,9 +120,31 @@ pub struct UserSettings {
     /// Recherche en ligne asynchrone des pochettes manquantes pour les fichiers locaux.
     #[serde(default)]
     pub online_cover_lookup: bool,
+    /// Garde une copie de chaque morceau joué dans `save_folder`. Sinon, tout est effacé.
+    /// `None` : l'utilisateur n'a pas encore choisi, la question lui est posée au démarrage.
+    #[serde(default)]
+    pub keep_tracks: Option<bool>,
+    /// Dossier d'enregistrement choisi par l'utilisateur.
+    #[serde(default)]
+    pub save_folder: Option<PathBuf>,
+    /// Mode sobre : retire les effets décoratifs de l'interface pour ménager le processeur.
+    #[serde(default)]
+    pub plain_mode: bool,
     /// Dernier pseudo utilisé dans le Lobby.
     #[serde(default)]
     pub username: Option<String>,
+    /// `None` : langue du système.
+    #[serde(default)]
+    pub language: Option<Language>,
+    #[serde(default)]
+    pub theme: Theme,
+    /// Dernier volume choisi, de 1 à 100 (le mode muet n'est pas retenu).
+    #[serde(default = "default_volume_percent")]
+    pub volume_percent: u8,
+}
+
+const fn default_volume_percent() -> u8 {
+    100
 }
 
 const fn default_true() -> bool {
@@ -119,7 +157,13 @@ impl Default for UserSettings {
             privacy_relay_only: true,
             audio_normalization: false,
             online_cover_lookup: false,
+            keep_tracks: None,
+            save_folder: None,
+            plain_mode: false,
             username: None,
+            language: None,
+            theme: Theme::default(),
+            volume_percent: default_volume_percent(),
         }
     }
 }
@@ -136,6 +180,26 @@ pub struct SavedChannel {
     pub last_joined_at: u64,
     #[serde(default)]
     pub saved_queue: Vec<Track>,
+    /// Empreinte Argon2id du mot de passe d'un salon hébergé ici, pour le rouvrir à l'identique.
+    /// Ne quitte jamais cet ordinateur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_hash: Option<String>,
+}
+
+impl SavedChannel {
+    /// Vrai si cet ordinateur héberge le salon. Le ticket fait foi : une ancienne version
+    /// notait « invité » l'hôte qui rejoignait son propre salon.
+    pub fn is_hosted_by(&self, local_id: Option<EndpointId>) -> bool {
+        self.is_host
+            || RoomTicket::decode(&self.ticket)
+                .is_ok_and(|ticket| local_id.is_some() && ticket.host_endpoint_id().ok() == local_id)
+    }
+
+    /// Vrai si le salon est protégé et que son mot de passe n'est pas connu ici.
+    pub fn needs_password(&self) -> bool {
+        self.password_hash.is_none()
+            && RoomTicket::decode(&self.ticket).is_ok_and(|ticket| ticket.requires_password)
+    }
 }
 
 /// Morceau sauvegardé dans les favoris locaux (`favorites.json`).
@@ -181,7 +245,7 @@ impl StorageManager {
         &self.data_dir
     }
 
-    /// Dossier dédié au cache disque `iroh-blobs` (géré en LRU 2 Go à la Phase 3).
+    /// Dossier dédié au cache disque `iroh-blobs` (voir `track_budget`).
     pub fn blobs_cache_dir(&self) -> PathBuf {
         self.data_dir.join("blobs-cache")
     }
@@ -202,31 +266,10 @@ impl StorageManager {
         self.data_dir.join("covers-cache")
     }
 
-    /// Nettoie les fichiers temporaires orphelins du cache média au démarrage.
-    pub fn cleanup_orphaned_ytdlp_cache(&self) -> usize {
-        let dir = self.ytdlp_cache_dir();
-        if !dir.exists() {
-            return 0;
-        }
-        let Ok(entries) = fs::read_dir(&dir) else {
-            return 0;
-        };
-        let mut removed = 0usize;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(ft) = entry.file_type() else {
-                continue;
-            };
-            let ok = if ft.is_dir() {
-                fs::remove_dir_all(&path).is_ok()
-            } else {
-                fs::remove_file(&path).is_ok()
-            };
-            if ok {
-                removed += 1;
-            }
-        }
-        removed
+    /// Efface les morceaux reçus des autres membres ou téléchargés avec `yt-dlp` : hors du salon,
+    /// l'application ne les relit jamais.
+    pub fn clear_room_tracks(&self) -> usize {
+        clear_dir(&self.blobs_cache_dir()) + clear_dir(&self.ytdlp_cache_dir())
     }
 
     /// Nettoie les dossiers temporaires de sessions précédentes restés orphelins.
@@ -422,6 +465,30 @@ impl StorageManager {
     }
 }
 
+/// Vide un dossier sans le supprimer et retourne le nombre d'entrées effacées.
+/// Une entrée impossible à effacer est ignorée : elle le sera au prochain passage.
+fn clear_dir(dir: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        let ok = if ft.is_dir() {
+            fs::remove_dir_all(&path).is_ok()
+        } else {
+            fs::remove_file(&path).is_ok()
+        };
+        if ok {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// Resserre les permissions d'un fichier clé existant en `0o600` sous Unix si elles sont trop larges.
 #[cfg(unix)]
 fn enforce_secret_key_permissions(path: &Path) -> Result<()> {
@@ -508,7 +575,13 @@ mod tests {
             privacy_relay_only: false,
             audio_normalization: true,
             online_cover_lookup: true,
+            plain_mode: true,
+            keep_tracks: Some(true),
+            save_folder: Some(PathBuf::from("/home/nomaiden/Musique")),
             username: Some("nomaiden".to_string()),
+            language: Some(Language::En),
+            theme: Theme::Retro,
+            volume_percent: 40,
         };
         storage.save_settings(&updated).expect("save settings");
         assert_eq!(storage.load_settings(), updated);
@@ -530,6 +603,12 @@ mod tests {
         assert!(loaded.privacy_relay_only);
         assert!(loaded.audio_normalization);
         assert!(!loaded.online_cover_lookup);
+        assert!(!loaded.plain_mode);
+        assert!(loaded.keep_tracks.is_none());
+        assert!(loaded.save_folder.is_none());
+        assert!(loaded.language.is_none());
+        assert_eq!(loaded.theme, Theme::Modern);
+        assert_eq!(loaded.volume_percent, 100);
         assert_eq!(loaded.username.as_deref(), Some("nomaiden"));
         let _ = fs::remove_dir_all(storage.data_dir());
     }
@@ -546,6 +625,7 @@ mod tests {
             is_public: false,
             last_joined_at: 100,
             saved_queue: Vec::new(),
+            password_hash: None,
         };
         let c2 = SavedChannel {
             id: "ch-2".to_string(),
@@ -556,6 +636,7 @@ mod tests {
             is_public: true,
             last_joined_at: 200,
             saved_queue: Vec::new(),
+            password_hash: None,
         };
         storage.upsert_channel(c1).expect("upsert c1");
         let list = storage.upsert_channel(c2).expect("upsert c2");
@@ -566,6 +647,42 @@ mod tests {
         assert_eq!(after_delete.len(), 1);
         assert_eq!(after_delete[0].id, "ch-1");
         let _ = fs::remove_dir_all(storage.data_dir());
+    }
+
+    #[test]
+    fn saved_channel_recognizes_own_room_and_unknown_password() {
+        let owner = SecretKey::from_bytes(&[7; 32]).public();
+        let friend = SecretKey::from_bytes(&[8; 32]).public();
+        let channel = |requires_password: bool| SavedChannel {
+            id: "ch".to_string(),
+            name: "Studio".to_string(),
+            topic_id: "ch".to_string(),
+            ticket: RoomTicket::with_options(
+                iroh_gossip::TopicId::from_bytes([1; 32]),
+                owner,
+                "Studio".to_string(),
+                false,
+                requires_password,
+                None,
+            )
+            .encode()
+            .expect("ticket"),
+            is_host: false,
+            is_public: false,
+            last_joined_at: 1,
+            saved_queue: Vec::new(),
+            password_hash: None,
+        };
+
+        assert!(channel(false).is_hosted_by(Some(owner)));
+        assert!(!channel(false).is_hosted_by(Some(friend)));
+        assert!(!channel(false).is_hosted_by(None));
+
+        assert!(!channel(false).needs_password());
+        let mut protected = channel(true);
+        assert!(protected.needs_password());
+        protected.password_hash = Some("$argon2id$...".to_string());
+        assert!(!protected.needs_password());
     }
 
     #[test]
@@ -646,8 +763,8 @@ mod tests {
         assert!(!cache_dir.starts_with(std::env::temp_dir()));
 
         let storage = temp_storage();
-        // Ne doit pas échouer si le dossier n'existe pas encore
-        assert_eq!(storage.cleanup_orphaned_ytdlp_cache(), 0);
+        // Ne doit pas échouer si les dossiers n'existent pas encore
+        assert_eq!(storage.clear_room_tracks(), 0);
 
         let ytdlp_dir = storage.ytdlp_cache_dir();
         fs::create_dir_all(&ytdlp_dir).expect("create ytdlp cache dir");
@@ -657,8 +774,16 @@ mod tests {
         fs::create_dir_all(&orphan_sub).expect("create nested dir");
         fs::write(orphan_sub.join("tmp.m4a"), b"audio").expect("write nested file");
 
-        let removed = storage.cleanup_orphaned_ytdlp_cache();
-        assert_eq!(removed, 2);
+        let received = storage.blobs_cache_dir().join("track.flac");
+        let cover = storage.covers_cache_dir().join("cover.jpg");
+        for path in [&received, &cover] {
+            fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+            fs::write(path, b"x").expect("write file");
+        }
+
+        assert_eq!(storage.clear_room_tracks(), 3);
+        assert!(!received.exists());
+        assert!(cover.exists());
         assert!(!orphan_file.exists());
         assert!(!orphan_sub.exists());
 
@@ -754,6 +879,7 @@ mod tests {
             is_public: false,
             last_joined_at: 1_000,
             saved_queue: queue,
+            password_hash: None,
         };
 
         fs::create_dir_all(storage.data_dir()).expect("create data dir");

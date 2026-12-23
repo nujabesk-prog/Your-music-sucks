@@ -1,0 +1,133 @@
+# Your music sucks
+
+[Version française](README.md)
+
+Listen to music with friends, in sync and with no loss of quality. Share your own files or a YouTube link, and vote to skip other people's tracks. No server to host.
+
+Desktop app for Linux, Windows and macOS. Current version: 0.2.0, which you build yourself.
+
+> Everyone in a room must use the same version. 0.1.0 cannot join a room opened with 0.2.0.
+
+## Install
+
+### 1. Install the tools
+
+You need Git, Node.js 20 or later and Rust 1.95 or later.
+
+**Arch Linux**
+
+```bash
+sudo pacman -S --needed base-devel git webkit2gtk-4.1 gtk3 alsa-lib nodejs npm yt-dlp deno
+```
+
+**Debian / Ubuntu**
+
+```bash
+sudo apt install build-essential curl git pkg-config libwebkit2gtk-4.1-dev libasound2-dev
+```
+
+Also install [Node.js](https://nodejs.org/en/download): the packaged version may be too old.
+
+**Windows and macOS**: follow the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/), then install [Node.js](https://nodejs.org/en/download) and [Git](https://git-scm.com/downloads).
+
+**Rust**, on Linux and macOS, if it is not installed yet:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+Reopen the terminal, then check the version:
+
+```bash
+rustc --version
+```
+
+### 2. Get the code
+
+```bash
+git clone https://github.com/nujabesk-prog/Your-music-sucks.git
+```
+
+```bash
+cd Your-music-sucks
+```
+
+### 3. Build
+
+```bash
+npm ci
+```
+
+```bash
+npm run tauri build -- --no-bundle
+```
+
+The first build takes several minutes.
+
+### 4. Run
+
+Linux and macOS:
+
+```bash
+./src-tauri/target/release/your-music-sucks
+```
+
+Windows:
+
+```powershell
+.\src-tauri\target\release\your-music-sucks.exe
+```
+
+### YouTube, SoundCloud and Spotify (optional)
+
+`!play` needs [yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Installation), and [Deno](https://docs.deno.com/runtime/getting_started/installation/) to work well with YouTube. Local files work without them.
+
+## Update
+
+In the project folder:
+
+```bash
+git pull
+```
+
+Then start again from step 3.
+
+## Use
+
+The interface comes in English and French. It follows your system language; to change it, open **Settings**, then **Langue / Language**.
+
+1. **Create a room**: pick a nickname and a room name, leave **Private** selected, then click **Open as private**.
+2. **Invite**: click **Copy ticket** and send it to your friends.
+3. **Join**: paste the ticket under **Join with a ticket**, then click **Join**.
+4. **Add music**: drop a file into the window (FLAC, WAV, AIFF, ALAC, MP3, OGG, AAC) or type `!play` in the chat.
+
+Received tracks are deleted when you leave the room, unless you choose to keep them.
+
+On a modest computer, turn on **Plain mode** in **Settings**: it removes animations and decorative effects without touching the sound.
+
+The **Theme** setting changes the look: **Modern**, or **Retro**, inspired by the Konsole terminal, with no graphic effects.
+
+| Command | Effect |
+| :--- | :--- |
+| `!play <link or search>` | Adds a track to the queue |
+| `!skip` | Skips your own track, or votes to skip someone else's |
+| `!pause` / `!resume` | Pauses or resumes for the whole room |
+| `!queue` | Shows the queue |
+| `!np` | Shows the current track and its format |
+| `!help` | Shows the help |
+
+## Develop
+
+Run the app in development mode:
+
+```bash
+npm run tauri dev
+```
+
+Run the tests, after `npm run build`:
+
+```bash
+cargo test --lib --manifest-path src-tauri/Cargo.toml
+```
+
+The interface is in `src/` (React, TypeScript). The audio engine and networking are in `src-tauri/src/` (Rust, Iroh).

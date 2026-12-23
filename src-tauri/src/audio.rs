@@ -18,7 +18,7 @@ use ringbuf::traits::{Consumer, Split};
 use ringbuf::{HeapCons, HeapRb};
 use serde::{Deserialize, Serialize};
 
-use crate::audio_decode::{run_decode_loop, DecodeControl};
+use crate::audio_decode::{run_decode_loop, DecodeControl, DecodeSignals};
 pub use crate::audio_decode::{probe_audio_metadata, ProbedAudioMetadata};
 use crate::room::TrackSource;
 
@@ -62,19 +62,20 @@ struct SharedAudioAtomics {
     played_frames: AtomicU64,
     sample_rate: AtomicU32,
     stream_failed: AtomicBool,
-    decode_finished: AtomicBool,
+    /// Le morceau est terminé et tout son contenu a été joué.
+    playback_ended: AtomicBool,
 }
 
 impl SharedAudioAtomics {
     fn new() -> Self {
         Self {
             is_playing: AtomicBool::new(false),
-            volume_bits: AtomicU32::new(0.85_f32.to_bits()),
+            volume_bits: AtomicU32::new(1.0_f32.to_bits()),
             norm_gain_bits: AtomicU32::new(1.0_f32.to_bits()),
             played_frames: AtomicU64::new(0),
             sample_rate: AtomicU32::new(48_000),
             stream_failed: AtomicBool::new(false),
-            decode_finished: AtomicBool::new(false),
+            playback_ended: AtomicBool::new(false),
         }
     }
 
@@ -96,31 +97,65 @@ pub fn sanitize_sample(sample: f32) -> f32 {
     }
 }
 
-/// Remplit un buffer `cpal` `f32` depuis le ringbuf lock-free (zéro allocation, zéro mutex, zéro panique).
-#[inline]
-fn fill_output_f32(
-    out: &mut [f32],
-    cons: &mut HeapCons<f32>,
-    atomics: &SharedAudioAtomics,
+/// Extrémité « lecture » du ringbuf, possédée par le callback `cpal`
+/// (zéro allocation, zéro mutex, zéro panique).
+struct OutputFeeder {
+    cons: HeapCons<f32>,
+    signals: Arc<DecodeSignals>,
+    atomics: Arc<SharedAudioAtomics>,
     channels: usize,
-) {
-    if !atomics.is_playing.load(Ordering::Relaxed) {
-        out.fill(0.0);
-        return;
-    }
+    /// Nombre total d'échantillons retirés du ringbuf (lus ou jetés).
+    popped: u64,
+}
 
-    let gain = atomics.effective_gain();
-    let read = cons.pop_slice(out);
-    for sample in &mut out[..read] {
-        *sample = sanitize_sample(*sample * gain);
-    }
-    if read < out.len() {
-        out[read..].fill(0.0);
-    }
+impl OutputFeeder {
+    /// Remplit `out` en convertissant chaque échantillon ; complète par `silence`.
+    #[inline]
+    fn fill<T: Copy>(&mut self, out: &mut [T], silence: T, convert: impl Fn(f32) -> T) {
+        let seeking = self.signals.seek_requested.load(Ordering::Acquire)
+            != self.signals.seek_done.load(Ordering::Acquire);
+        if seeking {
+            out.fill(silence);
+            return;
+        }
 
-    if channels > 0 && read > 0 {
-        let frames = (read / channels) as u64;
-        atomics.played_frames.fetch_add(frames, Ordering::Relaxed);
+        // Jette l'ancien son encore en tampon après un seek, même en pause,
+        // pour que le décodeur puisse précharger la nouvelle position.
+        let flush_to = self.signals.flush_to.load(Ordering::Acquire);
+        if self.popped < flush_to {
+            let stale = (flush_to - self.popped) as usize;
+            self.popped += self.cons.skip(stale) as u64;
+        }
+
+        if !self.atomics.is_playing.load(Ordering::Relaxed) {
+            out.fill(silence);
+            return;
+        }
+
+        // Lu avant de vider le tampon : garantit qu'aucun échantillon n'arrivera ensuite.
+        let finished = self.signals.finished.load(Ordering::Acquire);
+        let gain = self.atomics.effective_gain();
+        let mut read = 0usize;
+        for slot in out.iter_mut() {
+            match self.cons.try_pop() {
+                Some(sample) => {
+                    *slot = convert(sanitize_sample(sample * gain));
+                    read += 1;
+                }
+                None => break,
+            }
+        }
+        out[read..].fill(silence);
+        self.popped += read as u64;
+
+        if self.channels > 0 && read > 0 {
+            self.atomics
+                .played_frames
+                .fetch_add((read / self.channels) as u64, Ordering::Relaxed);
+        }
+        if finished && read < out.len() {
+            self.atomics.playback_ended.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -144,7 +179,8 @@ fn find_output_device(device_id: Option<&str>) -> Result<Device> {
 
 fn build_cpal_stream(
     device: &Device,
-    mut cons: HeapCons<f32>,
+    cons: HeapCons<f32>,
+    signals: Arc<DecodeSignals>,
     atomics: Arc<SharedAudioAtomics>,
 ) -> Result<(Stream, u32, usize)> {
     let supported = device
@@ -164,78 +200,37 @@ fn build_cpal_stream(
         err_atomics.stream_failed.store(true, Ordering::Relaxed);
     };
 
+    let mut feeder = OutputFeeder {
+        cons,
+        signals,
+        atomics,
+        channels,
+        popped: 0,
+    };
+
     let stream = match sample_format {
-        SampleFormat::F32 => {
-            let cb_atomics = Arc::clone(&atomics);
-            device.build_output_stream(
-                &config,
-                move |data: &mut [f32], _| {
-                    fill_output_f32(data, &mut cons, &cb_atomics, channels);
-                },
-                err_fn,
-                None,
-            )
-        }
-        SampleFormat::I16 => {
-            let cb_atomics = Arc::clone(&atomics);
-            device.build_output_stream(
-                &config,
-                move |data: &mut [i16], _| {
-                    if !cb_atomics.is_playing.load(Ordering::Relaxed) {
-                        data.fill(0);
-                        return;
-                    }
-                    let gain = cb_atomics.effective_gain();
-                    let mut read = 0usize;
-                    for slot in data.iter_mut() {
-                        if let Some(s) = cons.try_pop() {
-                            let scaled = sanitize_sample(s * gain);
-                            *slot = (scaled * i16::MAX as f32) as i16;
-                            read += 1;
-                        } else {
-                            *slot = 0;
-                        }
-                    }
-                    if channels > 0 && read > 0 {
-                        cb_atomics
-                            .played_frames
-                            .fetch_add((read / channels) as u64, Ordering::Relaxed);
-                    }
-                },
-                err_fn,
-                None,
-            )
-        }
-        SampleFormat::U16 => {
-            let cb_atomics = Arc::clone(&atomics);
-            device.build_output_stream(
-                &config,
-                move |data: &mut [u16], _| {
-                    if !cb_atomics.is_playing.load(Ordering::Relaxed) {
-                        data.fill(u16::MAX / 2);
-                        return;
-                    }
-                    let gain = cb_atomics.effective_gain();
-                    let mut read = 0usize;
-                    for slot in data.iter_mut() {
-                        if let Some(s) = cons.try_pop() {
-                            let scaled = sanitize_sample(s * gain);
-                            *slot = ((scaled * 0.5 + 0.5) * u16::MAX as f32) as u16;
-                            read += 1;
-                        } else {
-                            *slot = u16::MAX / 2;
-                        }
-                    }
-                    if channels > 0 && read > 0 {
-                        cb_atomics
-                            .played_frames
-                            .fetch_add((read / channels) as u64, Ordering::Relaxed);
-                    }
-                },
-                err_fn,
-                None,
-            )
-        }
+        SampleFormat::F32 => device.build_output_stream(
+            &config,
+            move |data: &mut [f32], _| feeder.fill(data, 0.0, |s| s),
+            err_fn,
+            None,
+        ),
+        SampleFormat::I16 => device.build_output_stream(
+            &config,
+            move |data: &mut [i16], _| feeder.fill(data, 0, |s| (s * i16::MAX as f32) as i16),
+            err_fn,
+            None,
+        ),
+        SampleFormat::U16 => device.build_output_stream(
+            &config,
+            move |data: &mut [u16], _| {
+                feeder.fill(data, u16::MAX / 2, |s| {
+                    ((s * 0.5 + 0.5) * u16::MAX as f32) as u16
+                });
+            },
+            err_fn,
+            None,
+        ),
         other => {
             return Err(anyhow!("Format de sortie cpal non pris en charge: {other:?}"));
         }
@@ -253,6 +248,7 @@ struct ActivePipeline {
     _stream: Stream,
     decode_ctrl: mpsc::Sender<DecodeControl>,
     decode_stop: Arc<AtomicBool>,
+    signals: Arc<DecodeSignals>,
     decode_thread: Option<thread::JoinHandle<()>>,
     path: PathBuf,
 }
@@ -280,9 +276,11 @@ fn spawn_pipeline(
     let (prod, cons) = rb.split();
 
     atomics.is_playing.store(false, Ordering::Relaxed);
-    atomics.decode_finished.store(false, Ordering::Relaxed);
+    atomics.playback_ended.store(false, Ordering::Relaxed);
 
-    let (stream, sample_rate, channels) = build_cpal_stream(&device, cons, Arc::clone(atomics))?;
+    let signals = Arc::new(DecodeSignals::default());
+    let (stream, sample_rate, channels) =
+        build_cpal_stream(&device, cons, Arc::clone(&signals), Arc::clone(atomics))?;
 
     let initial_frames = (initial_pos_ms.saturating_mul(u64::from(sample_rate))) / 1000;
     atomics.played_frames.store(initial_frames, Ordering::Relaxed);
@@ -290,12 +288,9 @@ fn spawn_pipeline(
     let (ctrl_tx, ctrl_rx) = mpsc::channel::<DecodeControl>();
     let decode_stop = Arc::new(AtomicBool::new(false));
     let thread_stop = Arc::clone(&decode_stop);
-    let thread_finished = Arc::new(AtomicBool::new(false));
-    let thread_played = Arc::new(AtomicU64::new(initial_frames));
+    let thread_signals = Arc::clone(&signals);
     let path_clone = path.clone();
 
-    // Synchronise les flags atomiques partagés
-    let atomics_for_thread = Arc::clone(atomics);
     let handle = thread::Builder::new()
         .name("vinyl-audio-decode".to_string())
         .spawn(move || {
@@ -307,17 +302,13 @@ fn spawn_pipeline(
                 prod,
                 ctrl_rx,
                 thread_stop,
-                Arc::clone(&thread_finished),
-                Arc::clone(&thread_played),
+                Arc::clone(&thread_signals),
             );
             if let Err(err) = res {
                 tracing::error!("Erreur thread de décodage audio: {err}");
             }
-            if thread_finished.load(Ordering::Relaxed) {
-                atomics_for_thread
-                    .decode_finished
-                    .store(true, Ordering::Relaxed);
-            }
+            // Un fichier illisible compte comme terminé : l'hôte peut passer au suivant.
+            thread_signals.finished.store(true, Ordering::Release);
         })
         .map_err(|e| anyhow!("Impossible de lancer le thread de décodage: {e}"))?;
 
@@ -327,6 +318,7 @@ fn spawn_pipeline(
         _stream: stream,
         decode_ctrl: ctrl_tx,
         decode_stop,
+        signals,
         decode_thread: Some(handle),
         path,
     })
@@ -386,8 +378,18 @@ fn audio_engine_thread(rx: mpsc::Receiver<EngineCmd>, atomics: Arc<SharedAudioAt
                 if let Some(ref pipe) = active {
                     let sr = atomics.sample_rate.load(Ordering::Relaxed).max(1);
                     let frames = (ms.saturating_mul(u64::from(sr))) / 1000;
+                    // Le callback se tait dès cette ligne, jusqu'à l'acquittement du décodeur.
+                    let seq = pipe.signals.seek_requested.fetch_add(1, Ordering::AcqRel) + 1;
                     atomics.played_frames.store(frames, Ordering::Relaxed);
-                    let _ = pipe.decode_ctrl.send(DecodeControl::Seek(ms));
+                    atomics.playback_ended.store(false, Ordering::Relaxed);
+                    let seek = DecodeControl::Seek {
+                        position_ms: ms,
+                        seq,
+                    };
+                    if pipe.decode_ctrl.send(seek).is_err() {
+                        // Décodeur arrêté (fichier illisible) : ne pas rester muet indéfiniment.
+                        pipe.signals.seek_done.store(seq, Ordering::Release);
+                    }
                 }
             }
             EngineCmd::Stop => {
@@ -497,8 +499,9 @@ impl AudioManager {
         self.atomics.is_playing.load(Ordering::Relaxed)
     }
 
-    pub fn is_decode_finished(&self) -> bool {
-        self.atomics.decode_finished.load(Ordering::Relaxed)
+    /// `true` une fois le morceau chargé entièrement joué (tampon vidé compris).
+    pub fn playback_ended(&self) -> bool {
+        self.atomics.playback_ended.load(Ordering::Acquire)
     }
 
     pub fn load_file(&self, path: PathBuf, start_playing: bool, initial_pos_ms: u64) {
@@ -565,6 +568,7 @@ impl AudioManager {
 mod tests {
     use super::*;
     use crate::room::AudioFormat;
+    use ringbuf::traits::Observer;
     use std::io::Write;
 
     #[test]
@@ -584,6 +588,147 @@ mod tests {
         assert_eq!(compute_normalization_gain(false, &TrackSource::YouTube), 1.0);
         assert!(compute_normalization_gain(true, &TrackSource::LocalFile) < 1.0);
         assert_eq!(compute_normalization_gain(true, &TrackSource::YouTube), 1.0);
+    }
+
+    /// WAV PCM 16 bits stéréo où chaque seconde a sa propre amplitude (seconde N = N * 1000).
+    fn write_stepped_wav(name: &str, sample_rate: u32, secs: u32) -> PathBuf {
+        let frames = sample_rate * secs;
+        let data_bytes = frames * 4;
+        let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&sample_rate.to_le_bytes());
+        wav.extend_from_slice(&(sample_rate * 4).to_le_bytes());
+        wav.extend_from_slice(&4u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_bytes.to_le_bytes());
+        for frame in 0..frames {
+            let value = ((frame / sample_rate) as i16 * 1000).to_le_bytes();
+            wav.extend_from_slice(&value);
+            wav.extend_from_slice(&value);
+        }
+        let path = std::env::temp_dir().join(format!("{name}-{}.wav", uuid::Uuid::new_v4()));
+        std::fs::write(&path, &wav).expect("write wav");
+        path
+    }
+
+    struct TestPipeline {
+        feeder: OutputFeeder,
+        ctrl: mpsc::Sender<DecodeControl>,
+        thread: thread::JoinHandle<()>,
+    }
+
+    fn start_test_pipeline(path: &std::path::Path, sample_rate: u32) -> TestPipeline {
+        let (prod, cons) = HeapRb::<f32>::new(48_000 * 2 * 2).split();
+        let signals = Arc::new(DecodeSignals::default());
+        let atomics = Arc::new(SharedAudioAtomics::new());
+        atomics.volume_bits.store(1.0_f32.to_bits(), Ordering::Relaxed);
+        atomics.is_playing.store(true, Ordering::Relaxed);
+        let (ctrl, ctrl_rx) = mpsc::channel();
+        let path = path.to_path_buf();
+        let thread_signals = Arc::clone(&signals);
+        let thread = thread::spawn(move || {
+            run_decode_loop(
+                &path,
+                sample_rate,
+                2,
+                0,
+                prod,
+                ctrl_rx,
+                Arc::new(AtomicBool::new(false)),
+                thread_signals,
+            )
+            .expect("decode");
+        });
+        TestPipeline {
+            feeder: OutputFeeder {
+                cons,
+                signals,
+                atomics,
+                channels: 2,
+                popped: 0,
+            },
+            ctrl,
+            thread,
+        }
+    }
+
+    fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
+        let start = std::time::Instant::now();
+        while !ready() {
+            assert!(start.elapsed().as_secs() < 20, "délai dépassé : {what}");
+            thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn seek_discards_all_buffered_audio_and_lands_on_target() {
+        // 44,1 kHz : lecture directe ; 48 kHz en sortie : passe par le rééchantillonneur.
+        for output_rate in [44_100, 48_000] {
+            let path = write_stepped_wav("rodillos-seek", 44_100, 12);
+            let mut pipe = start_test_pipeline(&path, output_rate);
+            wait_until("tampon plein", || pipe.feeder.cons.vacant_len() == 0);
+
+            pipe.feeder.signals.seek_requested.store(1, Ordering::Release);
+            let mut out = vec![1.0_f32; 512];
+            pipe.feeder.fill(&mut out, 0.0, |s| s);
+            assert!(out.iter().all(|s| *s == 0.0), "silence attendu pendant le seek");
+
+            let seek = DecodeControl::Seek {
+                position_ms: 9_500,
+                seq: 1,
+            };
+            pipe.ctrl.send(seek).expect("seek");
+            let signals = Arc::clone(&pipe.feeder.signals);
+            wait_until("seek acquitté", || {
+                signals.seek_done.load(Ordering::Acquire) == 1
+            });
+
+            // Tout ce qui sort désormais doit venir de la 9e seconde ou d'après.
+            let mut heard = Vec::new();
+            wait_until("nouveau son", || {
+                pipe.feeder.fill(&mut out, 0.0, |s| s);
+                heard.extend(out.iter().copied().filter(|s| *s != 0.0));
+                heard.len() > 20_000
+            });
+            let ninth = 9_000.0 / 32_768.0;
+            // Les premières frames contiennent la montée du filtre de rééchantillonnage.
+            for sample in &heard[1_000..20_000] {
+                assert!(
+                    (sample - ninth).abs() < 0.002,
+                    "ancien son entendu après le seek ({output_rate} Hz) : {sample}"
+                );
+            }
+
+            let _ = pipe.ctrl.send(DecodeControl::Stop);
+            pipe.thread.join().expect("join");
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
+    #[test]
+    fn playback_ended_only_after_every_sample_was_played() {
+        let path = write_stepped_wav("rodillos-end", 44_100, 1);
+        let mut pipe = start_test_pipeline(&path, 44_100);
+        let signals = Arc::clone(&pipe.feeder.signals);
+        wait_until("fin du décodage", || signals.finished.load(Ordering::Acquire));
+        assert!(!pipe.feeder.atomics.playback_ended.load(Ordering::Acquire));
+
+        let mut out = vec![0.0_f32; 512];
+        while !pipe.feeder.atomics.playback_ended.load(Ordering::Acquire) {
+            pipe.feeder.fill(&mut out, 0.0, |s| s);
+        }
+        let played = pipe.feeder.atomics.played_frames.load(Ordering::Relaxed);
+        assert_eq!(played, 44_100);
+
+        let _ = pipe.ctrl.send(DecodeControl::Stop);
+        pipe.thread.join().expect("join");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

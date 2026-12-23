@@ -13,7 +13,9 @@ import {
   Trash2,
   User,
   Users,
-} from "lucide-react";
+} from "./icons";
+import { errorText, t } from "../lib/i18n";
+import { reopenRoom } from "../lib/reopenRoom";
 import {
   apiCreateRoom,
   apiDeleteSavedChannel,
@@ -23,10 +25,22 @@ import {
   apiStopPublicDirectory,
   apiUpdateUserSettings,
 } from "../lib/tauri";
+import { useIsRetro } from "../lib/theme";
 import { useRoomStore } from "../store/useRoomStore";
 import type { PublicRoomAnnouncement, SavedChannel } from "../types/room";
+import { RoomPasswordForm } from "./RoomPasswordForm";
+
+/** Titre du thème rétro. */
+const BANNER = `
+#   #  ###  #   # ####     #   # #   #  #### ###  ####     #### #   #  #### #   #  ####
+ # #  #   # #   # #   #    ## ## #   # #      #  #        #     #   # #     #  #  #
+  #   #   # #   # ####     # # # #   #  ###   #  #         ###  #   # #     ###    ###
+  #   #   # #   # #  #     #   # #   #     #  #  #            # #   # #     #  #      #
+  #    ###   ###  #   #    #   #  ###  ####  ###  ####    ####   ###   #### #   # ####
+`.slice(1, -1);
 
 export function Lobby() {
+  const retro = useIsRetro();
   const ytdlpStatus = useRoomStore((s) => s.ytdlpStatus);
   const settings = useRoomStore((s) => s.settings);
   const setSettings = useRoomStore((s) => s.setSettings);
@@ -40,8 +54,10 @@ export function Lobby() {
   const setSettingsOpen = useRoomStore((s) => s.setSettingsOpen);
   const showToast = useRoomStore((s) => s.showToast);
 
-  const [username, setUsername] = useState(settings.username || "nomaiden");
-  const [roomName, setRoomName] = useState("Studio Los Rodillos");
+  // `null` tant que rien n'est saisi : les réglages arrivent après le premier affichage.
+  const [typedUsername, setUsername] = useState<string | null>(null);
+  const username = typedUsername ?? (settings.username || "nomaiden");
+  const [roomName, setRoomName] = useState("Studio Your music sucks");
   const [isPublic, setIsPublic] = useState(false);
   const [createPassword, setCreatePassword] = useState("");
   const [ticketInput, setTicketInput] = useState("");
@@ -49,12 +65,8 @@ export function Lobby() {
   const [directoryTab, setDirectoryTab] = useState<"public" | "saved">("public");
   const [busyMode, setBusyMode] = useState<"create" | "join" | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (settings.username && !username) {
-      setUsername(settings.username);
-    }
-  }, [settings.username, username]);
+  /** Salon du carnet dont le mot de passe est en cours de saisie. */
+  const [passwordFor, setPasswordFor] = useState<string | null>(null);
 
   // Démarre l'écoute de l'annuaire public Iroh tant qu'on est dans le Lobby
   useEffect(() => {
@@ -85,7 +97,7 @@ export function Lobby() {
     const cleanUser = username.trim();
     const cleanRoom = roomName.trim();
     if (!cleanUser || !cleanRoom) {
-      setError("Veuillez renseigner votre pseudo et le nom du salon.");
+      setError(t("Veuillez renseigner votre pseudo et le nom du salon."));
       return;
     }
     setBusyMode("create");
@@ -101,9 +113,9 @@ export function Lobby() {
       setTicket(snapshot.ticket);
       setP2pStatus(snapshot.p2p_status);
       refreshSavedChannels();
-      showToast(`Salon « ${snapshot.state.room_name} » ouvert`, "success");
+      showToast(t("Salon « {room} » ouvert", { room: snapshot.state.room_name }), "success");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setBusyMode(null);
     }
@@ -113,7 +125,7 @@ export function Lobby() {
     setError(null);
     const cleanUser = username.trim();
     if (!cleanUser || !ticket.trim()) {
-      setError("Veuillez renseigner votre pseudo et un ticket valide.");
+      setError(t("Veuillez renseigner votre pseudo et un ticket valide."));
       return;
     }
     setBusyMode("join");
@@ -125,7 +137,7 @@ export function Lobby() {
       setP2pStatus(snapshot.p2p_status);
       refreshSavedChannels();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setBusyMode(null);
     }
@@ -136,28 +148,28 @@ export function Lobby() {
     await joinWithTicket(ticketInput, joinPassword);
   };
 
-  const handleLaunchSavedChannel = async (ch: SavedChannel) => {
+  const handleLaunchSavedChannel = async (
+    ch: SavedChannel,
+    password?: string,
+  ) => {
+    setError(null);
     const cleanUser = username.trim();
     if (!cleanUser) {
-      setError("Veuillez renseigner votre pseudo.");
+      setError(t("Veuillez renseigner votre pseudo."));
       return;
     }
-    if (ch.is_host) {
-      setBusyMode("create");
-      try {
-        await persistUsername(cleanUser);
-        const snapshot = await apiCreateRoom(ch.name, cleanUser, ch.is_public);
-        applyRoomState(snapshot.state);
-        setTicket(snapshot.ticket);
-        setP2pStatus(snapshot.p2p_status);
-        refreshSavedChannels();
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setBusyMode(null);
-      }
-    } else {
-      await joinWithTicket(ch.ticket);
+    if (ch.needs_password && !password) {
+      setPasswordFor((current) => (current === ch.id ? null : ch.id));
+      return;
+    }
+    setBusyMode(ch.is_host ? "create" : "join");
+    try {
+      await persistUsername(cleanUser);
+      await reopenRoom(ch, cleanUser, password);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusyMode(null);
     }
   };
 
@@ -165,9 +177,9 @@ export function Lobby() {
     try {
       const updated = await apiDeleteSavedChannel(channelId);
       setSavedChannels(updated);
-      showToast("Salon retiré du carnet", "info");
+      showToast(t("Salon retiré du carnet"), "info");
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), "error");
+      showToast(errorText(err), "error");
     }
   };
 
@@ -176,8 +188,8 @@ export function Lobby() {
   };
 
   return (
-    <div className="relative flex h-screen w-screen flex-col items-center overflow-y-auto bg-[#0B0C10] px-6 py-8 text-zinc-100">
-      <div className="pointer-events-none fixed -top-40 left-1/2 h-96 w-[38rem] -translate-x-1/2 rounded-full bg-indigo-500/10 blur-[120px]" />
+    <div className="relative flex h-screen w-screen flex-col items-center overflow-y-auto bg-ground px-6 py-8 text-zinc-100">
+      <div className="decor pointer-events-none fixed -top-40 left-1/2 h-96 w-[38rem] -translate-x-1/2 rounded-full bg-indigo-500/10 blur-[120px]" />
 
       <div className="relative z-10 w-full max-w-3xl space-y-5">
         {/* En-tête + bouton réglages */}
@@ -185,21 +197,31 @@ export function Lobby() {
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="absolute right-0 top-0 flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#12141A] px-2.5 py-1.5 font-mono text-[11px] text-zinc-300 transition hover:border-white/[0.16] hover:text-white"
+            className="absolute right-0 top-0 flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-panel px-2.5 py-1.5 font-mono text-[11px] text-zinc-300 transition hover:border-white/[0.16] hover:text-white"
           >
             {settings.privacy_relay_only && (
               <Shield className="h-3.5 w-3.5 text-emerald-400" />
             )}
-            <Sliders className="h-3.5 w-3.5 text-zinc-400" />
-            <span>Réglages</span>
+            <Sliders decor className="h-3.5 w-3.5 text-zinc-400" />
+            <span>{t("Réglages")}</span>
           </button>
 
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#12141A] shadow-lg">
-            <Disc3 className="h-6 w-6 text-indigo-400" />
-          </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-white">
-            LOS RODILLOS PLAYER
-          </h1>
+          {retro ? (
+            <h1 aria-label="Your music sucks" className="mt-9">
+              <pre aria-hidden="true" className="ascii-banner">
+                {BANNER}
+              </pre>
+            </h1>
+          ) : (
+            <>
+              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-panel shadow-lg">
+                <Disc3 className="h-6 w-6 text-indigo-400" />
+              </div>
+              <h1 className="text-2xl font-semibold tracking-tight text-white">
+                Your music sucks
+              </h1>
+            </>
+          )}
         </div>
 
         {/* Alerte yt-dlp si absent */}
@@ -207,21 +229,19 @@ export function Lobby() {
           <div className="flex items-center gap-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
             <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
             <span>
-              <code className="font-mono font-medium">yt-dlp</code> non détecté
-              dans le PATH : le partage de fichiers locaux FLAC/WAV/MP3 reste
-              pleinement disponible.
+              {t("yt-dlp non détecté dans le PATH : le partage de fichiers locaux FLAC/WAV/MP3 reste pleinement disponible.")}
             </span>
           </div>
         )}
 
         {/* Champ Pseudo */}
-        <div className="rounded-xl border border-white/[0.08] bg-[#12141A]/90 p-3.5 backdrop-blur-md">
+        <div className="rounded-xl border border-white/[0.08] bg-panel/90 p-3.5 backdrop-blur-md">
           <label
             htmlFor="lobby-username"
             className="mb-1.5 flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-zinc-400"
           >
             <User className="h-3.5 w-3.5 text-zinc-500" />
-            Votre pseudo
+            {t("Votre pseudo")}
           </label>
           <input
             id="lobby-username"
@@ -229,8 +249,8 @@ export function Lobby() {
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             maxLength={32}
-            placeholder="Ex: nomaiden"
-            className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3.5 py-2 text-sm text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
+            placeholder={t("Ex: nomaiden")}
+            className="w-full rounded-lg border border-white/[0.08] bg-ground px-3.5 py-2 text-sm text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
           />
         </div>
 
@@ -238,17 +258,18 @@ export function Lobby() {
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <form
             onSubmit={handleCreate}
-            className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#12141A]/90 p-4 backdrop-blur-md transition hover:border-white/[0.14]"
+            className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-panel/90 p-4 backdrop-blur-md transition hover:border-white/[0.14]"
           >
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-sm font-medium text-white">
                   <Plus className="h-4 w-4 text-indigo-400" />
-                  Créer un salon
+                  {t("Créer un salon")}
                 </div>
-                <div className="flex rounded-lg border border-white/[0.08] bg-[#0B0C10] p-0.5 font-mono text-[10px]">
+                <div className="flex rounded-lg border border-white/[0.08] bg-ground p-0.5 font-mono text-[10px]">
                   <button
                     type="button"
+                    aria-pressed={!isPublic}
                     onClick={() => setIsPublic(false)}
                     className={`flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 transition ${
                       !isPublic
@@ -257,10 +278,11 @@ export function Lobby() {
                     }`}
                   >
                     <Lock className="h-3 w-3" />
-                    Privé
+                    {t("Privé")}
                   </button>
                   <button
                     type="button"
+                    aria-pressed={isPublic}
                     onClick={() => setIsPublic(true)}
                     className={`flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 transition ${
                       isPublic
@@ -269,7 +291,7 @@ export function Lobby() {
                     }`}
                   >
                     <Globe className="h-3 w-3" />
-                    Public
+                    {t("Public")}
                   </button>
                 </div>
               </div>
@@ -279,8 +301,8 @@ export function Lobby() {
                 value={roomName}
                 onChange={(e) => setRoomName(e.target.value)}
                 maxLength={48}
-                placeholder="Nom du salon"
-                className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
+                placeholder={t("Nom du salon")}
+                className="w-full rounded-lg border border-white/[0.08] bg-ground px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
               />
 
               {!isPublic && (
@@ -288,8 +310,8 @@ export function Lobby() {
                   type="password"
                   value={createPassword}
                   onChange={(e) => setCreatePassword(e.target.value)}
-                  placeholder="Mot de passe (optionnel)"
-                  className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3 py-1.5 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
+                  placeholder={t("Mot de passe (optionnel)")}
+                  className="w-full rounded-lg border border-white/[0.08] bg-ground px-3 py-1.5 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
                 />
               )}
             </div>
@@ -300,35 +322,35 @@ export function Lobby() {
               className="mt-4 w-full cursor-pointer rounded-lg bg-indigo-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {busyMode === "create"
-                ? "Initialisation..."
+                ? t("Initialisation...")
                 : isPublic
-                  ? "Ouvrir en Public"
-                  : "Ouvrir en Privé"}
+                  ? t("Ouvrir en Public")
+                  : t("Ouvrir en Privé")}
             </button>
           </form>
 
           <form
             onSubmit={handleJoinSubmit}
-            className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#12141A]/90 p-4 backdrop-blur-md transition hover:border-white/[0.14]"
+            className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-panel/90 p-4 backdrop-blur-md transition hover:border-white/[0.14]"
           >
             <div className="space-y-3">
               <div className="flex items-center gap-2 text-sm font-medium text-white">
                 <Ticket className="h-4 w-4 text-emerald-400" />
-                Rejoindre avec un ticket
+                {t("Rejoindre avec un ticket")}
               </div>
               <input
                 type="text"
                 value={ticketInput}
                 onChange={(e) => setTicketInput(e.target.value)}
                 placeholder="vinyl1:..."
-                className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3 py-2 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-emerald-500/60"
+                className="w-full rounded-lg border border-white/[0.08] bg-ground px-3 py-2 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-emerald-500/60"
               />
               <input
                 type="password"
                 value={joinPassword}
                 onChange={(e) => setJoinPassword(e.target.value)}
-                placeholder="Mot de passe du salon (si privé protégé)"
-                className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3 py-1.5 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-emerald-500/60"
+                placeholder={t("Mot de passe du salon (si privé protégé)")}
+                className="w-full rounded-lg border border-white/[0.08] bg-ground px-3 py-1.5 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-emerald-500/60"
               />
             </div>
 
@@ -337,7 +359,7 @@ export function Lobby() {
               disabled={busyMode !== null}
               className="mt-4 w-full cursor-pointer rounded-lg border border-white/[0.12] bg-white/[0.05] px-4 py-2 text-sm font-medium text-zinc-100 transition hover:bg-white/[0.1] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {busyMode === "join" ? "Connexion..." : "Rejoindre"}
+              {busyMode === "join" ? t("Connexion...") : t("Rejoindre")}
             </button>
           </form>
         </div>
@@ -349,7 +371,7 @@ export function Lobby() {
         )}
 
         {/* Salons Publics en direct & Mes Salons */}
-        <div className="rounded-xl border border-white/[0.08] bg-[#12141A]/90 backdrop-blur-md">
+        <div className="rounded-xl border border-white/[0.08] bg-panel/90 backdrop-blur-md">
           <div className="flex border-b border-white/[0.08] px-3">
             <button
               type="button"
@@ -361,7 +383,7 @@ export function Lobby() {
               }`}
             >
               <Radio className="h-3.5 w-3.5 text-emerald-400" />
-              <span>Salons Publics en direct</span>
+              <span>{t("Salons Publics en direct")}</span>
               <span className="rounded-full bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px]">
                 {publicRooms.length}
               </span>
@@ -377,7 +399,7 @@ export function Lobby() {
               }`}
             >
               <Bookmark className="h-3.5 w-3.5 text-indigo-400" />
-              <span>Mes Salons</span>
+              <span>{t("Mes Salons")}</span>
               <span className="rounded-full bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px]">
                 {savedChannels.length}
               </span>
@@ -388,15 +410,14 @@ export function Lobby() {
             {directoryTab === "public" ? (
               publicRooms.length === 0 ? (
                 <p className="py-6 text-center font-mono text-xs text-zinc-500">
-                  Recherche de salons publics en cours… Aucun salon public
-                  détecté pour l'instant.
+                  {t("Recherche de salons publics en cours… Aucun salon public détecté pour l'instant.")}
                 </p>
               ) : (
                 <div className="space-y-2">
                   {publicRooms.map((r) => (
                     <div
                       key={r.room_id}
-                      className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-[#0B0C10] px-3.5 py-2.5"
+                      className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-ground px-3.5 py-2.5"
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
@@ -409,7 +430,7 @@ export function Lobby() {
                           </span>
                         </div>
                         <div className="truncate font-mono text-[11px] text-zinc-500">
-                          {r.current_track_title || "En attente de lecture"}
+                          {r.current_track_title || t("En attente de lecture")}
                         </div>
                       </div>
                       <button
@@ -418,7 +439,7 @@ export function Lobby() {
                         onClick={() => void handleJoinPublic(r)}
                         className="shrink-0 cursor-pointer rounded-md bg-indigo-500/20 px-3 py-1.5 text-xs font-medium text-indigo-200 transition hover:bg-indigo-500/35"
                       >
-                        Rejoindre
+                        {t("Rejoindre")}
                       </button>
                     </div>
                   ))}
@@ -426,45 +447,55 @@ export function Lobby() {
               )
             ) : savedChannels.length === 0 ? (
               <p className="py-6 text-center font-mono text-xs text-zinc-500">
-                Aucun salon enregistré dans votre carnet. Créez ou rejoignez un
-                salon pour le retrouver ici.
+                {t("Aucun salon enregistré dans votre carnet. Créez ou rejoignez un salon pour le retrouver ici.")}
               </p>
             ) : (
               <div className="space-y-2">
                 {savedChannels.map((ch) => (
                   <div
                     key={ch.id}
-                    className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-[#0B0C10] px-3.5 py-2.5"
+                    className="rounded-lg border border-white/[0.06] bg-ground px-3.5 py-2.5"
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-xs font-medium text-white">
-                          {ch.name}
-                        </span>
-                        <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9px] text-zinc-400">
-                          {ch.is_public ? "PUBLIC" : "PRIVÉ"} ·{" "}
-                          {ch.is_host ? "HÔTE" : "INVITÉ"}
-                        </span>
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-xs font-medium text-white">
+                            {ch.name}
+                          </span>
+                          <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9px] text-zinc-400">
+                            {ch.is_public ? t("PUBLIC") : t("PRIVÉ")} ·{" "}
+                            {ch.is_host ? t("HÔTE") : t("INVITÉ")}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busyMode !== null}
+                          onClick={() => void handleLaunchSavedChannel(ch)}
+                          className="cursor-pointer rounded-md bg-white/[0.07] px-2.5 py-1 text-xs text-zinc-200 transition hover:bg-white/[0.14]"
+                        >
+                          {ch.is_host ? t("Relancer") : t("Rejoindre")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteSaved(ch.id)}
+                          aria-label={t("Supprimer du carnet")}
+                          className="cursor-pointer rounded-md p-1 text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
+                    {ch.needs_password && passwordFor === ch.id && (
+                      <RoomPasswordForm
+                        channel={ch}
                         disabled={busyMode !== null}
-                        onClick={() => void handleLaunchSavedChannel(ch)}
-                        className="cursor-pointer rounded-md bg-white/[0.07] px-2.5 py-1 text-xs text-zinc-200 transition hover:bg-white/[0.14]"
-                      >
-                        {ch.is_host ? "Relancer" : "Rejoindre"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteSaved(ch.id)}
-                        aria-label="Supprimer du carnet"
-                        className="cursor-pointer rounded-md p-1 text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-300"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                        onSubmit={(password) =>
+                          void handleLaunchSavedChannel(ch, password)
+                        }
+                      />
+                    )}
                   </div>
                 ))}
               </div>

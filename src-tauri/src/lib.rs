@@ -3,6 +3,7 @@ pub mod audio_decode;
 pub mod commands;
 pub mod cover_art;
 pub mod cover_lookup;
+pub mod join_gate;
 pub mod media_keys;
 pub mod p2p;
 pub mod p2p_directory;
@@ -11,13 +12,13 @@ pub mod p2p_runtime;
 pub mod p2p_sync;
 pub mod room;
 pub mod storage;
+pub mod track_budget;
+pub mod track_export;
 pub mod ytdlp;
 
 use commands::AppState;
 use media_keys::MediaKeysManager;
-use storage::{
-    enforce_lru_cache_limit, StorageManager, BLOB_CACHE_MAX_BYTES, COVER_CACHE_MAX_BYTES,
-};
+use storage::{enforce_lru_cache_limit, StorageManager, COVER_CACHE_MAX_BYTES};
 use tauri::Manager;
 use tracing_subscriber::EnvFilter;
 use ytdlp::MediaResolver;
@@ -25,7 +26,7 @@ use ytdlp::MediaResolver;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("los_rodillos_player_lib=info,warn"));
+        .unwrap_or_else(|_| EnvFilter::new("your_music_sucks_lib=info,warn"));
     let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
 
     let app_result = tauri::Builder::default()
@@ -45,22 +46,9 @@ pub fn run() {
                     "Sessions temporaires orphelines nettoyées au démarrage : {orphaned_sessions}."
                 );
             }
-            let orphaned_media_cache = storage.cleanup_orphaned_ytdlp_cache();
-            if orphaned_media_cache > 0 {
-                tracing::info!(
-                    "Fichiers temporaires du cache média nettoyés au démarrage : {orphaned_media_cache}."
-                );
-            }
-            if let Ok(stats) =
-                enforce_lru_cache_limit(&storage.blobs_cache_dir(), BLOB_CACHE_MAX_BYTES)
-            {
-                if stats.removed_files > 0 {
-                    tracing::info!(
-                        "Cache LRU nettoyé au démarrage : {} fichier(s), {} octets libérés.",
-                        stats.removed_files,
-                        stats.freed_bytes
-                    );
-                }
+            let leftover_tracks = storage.clear_room_tracks();
+            if leftover_tracks > 0 {
+                tracing::info!("Morceaux de salons précédents effacés au démarrage : {leftover_tracks}.");
             }
             if let Ok(stats) =
                 enforce_lru_cache_limit(&storage.covers_cache_dir(), COVER_CACHE_MAX_BYTES)
@@ -86,11 +74,13 @@ pub fn run() {
             commands::set_volume,
             commands::create_room,
             commands::join_room,
+            commands::reopen_room,
             commands::leave_room,
             commands::send_chat_message,
             commands::request_play,
             commands::add_local_file,
             commands::get_track_cover,
+            commands::save_track,
             commands::toggle_play_pause,
             commands::pause_playback,
             commands::resume_playback,

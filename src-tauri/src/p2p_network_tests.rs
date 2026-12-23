@@ -1,0 +1,461 @@
+//! Tests réseau avec de vrais nœuds Iroh sur la machine locale (sans relais ni DNS).
+
+use std::time::Duration;
+
+use iroh::address_lookup::memory::MemoryLookup;
+use iroh_gossip::Event;
+use tokio::time::timeout;
+
+use super::*;
+use crate::p2p_guards::decode_gossip_payload;
+use crate::room::{
+    AudioFormat, AudioQuality, MAX_QUEUE_LEN, RoomManager, Track, TrackSource, hash_room_password,
+};
+
+const WAIT: Duration = Duration::from_secs(15);
+
+struct TestNet {
+    lookup: MemoryLookup,
+    root: PathBuf,
+}
+
+impl TestNet {
+    fn new() -> Self {
+        Self {
+            lookup: MemoryLookup::new(),
+            root: std::env::temp_dir().join(format!("rodillos-net-{}", Uuid::new_v4())),
+        }
+    }
+
+    async fn endpoint(&self, secret_key: SecretKey) -> Endpoint {
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .secret_key(secret_key)
+            .relay_mode(RelayMode::Disabled)
+            .address_lookup(self.lookup.clone())
+            .bind()
+            .await
+            .expect("bind");
+        self.lookup.set_endpoint_info(endpoint.addr());
+        endpoint
+    }
+
+    async fn host(&self, room: RoomManager, password: Option<&str>) -> TestHost {
+        let hash = password.map(|p| hash_room_password(p).expect("hash"));
+        self.host_as(SecretKey::generate(), None, room, hash).await
+    }
+
+    async fn host_as(
+        &self,
+        secret_key: SecretKey,
+        room_id: Option<TopicId>,
+        room: RoomManager,
+        password_hash: Option<String>,
+    ) -> TestHost {
+        let endpoint = self.endpoint(secret_key).await;
+        let state = room.state().clone();
+        let mut manager = P2pManager::new();
+        let options = HostOptions {
+            room_id,
+            room_name: "Salon".to_string(),
+            is_public: false,
+            password_hash,
+            snapshot: Arc::new(move || {
+                let state = state.clone();
+                Box::pin(async move { state })
+            }),
+        };
+        let (_, _, ticket, receiver) = manager
+            .host_on(endpoint, false, options, &self.root)
+            .await
+            .expect("host");
+        TestHost {
+            manager,
+            ticket,
+            receiver,
+        }
+    }
+
+    async fn join(&self, ticket: &str, password: Option<&str>) -> (P2pManager, Result<JoinedRoom>) {
+        let endpoint = self.endpoint(SecretKey::generate()).await;
+        let mut manager = P2pManager::new();
+        let ticket = RoomTicket::decode(ticket).expect("ticket");
+        let joined = manager
+            .join_on(
+                endpoint,
+                ticket,
+                false,
+                password.map(str::to_string),
+                &self.root,
+            )
+            .await;
+        (manager, joined)
+    }
+}
+
+impl Drop for TestNet {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+struct TestHost {
+    manager: P2pManager,
+    ticket: String,
+    receiver: GossipReceiver,
+}
+
+fn room_with_tracks(count: usize) -> RoomManager {
+    let mut room = RoomManager::create_room("Salon".into(), "host".into(), "Hôte".into());
+    for i in 0..count {
+        room.enqueue_track(Track {
+            id: Uuid::new_v4(),
+            title: format!("{i} {}", "é".repeat(300)),
+            artist: "a".repeat(300),
+            duration_ms: 240_000,
+            source: TrackSource::LocalFile,
+            quality: AudioQuality::new(AudioFormat::Flac, Some(44_100), Some(16), Some(900)),
+            cover_url: None,
+            cover_hash: Some("a".repeat(64)),
+            cover_ext: Some("jpg".into()),
+            blob_hash: Some("b".repeat(64)),
+            file_ext: Some("flac".into()),
+            added_by: "c".repeat(64),
+            added_by_name: "Jules".into(),
+        })
+        .expect("enqueue");
+    }
+    room
+}
+
+async fn next_message(receiver: &mut GossipReceiver) -> GossipMessage {
+    timeout(WAIT, async {
+        loop {
+            match receiver.next().await.expect("flux fermé").expect("gossip") {
+                Event::Received(msg) => {
+                    return decode_gossip_payload(&msg.content).expect("décodage");
+                }
+                _ => continue,
+            }
+        }
+    })
+    .await
+    .expect("aucun message reçu")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn password_is_checked_before_entry_and_ticket_never_reveals_the_topic() {
+    let net = TestNet::new();
+    let host = net.host(room_with_tracks(1), Some("s3cret")).await;
+
+    let ticket = RoomTicket::decode(&host.ticket).expect("ticket");
+    assert!(ticket.requires_password);
+    assert_ne!(Some(ticket.topic_id()), host.manager.topic_id());
+
+    let (missing_manager, missing) = net.join(&host.ticket, None).await;
+    let err = missing.err().expect("refus sans mot de passe").to_string();
+    assert_eq!(err, "Ce salon est protégé par un mot de passe.");
+    assert!(!missing_manager.is_active());
+
+    let (wrong_manager, wrong) = net.join(&host.ticket, Some("mauvais")).await;
+    let err = wrong
+        .err()
+        .expect("refus du mauvais mot de passe")
+        .to_string();
+    assert_eq!(err, "Mot de passe incorrect.");
+    assert!(!wrong_manager.is_active());
+
+    let (guest, joined) = net.join(&host.ticket, Some("s3cret")).await;
+    let joined = joined.expect("entrée acceptée");
+    assert_eq!(guest.topic_id(), host.manager.topic_id());
+    assert_eq!(joined.state.room_name, "Salon");
+    assert!(joined.state.playback.current_track.is_some());
+}
+
+/// Un salon rouvert garde son ticket et son mot de passe, mais change de topic secret.
+#[tokio::test(flavor = "multi_thread")]
+async fn reopened_room_keeps_its_ticket_and_password() {
+    let net = TestNet::new();
+    let key = SecretKey::generate();
+    let hash = Some(hash_room_password("s3cret").expect("hash"));
+
+    let mut first = net
+        .host_as(key.clone(), None, room_with_tracks(0), hash.clone())
+        .await;
+    let first_topic = first.manager.topic_id();
+    let room_id = first.manager.room_id();
+    first.manager.shutdown().await;
+
+    let reopened = net.host_as(key, room_id, room_with_tracks(0), hash).await;
+    assert_eq!(reopened.ticket, first.ticket);
+    assert_ne!(reopened.manager.topic_id(), first_topic);
+
+    let (_, refused) = net.join(&first.ticket, None).await;
+    assert!(refused.is_err());
+    let (guest, joined) = net.join(&first.ticket, Some("s3cret")).await;
+    joined.expect("entrée acceptée");
+    assert_eq!(guest.topic_id(), reopened.manager.topic_id());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn intruder_with_only_the_ticket_hears_nothing() {
+    let net = TestNet::new();
+    let mut host = net.host(room_with_tracks(0), Some("s3cret")).await;
+    let (guest, joined) = net.join(&host.ticket, Some("s3cret")).await;
+    let mut guest_rx = joined.expect("entrée").receiver;
+    timeout(WAIT, guest_rx.joined())
+        .await
+        .expect("délai")
+        .expect("connecté");
+
+    // L'intrus utilise tout ce que le ticket contient, sans passer par la porte d'entrée.
+    let ticket = RoomTicket::decode(&host.ticket).expect("ticket");
+    let endpoint = net.endpoint(SecretKey::generate()).await;
+    let gossip = Gossip::builder()
+        .max_message_size(MAX_GOSSIP_PAYLOAD_BYTES)
+        .spawn(endpoint.clone());
+    let _router = Router::builder(endpoint)
+        .accept(iroh_gossip::ALPN, gossip.clone())
+        .spawn();
+    let mut intruder = gossip
+        .subscribe(
+            ticket.topic_id(),
+            vec![ticket.host_endpoint_id().expect("hôte")],
+        )
+        .await
+        .expect("souscription");
+    let listen = tokio::spawn(async move {
+        timeout(Duration::from_secs(4), async {
+            while let Some(event) = intruder.next().await {
+                if matches!(event, Ok(Event::Received(_) | Event::NeighborUp(_))) {
+                    return;
+                }
+            }
+            std::future::pending::<()>().await;
+        })
+        .await
+        .is_err()
+    });
+
+    for i in 0..10 {
+        let hello = GossipMessage::PeerGoodbye {
+            peer_id: format!("message-{i}"),
+        };
+        guest.broadcast(&hello).await.expect("envoi");
+        assert_eq!(next_message(&mut host.receiver).await, hello);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(
+        listen.await.expect("écoute"),
+        "l'intrus a reçu quelque chose"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn repeated_wrong_passwords_are_locked_out_for_that_peer() {
+    let net = TestNet::new();
+    let host = net.host(room_with_tracks(0), Some("s3cret")).await;
+    let host_id = host.manager.local_endpoint_id().expect("id");
+    let endpoint = net.endpoint(SecretKey::generate()).await;
+    for _ in 0..5 {
+        let err = request_join(&endpoint, host_id, Some("non".into())).await;
+        assert_eq!(
+            err.expect_err("refus").to_string(),
+            "Mot de passe incorrect."
+        );
+    }
+    let err = request_join(&endpoint, host_id, Some("s3cret".into())).await;
+    assert!(
+        err.expect_err("bloqué")
+            .to_string()
+            .starts_with("Trop d'essais")
+    );
+    // Un autre invité n'est pas pénalisé.
+    let other = net.endpoint(SecretKey::generate()).await;
+    assert!(
+        request_join(&other, host_id, Some("s3cret".into()))
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn full_queue_state_reaches_guest_at_entry_and_by_gossip() {
+    let net = TestNet::new();
+    let room = room_with_tracks(MAX_QUEUE_LEN + 1);
+    let state = room.state().clone();
+    let host = net.host(room, None).await;
+    let (_guest, joined) = net.join(&host.ticket, None).await;
+    let mut joined = joined.expect("entrée");
+    assert_eq!(joined.state.queue.len(), MAX_QUEUE_LEN);
+
+    timeout(WAIT, joined.receiver.joined())
+        .await
+        .expect("délai")
+        .expect("connecté");
+    let sync = GossipMessage::StateSync { state };
+    host.manager
+        .broadcast(&sync)
+        .await
+        .expect("envoi de l'état complet");
+    assert_eq!(next_message(&mut joined.receiver).await, sync);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn download_does_not_hold_the_network_lock() {
+    let net = TestNet::new();
+    let host = net.host(room_with_tracks(0), None).await;
+    let (guest, joined) = net.join(&host.ticket, None).await;
+    joined.expect("entrée");
+
+    let source = net.root.join("source.wav");
+    let content = wav_bytes(3_000_000);
+    std::fs::write(&source, &content).expect("écriture");
+    let hash = host
+        .manager
+        .transfers()
+        .expect("session")
+        .share_file(&source)
+        .await
+        .expect("partage");
+
+    let host_id = guest.host_endpoint_id().expect("hôte");
+    let guest = tokio::sync::Mutex::new(guest);
+    let transfers = guest.lock().await.transfers().expect("session");
+    let cache = net.root.join("cache");
+    let download =
+        transfers.download_blob_to_file(&hash, vec![host_id], &cache, Uuid::new_v4(), Some("wav"));
+    let (path, sent) = tokio::join!(download, async {
+        // Un verrou exclusif reste disponible pendant le transfert.
+        timeout(Duration::from_millis(500), guest.lock())
+            .await
+            .is_ok()
+    });
+    assert!(sent);
+    let copy = std::fs::read(path.expect("téléchargement")).expect("lecture");
+    assert_eq!(copy, content);
+}
+
+/// WAV PCM 16 bits stéréo de `data_len` octets.
+fn wav_bytes(data_len: u32) -> Vec<u8> {
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + data_len).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16_u32.to_le_bytes());
+    wav.extend([1, 0, 2, 0]);
+    wav.extend(44_100_u32.to_le_bytes());
+    wav.extend(176_400_u32.to_le_bytes());
+    wav.extend([4, 0, 16, 0]);
+    wav.extend(b"data");
+    wav.extend(data_len.to_le_bytes());
+    wav.extend((0..data_len).map(|i| (i % 7) as u8));
+    wav
+}
+
+/// Vrai si un fichier du dossier (sous-dossiers compris) contient `needle`.
+fn dir_contains(dir: &Path, needle: &[u8]) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                return dir_contains(&path, needle);
+            }
+            std::fs::read(&path)
+                .is_ok_and(|bytes| bytes.windows(needle.len()).any(|w| w == needle))
+        })
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn received_file_that_is_not_audio_is_refused_and_erased() {
+    let net = TestNet::new();
+    let host = net.host(room_with_tracks(0), None).await;
+    let (guest, joined) = net.join(&host.ticket, None).await;
+    joined.expect("entrée");
+    let provider = vec![guest.host_endpoint_id().expect("hôte")];
+    let sharer = host.manager.transfers().expect("session");
+    let transfers = guest.transfers().expect("session");
+    let guest_store = guest.session.as_ref().expect("session").store_dir.clone();
+    let cache = net.root.join("cache");
+
+    // Un vrai morceau, et un programme renommé par une application modifiée.
+    let song = net.root.join("song.wav");
+    std::fs::write(&song, wav_bytes(400_000)).expect("écriture");
+    let song_hash = sharer.share_file(&song).await.expect("partage");
+    let marker = b"PROGRAMME-DEGUISE";
+    let fake = net.root.join("fake.mp3");
+    std::fs::write(&fake, marker.repeat(20_000)).expect("écriture");
+    let fake_hash = sharer.share_file(&fake).await.expect("partage");
+
+    let song_path = transfers
+        .download_blob_to_file(&song_hash, provider.clone(), &cache, Uuid::new_v4(), Some("wav"))
+        .await
+        .expect("vrai morceau accepté");
+    // Refusé au premier essai, puis sans nouveau téléchargement.
+    for _ in 0..2 {
+        let err = transfers
+            .download_blob_to_file(&fake_hash, provider.clone(), &cache, Uuid::new_v4(), Some("mp3"))
+            .await
+            .expect_err("faux morceau refusé");
+        assert_eq!(err.to_string(), NOT_AUDIO_ERROR);
+    }
+    let cached: Vec<_> = std::fs::read_dir(&cache).expect("cache").flatten().collect();
+    assert_eq!(cached.len(), 1);
+    assert_eq!(cached[0].path(), song_path);
+
+    // Le stockage de session de l'invité est nettoyé, sans perdre le vrai morceau.
+    timeout(WAIT, async {
+        while dir_contains(&guest_store, marker) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("copie de session effacée");
+    let status = async |hash: &str| {
+        let hash = Hash::from_str(hash).expect("hash");
+        transfers.store.blobs().status(hash).await.expect("statut")
+    };
+    assert!(matches!(status(&song_hash).await, BlobStatus::Complete { .. }));
+    assert!(matches!(status(&fake_hash).await, BlobStatus::NotFound));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn released_tracks_are_erased_from_both_session_stores() {
+    let net = TestNet::new();
+    let host = net.host(room_with_tracks(0), None).await;
+    let (guest, joined) = net.join(&host.ticket, None).await;
+    joined.expect("entrée");
+    let provider = vec![guest.host_endpoint_id().expect("hôte")];
+    let sharer = host.manager.transfers().expect("session");
+    let receiver = guest.transfers().expect("session");
+
+    let mut hashes = Vec::new();
+    for (name, len) in [("old.wav", 400_000), ("current.wav", 300_000)] {
+        let song = net.root.join(name);
+        std::fs::write(&song, wav_bytes(len)).expect("écriture");
+        let hash = sharer.share_file(&song).await.expect("partage");
+        receiver
+            .download_blob_to_file(
+                &hash,
+                provider.clone(),
+                &net.root.join("cache"),
+                Uuid::new_v4(),
+                Some("wav"),
+            )
+            .await
+            .expect("téléchargement");
+        hashes.push(Hash::from_str(&hash).expect("hash"));
+    }
+
+    for transfers in [&sharer, &receiver] {
+        transfers.release(&hashes[0].to_string());
+        let status = async |hash| transfers.store.blobs().status(hash).await.expect("statut");
+        timeout(WAIT, async {
+            while !matches!(status(hashes[0]).await, BlobStatus::NotFound) {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        })
+        .await
+        .expect("ancien morceau effacé");
+        assert!(matches!(status(hashes[1]).await, BlobStatus::Complete { .. }));
+    }
+}

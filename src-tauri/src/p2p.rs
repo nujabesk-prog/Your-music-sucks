@@ -2,31 +2,37 @@
 //! Mode Confidentiel IP (relais chiffré uniquement via `clear_ip_transports`),
 //! tickets sans IP, distribution bit-exact et synchronisation horloge monotone.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 use bytes::Bytes;
-use futures_lite::StreamExt;
+use futures_lite::{Stream, StreamExt};
 use iroh::endpoint::presets;
 use iroh::protocol::Router;
 use iroh::{Endpoint, EndpointId, RelayMode, SecretKey};
 use iroh_blobs::api::blobs::BlobStatus;
 use iroh_blobs::api::downloader::DownloadProgressItem;
+use iroh_blobs::store::fs::options::Options as FsStoreOptions;
 use iroh_blobs::store::fs::FsStore;
+use iroh_blobs::store::{GcConfig, ProtectOutcome};
 use iroh_blobs::{BlobsProtocol, Hash};
 use iroh_gossip::{Gossip, GossipReceiver, GossipSender, TopicId};
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::JoinHandle;
 use uuid::Uuid;
 
+use crate::audio_decode::verify_audio_content;
 use crate::cover_art::{
     build_safe_cover_path, detect_cover_format, sanitize_cover_ext, MAX_COVER_SIZE_BYTES,
 };
-use crate::p2p_sync::{public_directory_topic_id, MonotonicClockSync, RoomTicket};
-use crate::room::{GossipMessage, PeerId};
+use crate::join_gate::{JOIN_ALPN, JoinGate, RoomSnapshot, request_join};
+use crate::p2p_guards::MAX_GOSSIP_PAYLOAD_BYTES;
+use crate::p2p_sync::{MonotonicClockSync, RoomTicket, public_directory_topic_id};
+use crate::room::{GossipMessage, PeerId, RoomState};
 
 /// Taille maximale autorisée pour un blob audio transféré (250 Mo).
 pub const MAX_BLOB_SIZE_BYTES: u64 = 250 * 1024 * 1024;
@@ -115,14 +121,47 @@ pub struct P2pSession {
     pub router: Router,
     pub gossip: Gossip,
     pub store: FsStore,
+    ledger: SharedLedger,
     pub store_dir: PathBuf,
     pub gossip_sender: GossipSender,
+    /// Topic Gossip réel, secret partagé entre membres admis.
     pub topic_id: TopicId,
+    /// Identifiant public du salon, celui qui figure dans le ticket.
+    pub room_id: TopicId,
     pub host_endpoint_id: EndpointId,
     pub privacy_relay_only: bool,
     pub clock: Arc<Mutex<MonotonicClockSync>>,
     pub peer_rtts_ms: Arc<Mutex<HashMap<PeerId, u64>>>,
     pub tasks: Vec<JoinHandle<()>>,
+}
+
+/// Paramètres d'ouverture d'un salon côté hôte.
+pub struct HostOptions {
+    /// Identifiant du salon à rouvrir, `None` pour un nouveau salon.
+    pub room_id: Option<TopicId>,
+    pub room_name: String,
+    pub is_public: bool,
+    pub password_hash: Option<String>,
+    pub snapshot: RoomSnapshot,
+}
+
+/// Résultat d'une entrée acceptée par l'hôte.
+pub struct JoinedRoom {
+    pub local_id: EndpointId,
+    pub ticket: RoomTicket,
+    pub state: RoomState,
+    pub receiver: GossipReceiver,
+}
+
+struct SessionIds {
+    topic_id: TopicId,
+    room_id: TopicId,
+    host_id: EndpointId,
+}
+
+fn random_topic_id() -> TopicId {
+    // 32 octets issus du générateur cryptographique du système, via la génération de clé Iroh.
+    TopicId::from_bytes(SecretKey::generate().to_bytes())
 }
 
 /// Construit un `Endpoint` Iroh avec l'identité persistante et le mode confidentialité IP.
@@ -144,6 +183,337 @@ pub async fn bind_iroh_endpoint(
         tracing::error!("Impossible de démarrer l'endpoint Iroh: {e}");
         anyhow!("Impossible d'initialiser la connexion.")
     })
+}
+
+/// Durée sans aucun octet reçu au-delà de laquelle un téléchargement est abandonné.
+const TRANSFER_STALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Prochain événement de téléchargement, ou une erreur si le transfert est bloqué.
+async fn next_progress<S>(progress: &mut S) -> Result<Option<DownloadProgressItem>>
+where
+    S: Stream<Item = DownloadProgressItem> + Unpin,
+{
+    tokio::time::timeout(TRANSFER_STALL_TIMEOUT, progress.next())
+        .await
+        .map_err(|_| anyhow!("Téléchargement interrompu : aucune donnée reçue."))
+}
+
+/// Message affiché quand un fichier reçu n'est pas de l'audio malgré son extension.
+pub const NOT_AUDIO_ERROR: &str = "Fichier reçu refusé et supprimé : ce n'est pas de l'audio.";
+
+/// Fréquence d'effacement des blobs refusés ou libérés dans le stockage de session.
+const BLOBS_SWEEP_INTERVAL: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
+
+/// Blobs de la session : tout ce qui n'est pas dans `kept` est effacé périodiquement.
+#[derive(Debug, Default)]
+struct BlobLedger {
+    kept: HashSet<Hash>,
+    rejected: HashSet<Hash>,
+}
+
+type SharedLedger = Arc<Mutex<BlobLedger>>;
+
+fn lock_ledger(ledger: &SharedLedger) -> std::sync::MutexGuard<'_, BlobLedger> {
+    ledger
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Ouvre le stockage de session avec effacement périodique des blobs refusés ou libérés.
+async fn open_session_store(store_dir: &Path, ledger: SharedLedger) -> Result<FsStore> {
+    let mut options = FsStoreOptions::new(store_dir);
+    options.gc = Some(GcConfig {
+        interval: BLOBS_SWEEP_INTERVAL,
+        add_protected: Some(Arc::new(move |live| {
+            live.extend(lock_ledger(&ledger).kept.iter().copied());
+            Box::pin(std::future::ready(ProtectOutcome::Continue))
+        })),
+    });
+    FsStore::load_with_opts(store_dir.join("blobs.db"), options)
+        .await
+        .map_err(|e| anyhow!("{e}"))
+}
+
+/// Partage et téléchargement de fichiers via `iroh-blobs`, indépendants du verrou `P2pManager`.
+#[derive(Debug, Clone)]
+pub struct BlobTransfers {
+    store: FsStore,
+    endpoint: Endpoint,
+    ledger: SharedLedger,
+}
+
+impl BlobTransfers {
+    /// Protège `hash` de l'effacement périodique, sauf s'il a déjà été refusé.
+    fn keep(&self, hash: Hash) -> Result<()> {
+        let mut ledger = lock_ledger(&self.ledger);
+        if ledger.rejected.contains(&hash) {
+            return Err(anyhow!(NOT_AUDIO_ERROR));
+        }
+        ledger.kept.insert(hash);
+        Ok(())
+    }
+
+    /// Refuse définitivement `hash` pour cette session et le laisse effacer du stockage.
+    fn reject(&self, hash: Hash) {
+        let mut ledger = lock_ledger(&self.ledger);
+        ledger.kept.remove(&hash);
+        ledger.rejected.insert(hash);
+    }
+
+    /// Laisse effacer un fichier du stockage de session, dans la minute qui suit.
+    pub fn release(&self, hash_str: &str) {
+        if let Ok(hash) = Hash::from_str(hash_str) {
+            lock_ledger(&self.ledger).kept.remove(&hash);
+        }
+    }
+
+    /// Ingère un fichier local dans `iroh-blobs` sans recompression (transfert bit-exact).
+    pub async fn share_file(&self, path: &Path) -> Result<String> {
+        let abs = std::fs::canonicalize(path)
+            .with_context(|| format!("Chemin canonique introuvable pour {}", path.display()))?;
+        let tag = self
+            .store
+            .blobs()
+            .add_path(&abs)
+            // Étiquette temporaire : c'est `kept` qui protège le fichier, pour pouvoir l'effacer.
+            .temp_tag()
+            .await
+            .map_err(|e| anyhow!("Ajout iroh-blobs échoué: {e}"))?;
+        lock_ledger(&self.ledger).kept.insert(tag.hash());
+        Ok(tag.hash().to_string())
+    }
+
+    /// Télécharge un blob bit-exact depuis les pairs fournisseurs et l'exporte dans `cache_dir`
+    /// après validation stricte de `file_ext`, confinement dans le dossier de cache et vérification
+    /// que le contenu est réellement de l'audio.
+    pub async fn download_blob_to_file(
+        &self,
+        hash_str: &str,
+        providers: Vec<EndpointId>,
+        cache_dir: &Path,
+        track_id: Uuid,
+        file_ext: Option<&str>,
+    ) -> Result<PathBuf> {
+        let hash = Hash::from_str(hash_str).map_err(|e| {
+            tracing::warn!("Hash BLAKE3 invalide ({hash_str}): {e}");
+            anyhow!("Identifiant de fichier invalide.")
+        })?;
+
+        let dest_path = build_safe_cache_track_path(cache_dir, track_id, file_ext)?;
+
+        tokio::fs::create_dir_all(cache_dir).await?;
+        let canonical_cache = tokio::fs::canonicalize(cache_dir).await?;
+        let file_name = dest_path
+            .file_name()
+            .ok_or_else(|| anyhow!("Nom de fichier de cache invalide."))?;
+        let verified_dest = canonical_cache.join(file_name);
+        if verified_dest.parent() != Some(canonical_cache.as_path()) {
+            return Err(anyhow!("Chemin de destination hors du dossier cache."));
+        }
+        self.keep(hash)?;
+
+        let downloader = self.store.downloader(&self.endpoint);
+        let mut progress = downloader
+            .download(hash, providers)
+            .stream()
+            .await
+            .map_err(|e| {
+                tracing::warn!("Téléchargement iroh-blobs échoué: {e}");
+                anyhow!("Impossible de télécharger le fichier audio.")
+            })?;
+
+        while let Some(item) = next_progress(&mut progress).await? {
+            match item {
+                DownloadProgressItem::Progress(bytes) => {
+                    if let Err(err) = ensure_blob_size_within_limit(bytes) {
+                        drop(progress);
+                        let _ = tokio::fs::remove_file(&verified_dest).await;
+                        return Err(err);
+                    }
+                }
+                DownloadProgressItem::Error(e) => {
+                    let _ = tokio::fs::remove_file(&verified_dest).await;
+                    tracing::warn!("Téléchargement iroh-blobs échoué: {e}");
+                    return Err(anyhow!("Impossible de télécharger le fichier audio."));
+                }
+                DownloadProgressItem::DownloadError => {
+                    let _ = tokio::fs::remove_file(&verified_dest).await;
+                    return Err(anyhow!("Téléchargement interrompu."));
+                }
+                _ => {}
+            }
+        }
+
+        // Vérification stricte de la taille du blob complet avant tout export sur disque.
+        match self.store.blobs().status(hash).await {
+            Ok(BlobStatus::Complete { size }) => {
+                if let Err(err) = ensure_blob_size_within_limit(size) {
+                    let _ = tokio::fs::remove_file(&verified_dest).await;
+                    return Err(err);
+                }
+            }
+            Ok(BlobStatus::Partial { size }) => {
+                if let Some(sz) = size {
+                    if let Err(err) = ensure_blob_size_within_limit(sz) {
+                        let _ = tokio::fs::remove_file(&verified_dest).await;
+                        return Err(err);
+                    }
+                }
+                let _ = tokio::fs::remove_file(&verified_dest).await;
+                return Err(anyhow!("Téléchargement incomplet."));
+            }
+            Ok(BlobStatus::NotFound) => {
+                return Err(anyhow!("Fichier introuvable après téléchargement."));
+            }
+            Err(e) => {
+                tracing::warn!("Impossible de vérifier la taille du fichier: {e}");
+                return Err(anyhow!("Impossible de vérifier le fichier audio."));
+            }
+        }
+
+        // Le fichier ne prend son nom définitif qu'une fois son contenu vérifié.
+        let tmp_path =
+            canonical_cache.join(format!(".{track_id}.{}.tmp", Uuid::new_v4().simple()));
+        if let Err(e) = self.store.blobs().export(hash, &tmp_path).await {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            tracing::error!("Export iroh-blobs vers disque échoué: {e}");
+            return Err(anyhow!("Impossible d'enregistrer le fichier audio."));
+        }
+
+        let ext = sanitize_audio_ext(file_ext.unwrap_or_default())?;
+        let checked_path = tmp_path.clone();
+        // Un échec du thread (panique du décodeur) vaut refus.
+        let verdict = tokio::task::spawn_blocking(move || verify_audio_content(&checked_path, ext))
+            .await
+            .unwrap_or_else(|e| Err(anyhow!("Analyse interrompue : {e}")));
+        if let Err(err) = verdict {
+            tracing::warn!("Fichier reçu refusé ({hash_str}): {err:#}");
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            self.reject(hash);
+            return Err(anyhow!(NOT_AUDIO_ERROR));
+        }
+
+        if let Err(e) = tokio::fs::rename(&tmp_path, &verified_dest).await {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            tracing::error!("Renommage du fichier audio échoué: {e}");
+            return Err(anyhow!("Impossible d'enregistrer le fichier audio."));
+        }
+
+        Ok(verified_dest)
+    }
+
+    /// Télécharge une pochette via `iroh-blobs` et l'enregistre dans le dossier confiné
+    /// `covers_dir` uniquement après validation stricte de `cover_ext`, de la taille (<= 5 Mo)
+    /// et des *magic bytes* réels (qui doivent correspondre à `cover_ext`).
+    pub async fn download_cover_blob(
+        &self,
+        hash_str: &str,
+        providers: Vec<EndpointId>,
+        covers_dir: &Path,
+        track_id: Uuid,
+        cover_ext: Option<&str>,
+    ) -> Result<PathBuf> {
+        let expected_ext = cover_ext
+            .ok_or_else(|| anyhow!("Extension d'image manquante."))
+            .and_then(sanitize_cover_ext)?;
+        let hash = Hash::from_str(hash_str).map_err(|e| {
+            tracing::warn!("Hash BLAKE3 pochette invalide ({hash_str}): {e}");
+            anyhow!("Identifiant d'image invalide.")
+        })?;
+
+        tokio::fs::create_dir_all(covers_dir).await?;
+        let canonical_covers = tokio::fs::canonicalize(covers_dir).await?;
+        let verified_dest =
+            build_safe_cover_path(&canonical_covers, track_id, Some(expected_ext))?;
+        if verified_dest.parent() != Some(canonical_covers.as_path()) {
+            return Err(anyhow!("Chemin d'image hors du dossier cache."));
+        }
+        self.keep(hash)?;
+
+        let downloader = self.store.downloader(&self.endpoint);
+        let mut progress = downloader
+            .download(hash, providers)
+            .stream()
+            .await
+            .map_err(|e| {
+                tracing::debug!("Téléchargement pochette iroh-blobs échoué: {e}");
+                anyhow!("Impossible de télécharger l'image.")
+            })?;
+
+        let max_bytes = MAX_COVER_SIZE_BYTES as u64;
+        while let Some(item) = next_progress(&mut progress).await? {
+            match item {
+                DownloadProgressItem::Progress(bytes) => {
+                    if bytes > max_bytes {
+                        drop(progress);
+                        return Err(anyhow!("Image trop volumineuse."));
+                    }
+                }
+                DownloadProgressItem::Error(e) => {
+                    tracing::debug!("Téléchargement pochette iroh-blobs échoué: {e}");
+                    return Err(anyhow!("Impossible de télécharger l'image."));
+                }
+                DownloadProgressItem::DownloadError => {
+                    return Err(anyhow!("Téléchargement d'image interrompu."));
+                }
+                _ => {}
+            }
+        }
+
+        match self.store.blobs().status(hash).await {
+            Ok(BlobStatus::Complete { size }) => {
+                if size == 0 || size > max_bytes {
+                    return Err(anyhow!("Taille d'image invalide."));
+                }
+            }
+            Ok(BlobStatus::Partial { .. }) | Ok(BlobStatus::NotFound) => {
+                return Err(anyhow!("Téléchargement d'image incomplet."));
+            }
+            Err(e) => {
+                tracing::debug!("Impossible de vérifier la taille de l'image: {e}");
+                return Err(anyhow!("Impossible de vérifier l'image."));
+            }
+        }
+
+        let tmp_path =
+            canonical_covers.join(format!(".{track_id}.{}.tmp", Uuid::new_v4().simple()));
+        if let Err(e) = self.store.blobs().export(hash, &tmp_path).await {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            tracing::debug!("Export pochette iroh-blobs échoué: {e}");
+            return Err(anyhow!("Impossible d'enregistrer l'image."));
+        }
+
+        let bytes = match tokio::fs::read(&tmp_path).await {
+            Ok(b) => b,
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&tmp_path).await;
+                return Err(e.into());
+            }
+        };
+
+        let Some(detected) = detect_cover_format(&bytes) else {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return Err(anyhow!("Signature d'image rejetée."));
+        };
+
+        if detected.ext() != expected_ext {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return Err(anyhow!("Type d'image réel incohérent avec l'extension déclarée."));
+        }
+
+        if let Err(e) = tokio::fs::rename(&tmp_path, &verified_dest).await {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return Err(e.into());
+        }
+
+        let canonical_dest = tokio::fs::canonicalize(&verified_dest).await?;
+        if !canonical_dest.is_file() || !canonical_dest.starts_with(&canonical_covers) {
+            let _ = tokio::fs::remove_file(&verified_dest).await;
+            return Err(anyhow!("Chemin d'image hors du dossier confiné."));
+        }
+
+        Ok(canonical_dest)
+    }
 }
 
 /// Gestionnaire P2P Iroh (`iroh` + `iroh-gossip` + `iroh-blobs`).
@@ -200,6 +570,11 @@ impl P2pManager {
         self.session.as_ref().map(|s| s.topic_id)
     }
 
+    /// Identifiant public du salon (celui du ticket).
+    pub fn room_id(&self) -> Option<TopicId> {
+        self.session.as_ref().map(|s| s.room_id)
+    }
+
     pub fn gossip_clone(&self) -> Option<Gossip> {
         self.session.as_ref().map(|s| s.gossip.clone())
     }
@@ -218,119 +593,156 @@ impl P2pManager {
         }
     }
 
-    /// Démarre un nœud Iroh en tant qu'hôte, crée un topic Gossip et retourne le ticket de salon.
+    /// Démarre un nœud Iroh en tant qu'hôte et retourne le ticket de salon.
+    ///
+    /// Le ticket contient un identifiant public de salon, jamais le topic Gossip réel : celui-ci
+    /// n'est remis qu'aux invités admis par la [`JoinGate`].
     pub async fn start_host(
         &mut self,
-        room_name: &str,
         secret_key: SecretKey,
         privacy_relay_only: bool,
-        is_public: bool,
-        requires_password: bool,
+        options: HostOptions,
         sessions_root_dir: &Path,
     ) -> Result<(EndpointId, TopicId, String, GossipReceiver)> {
         self.shutdown().await;
         self.status = P2pStatus::Connecting;
-
-        let endpoint = bind_iroh_endpoint(secret_key, privacy_relay_only).await?;
-        let relay_url = endpoint
-            .addr()
-            .relay_urls()
-            .next()
-            .map(|u| u.to_string());
-
-        tokio::fs::create_dir_all(sessions_root_dir)
-            .await
-            .map_err(|e| {
-                tracing::error!(
-                    "Impossible de créer le dossier de sessions {}: {e}",
-                    sessions_root_dir.display()
-                );
-                anyhow!("Impossible d'ouvrir le stockage local.")
-            })?;
-        let store_dir = sessions_root_dir.join(format!("session-{}", Uuid::new_v4()));
-        let store = FsStore::load(&store_dir).await.map_err(|e| {
-            tracing::error!("Initialisation iroh-blobs FsStore échouée: {e}");
-            anyhow!("Impossible d'ouvrir le stockage local.")
-        })?;
-
-        let gossip = Gossip::builder().spawn(endpoint.clone());
-        let blobs = BlobsProtocol::new(&store, None);
-
-        let router = Router::builder(endpoint.clone())
-            .accept(iroh_gossip::ALPN, gossip.clone())
-            .accept(iroh_blobs::ALPN, blobs)
-            .spawn();
-
-        let mut topic_bytes = [0u8; 32];
-        topic_bytes[..16].copy_from_slice(Uuid::new_v4().as_bytes());
-        topic_bytes[16..].copy_from_slice(Uuid::new_v4().as_bytes());
-        let topic_id = TopicId::from_bytes(topic_bytes);
-
-        let topic = match gossip.subscribe(topic_id, vec![]).await {
-            Ok(t) => t,
-            Err(e) => {
-                let _ = router.shutdown().await;
-                drop(store);
-                let _ = tokio::fs::remove_dir_all(&store_dir).await;
-                tracing::error!("Souscription iroh-gossip hôte échouée: {e}");
-                return Err(anyhow!("Impossible de rejoindre les échanges du salon."));
+        let result = match bind_iroh_endpoint(secret_key, privacy_relay_only).await {
+            Ok(endpoint) => {
+                self.host_on(endpoint, privacy_relay_only, options, sessions_root_dir)
+                    .await
             }
+            Err(err) => Err(err),
         };
-        let (gossip_sender, gossip_receiver) = topic.split();
+        if result.is_err() {
+            self.status = P2pStatus::Disconnected;
+        }
+        result
+    }
 
+    async fn host_on(
+        &mut self,
+        endpoint: Endpoint,
+        privacy_relay_only: bool,
+        options: HostOptions,
+        sessions_root_dir: &Path,
+    ) -> Result<(EndpointId, TopicId, String, GossipReceiver)> {
         let host_id = endpoint.id();
-        // Le ticket ne contient JAMAIS d'adresse IP directe.
+        let relay_url = endpoint.addr().relay_urls().next().map(|u| u.to_string());
+        let room_id = options.room_id.unwrap_or_else(random_topic_id);
+        let topic_id = random_topic_id();
+        // Le ticket ne contient JAMAIS d'adresse IP directe ni le topic réel.
         let ticket = RoomTicket::with_options(
-            topic_id,
+            room_id,
             host_id,
-            room_name.to_string(),
-            is_public,
-            requires_password,
+            options.room_name,
+            options.is_public,
+            options.password_hash.is_some(),
             relay_url,
         )
         .encode()?;
 
+        let gate = JoinGate::new(topic_id, options.password_hash, options.snapshot);
+        let receiver = self
+            .open_session(
+                endpoint,
+                SessionIds {
+                    topic_id,
+                    room_id,
+                    host_id,
+                },
+                privacy_relay_only,
+                Some(gate),
+                sessions_root_dir,
+            )
+            .await?;
         self.status = if privacy_relay_only {
             P2pStatus::ConnectedRelay
         } else {
             P2pStatus::ConnectedDirect
         };
-
-        self.session = Some(P2pSession {
-            endpoint,
-            router,
-            gossip,
-            store,
-            store_dir,
-            gossip_sender,
-            topic_id,
-            host_endpoint_id: host_id,
-            privacy_relay_only,
-            clock: Arc::new(Mutex::new(MonotonicClockSync::new())),
-            peer_rtts_ms: Arc::new(Mutex::new(HashMap::new())),
-            tasks: Vec::new(),
-        });
-
-        Ok((host_id, topic_id, ticket, gossip_receiver))
+        Ok((host_id, room_id, ticket, receiver))
     }
 
-    /// Rejoint un salon existant à partir d'un ticket `vinyl1:...`.
+    /// Rejoint un salon à partir d'un ticket `vinyl1:...` : l'hôte vérifie le mot de passe
+    /// avant de remettre le topic du salon et son état complet.
     pub async fn join_with_ticket(
         &mut self,
         raw_ticket: &str,
         secret_key: SecretKey,
         privacy_relay_only: bool,
+        password: Option<String>,
         sessions_root_dir: &Path,
-    ) -> Result<(EndpointId, RoomTicket, GossipReceiver)> {
+    ) -> Result<JoinedRoom> {
         self.shutdown().await;
-        self.status = P2pStatus::Connecting;
-
         let ticket = RoomTicket::decode(raw_ticket)?;
+        self.status = P2pStatus::Connecting;
+        let result = match bind_iroh_endpoint(secret_key, privacy_relay_only).await {
+            Ok(endpoint) => {
+                self.join_on(
+                    endpoint,
+                    ticket,
+                    privacy_relay_only,
+                    password,
+                    sessions_root_dir,
+                )
+                .await
+            }
+            Err(err) => Err(err),
+        };
+        if result.is_err() {
+            self.status = P2pStatus::Disconnected;
+        }
+        result
+    }
+
+    async fn join_on(
+        &mut self,
+        endpoint: Endpoint,
+        ticket: RoomTicket,
+        privacy_relay_only: bool,
+        password: Option<String>,
+        sessions_root_dir: &Path,
+    ) -> Result<JoinedRoom> {
         let host_id = ticket.host_endpoint_id()?;
-        let topic_id = ticket.topic_id();
+        let local_id = endpoint.id();
+        let (topic_id, state) = match request_join(&endpoint, host_id, password).await {
+            Ok(admitted) => admitted,
+            Err(err) => {
+                endpoint.close().await;
+                return Err(err);
+            }
+        };
+        let receiver = self
+            .open_session(
+                endpoint,
+                SessionIds {
+                    topic_id,
+                    room_id: ticket.topic_id(),
+                    host_id,
+                },
+                privacy_relay_only,
+                None,
+                sessions_root_dir,
+            )
+            .await?;
+        self.status = P2pStatus::ConnectedRelay;
+        Ok(JoinedRoom {
+            local_id,
+            ticket,
+            state,
+            receiver,
+        })
+    }
 
-        let endpoint = bind_iroh_endpoint(secret_key, privacy_relay_only).await?;
-
+    /// Ouvre le stockage, les protocoles et l'abonnement Gossip d'une session (hôte ou invité).
+    async fn open_session(
+        &mut self,
+        endpoint: Endpoint,
+        ids: SessionIds,
+        privacy_relay_only: bool,
+        gate: Option<JoinGate>,
+        sessions_root_dir: &Path,
+    ) -> Result<GossipReceiver> {
         tokio::fs::create_dir_all(sessions_root_dir)
             .await
             .map_err(|e| {
@@ -341,49 +753,60 @@ impl P2pManager {
                 anyhow!("Impossible d'ouvrir le stockage local.")
             })?;
         let store_dir = sessions_root_dir.join(format!("session-{}", Uuid::new_v4()));
-        let store = FsStore::load(&store_dir).await.map_err(|e| {
+        let ledger = SharedLedger::default();
+        let store = open_session_store(&store_dir, ledger.clone()).await.map_err(|e| {
             tracing::error!("Initialisation iroh-blobs FsStore échouée: {e}");
             anyhow!("Impossible d'ouvrir le stockage local.")
         })?;
 
-        let gossip = Gossip::builder().spawn(endpoint.clone());
+        // La limite par défaut (4 Ko) ne laissait passer l'état du salon que jusqu'à ~5 morceaux.
+        let gossip = Gossip::builder()
+            .max_message_size(MAX_GOSSIP_PAYLOAD_BYTES)
+            .spawn(endpoint.clone());
         let blobs = BlobsProtocol::new(&store, None);
 
-        let router = Router::builder(endpoint.clone())
+        let mut router = Router::builder(endpoint.clone())
             .accept(iroh_gossip::ALPN, gossip.clone())
-            .accept(iroh_blobs::ALPN, blobs)
-            .spawn();
+            .accept(iroh_blobs::ALPN, blobs);
+        if let Some(gate) = gate {
+            router = router.accept(JOIN_ALPN, gate);
+        }
+        let router = router.spawn();
 
-        let topic = match gossip.subscribe(topic_id, vec![host_id]).await {
+        let bootstrap = if ids.host_id == endpoint.id() {
+            vec![]
+        } else {
+            vec![ids.host_id]
+        };
+        let topic = match gossip.subscribe(ids.topic_id, bootstrap).await {
             Ok(t) => t,
             Err(e) => {
                 let _ = router.shutdown().await;
                 drop(store);
                 let _ = tokio::fs::remove_dir_all(&store_dir).await;
-                tracing::error!("Souscription iroh-gossip invité échouée: {e}");
+                tracing::error!("Souscription iroh-gossip échouée: {e}");
                 return Err(anyhow!("Impossible de rejoindre les échanges du salon."));
             }
         };
         let (gossip_sender, gossip_receiver) = topic.split();
 
-        let local_id = endpoint.id();
-        self.status = P2pStatus::ConnectedRelay;
         self.session = Some(P2pSession {
             endpoint,
             router,
             gossip,
             store,
+            ledger,
             store_dir,
             gossip_sender,
-            topic_id,
-            host_endpoint_id: host_id,
+            topic_id: ids.topic_id,
+            room_id: ids.room_id,
+            host_endpoint_id: ids.host_id,
             privacy_relay_only,
             clock: Arc::new(Mutex::new(MonotonicClockSync::new())),
             peer_rtts_ms: Arc::new(Mutex::new(HashMap::new())),
             tasks: Vec::new(),
         });
-
-        Ok((local_id, ticket, gossip_receiver))
+        Ok(gossip_receiver)
     }
 
     /// Souscrit au topic global d'annuaire public sur la session active (pour diffuser l'annonce hôte).
@@ -420,235 +843,14 @@ impl P2pManager {
         self.session.as_ref().map(|s| s.gossip_sender.clone())
     }
 
-    /// Ingère un fichier local dans `iroh-blobs` sans recompression (transfert bit-exact).
-    pub async fn share_file(&self, path: &Path) -> Result<String> {
-        let sess = self
-            .session
-            .as_ref()
-            .ok_or_else(|| anyhow!("Aucune session active."))?;
-        let abs = std::fs::canonicalize(path)
-            .with_context(|| format!("Chemin canonique introuvable pour {}", path.display()))?;
-        let tag = sess
-            .store
-            .blobs()
-            .add_path(&abs)
-            .await
-            .map_err(|e| anyhow!("Ajout iroh-blobs échoué: {e}"))?;
-        Ok(tag.hash.to_string())
-    }
-
-    /// Télécharge un blob bit-exact depuis les pairs fournisseurs et l'exporte dans `cache_dir`
-    /// après validation stricte de `file_ext` et confinement dans le dossier de cache.
-    pub async fn download_blob_to_file(
-        &self,
-        hash_str: &str,
-        providers: Vec<EndpointId>,
-        cache_dir: &Path,
-        track_id: Uuid,
-        file_ext: Option<&str>,
-    ) -> Result<PathBuf> {
-        let sess = self
-            .session
-            .as_ref()
-            .ok_or_else(|| anyhow!("Aucune session active."))?;
-        let hash = Hash::from_str(hash_str).map_err(|e| {
-            tracing::warn!("Hash BLAKE3 invalide ({hash_str}): {e}");
-            anyhow!("Identifiant de fichier invalide.")
-        })?;
-
-        let dest_path = build_safe_cache_track_path(cache_dir, track_id, file_ext)?;
-
-        tokio::fs::create_dir_all(cache_dir).await?;
-        let canonical_cache = tokio::fs::canonicalize(cache_dir).await?;
-        let file_name = dest_path
-            .file_name()
-            .ok_or_else(|| anyhow!("Nom de fichier de cache invalide."))?;
-        let verified_dest = canonical_cache.join(file_name);
-        if verified_dest.parent() != Some(canonical_cache.as_path()) {
-            return Err(anyhow!("Chemin de destination hors du dossier cache."));
-        }
-
-        let downloader = sess.store.downloader(&sess.endpoint);
-        let mut progress = downloader
-            .download(hash, providers)
-            .stream()
-            .await
-            .map_err(|e| {
-                tracing::warn!("Téléchargement iroh-blobs échoué: {e}");
-                anyhow!("Impossible de télécharger le fichier audio.")
-            })?;
-
-        while let Some(item) = progress.next().await {
-            match item {
-                DownloadProgressItem::Progress(bytes) => {
-                    if let Err(err) = ensure_blob_size_within_limit(bytes) {
-                        drop(progress);
-                        let _ = tokio::fs::remove_file(&verified_dest).await;
-                        return Err(err);
-                    }
-                }
-                DownloadProgressItem::Error(e) => {
-                    let _ = tokio::fs::remove_file(&verified_dest).await;
-                    tracing::warn!("Téléchargement iroh-blobs échoué: {e}");
-                    return Err(anyhow!("Impossible de télécharger le fichier audio."));
-                }
-                DownloadProgressItem::DownloadError => {
-                    let _ = tokio::fs::remove_file(&verified_dest).await;
-                    return Err(anyhow!("Téléchargement interrompu."));
-                }
-                _ => {}
-            }
-        }
-
-        // Vérification stricte de la taille du blob complet avant tout export sur disque.
-        match sess.store.blobs().status(hash).await {
-            Ok(BlobStatus::Complete { size }) => {
-                if let Err(err) = ensure_blob_size_within_limit(size) {
-                    let _ = tokio::fs::remove_file(&verified_dest).await;
-                    return Err(err);
-                }
-            }
-            Ok(BlobStatus::Partial { size }) => {
-                if let Some(sz) = size {
-                    if let Err(err) = ensure_blob_size_within_limit(sz) {
-                        let _ = tokio::fs::remove_file(&verified_dest).await;
-                        return Err(err);
-                    }
-                }
-                let _ = tokio::fs::remove_file(&verified_dest).await;
-                return Err(anyhow!("Téléchargement incomplet."));
-            }
-            Ok(BlobStatus::NotFound) => {
-                return Err(anyhow!("Fichier introuvable après téléchargement."));
-            }
-            Err(e) => {
-                tracing::warn!("Impossible de vérifier la taille du fichier: {e}");
-                return Err(anyhow!("Impossible de vérifier le fichier audio."));
-            }
-        }
-
-        if let Err(e) = sess.store.blobs().export(hash, &verified_dest).await {
-            let _ = tokio::fs::remove_file(&verified_dest).await;
-            tracing::error!("Export iroh-blobs vers disque échoué: {e}");
-            return Err(anyhow!("Impossible d'enregistrer le fichier audio."));
-        }
-
-        Ok(verified_dest)
-    }
-
-    /// Télécharge une pochette via `iroh-blobs` et l'enregistre dans le dossier confiné
-    /// `covers_dir` uniquement après validation stricte de `cover_ext`, de la taille (<= 5 Mo)
-    /// et des *magic bytes* réels (qui doivent correspondre à `cover_ext`).
-    pub async fn download_cover_blob(
-        &self,
-        hash_str: &str,
-        providers: Vec<EndpointId>,
-        covers_dir: &Path,
-        track_id: Uuid,
-        cover_ext: Option<&str>,
-    ) -> Result<PathBuf> {
-        let sess = self
-            .session
-            .as_ref()
-            .ok_or_else(|| anyhow!("Aucune session active."))?;
-        let expected_ext = cover_ext
-            .ok_or_else(|| anyhow!("Extension d'image manquante."))
-            .and_then(sanitize_cover_ext)?;
-        let hash = Hash::from_str(hash_str).map_err(|e| {
-            tracing::warn!("Hash BLAKE3 pochette invalide ({hash_str}): {e}");
-            anyhow!("Identifiant d'image invalide.")
-        })?;
-
-        tokio::fs::create_dir_all(covers_dir).await?;
-        let canonical_covers = tokio::fs::canonicalize(covers_dir).await?;
-        let verified_dest =
-            build_safe_cover_path(&canonical_covers, track_id, Some(expected_ext))?;
-        if verified_dest.parent() != Some(canonical_covers.as_path()) {
-            return Err(anyhow!("Chemin d'image hors du dossier cache."));
-        }
-
-        let downloader = sess.store.downloader(&sess.endpoint);
-        let mut progress = downloader
-            .download(hash, providers)
-            .stream()
-            .await
-            .map_err(|e| {
-                tracing::debug!("Téléchargement pochette iroh-blobs échoué: {e}");
-                anyhow!("Impossible de télécharger l'image.")
-            })?;
-
-        let max_bytes = MAX_COVER_SIZE_BYTES as u64;
-        while let Some(item) = progress.next().await {
-            match item {
-                DownloadProgressItem::Progress(bytes) => {
-                    if bytes > max_bytes {
-                        drop(progress);
-                        return Err(anyhow!("Image trop volumineuse."));
-                    }
-                }
-                DownloadProgressItem::Error(e) => {
-                    tracing::debug!("Téléchargement pochette iroh-blobs échoué: {e}");
-                    return Err(anyhow!("Impossible de télécharger l'image."));
-                }
-                DownloadProgressItem::DownloadError => {
-                    return Err(anyhow!("Téléchargement d'image interrompu."));
-                }
-                _ => {}
-            }
-        }
-
-        match sess.store.blobs().status(hash).await {
-            Ok(BlobStatus::Complete { size }) => {
-                if size == 0 || size > max_bytes {
-                    return Err(anyhow!("Taille d'image invalide."));
-                }
-            }
-            Ok(BlobStatus::Partial { .. }) | Ok(BlobStatus::NotFound) => {
-                return Err(anyhow!("Téléchargement d'image incomplet."));
-            }
-            Err(e) => {
-                tracing::debug!("Impossible de vérifier la taille de l'image: {e}");
-                return Err(anyhow!("Impossible de vérifier l'image."));
-            }
-        }
-
-        let tmp_path = canonical_covers.join(format!(".{track_id}.{}.tmp", Uuid::new_v4().simple()));
-        if let Err(e) = sess.store.blobs().export(hash, &tmp_path).await {
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            tracing::debug!("Export pochette iroh-blobs échoué: {e}");
-            return Err(anyhow!("Impossible d'enregistrer l'image."));
-        }
-
-        let bytes = match tokio::fs::read(&tmp_path).await {
-            Ok(b) => b,
-            Err(e) => {
-                let _ = tokio::fs::remove_file(&tmp_path).await;
-                return Err(e.into());
-            }
-        };
-
-        let Some(detected) = detect_cover_format(&bytes) else {
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Err(anyhow!("Signature d'image rejetée."));
-        };
-
-        if detected.ext() != expected_ext {
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Err(anyhow!("Type d'image réel incohérent avec l'extension déclarée."));
-        }
-
-        if let Err(e) = tokio::fs::rename(&tmp_path, &verified_dest).await {
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Err(e.into());
-        }
-
-        let canonical_dest = tokio::fs::canonicalize(&verified_dest).await?;
-        if !canonical_dest.is_file() || !canonical_dest.starts_with(&canonical_covers) {
-            let _ = tokio::fs::remove_file(&verified_dest).await;
-            return Err(anyhow!("Chemin d'image hors du dossier confiné."));
-        }
-
-        Ok(canonical_dest)
+    /// Accès aux transferts de fichiers, utilisable **sans** garder le verrou `P2pManager` :
+    /// un téléchargement peut durer des minutes et ne doit bloquer ni le chat ni la synchro.
+    pub fn transfers(&self) -> Option<BlobTransfers> {
+        self.session.as_ref().map(|s| BlobTransfers {
+            store: s.store.clone(),
+            endpoint: s.endpoint.clone(),
+            ledger: s.ledger.clone(),
+        })
     }
 
     /// Ferme proprement le routeur Iroh, les tâches de fond et le store temporaire.
@@ -732,3 +934,7 @@ mod tests {
         assert_eq!(err.to_string(), "Fichier trop volumineux.");
     }
 }
+
+#[cfg(test)]
+#[path = "p2p_network_tests.rs"]
+mod network_tests;

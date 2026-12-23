@@ -1,13 +1,17 @@
 import { useEffect, useRef } from "react";
+import { AsciiVinyl } from "./AsciiVinyl";
 import {
   Disc3,
+  Download,
   FolderPlus,
   Pause,
   Play,
   SkipForward,
   Volume2,
   VolumeX,
-} from "lucide-react";
+} from "./icons";
+import { errorText, t, tExact } from "../lib/i18n";
+import { saveTrack } from "../lib/saveTrack";
 import { useTrackCover } from "../lib/useTrackCover";
 import {
   apiAddLocalFile,
@@ -15,8 +19,10 @@ import {
   apiSeekTrack,
   apiSetVolume,
   apiTogglePlayPause,
+  apiUpdateUserSettings,
   openAudioFileDialog,
 } from "../lib/tauri";
+import { useIsRetro } from "../lib/theme";
 import { useRoomStore } from "../store/useRoomStore";
 import {
   formatDuration,
@@ -24,15 +30,23 @@ import {
   isTrackLossless,
 } from "../types/room";
 
+/** Traits de la barre rétro : assez pour la remplir, l'excédent est masqué. */
+const BAR_DONE = "=".repeat(120);
+const BAR_LEFT = "-".repeat(120);
+
 export function VinylStage() {
+  const retro = useIsRetro();
   const room = useRoomStore((s) => s.room);
   const volume = useRoomStore((s) => s.volume);
   const setVolume = useRoomStore((s) => s.setVolume);
+  const savedVolume = useRoomStore((s) => s.settings.volume_percent / 100);
   const showToast = useRoomStore((s) => s.showToast);
+  const plainMode = useRoomStore((s) => s.settings.plain_mode);
 
   const fillRef = useRef<HTMLDivElement | null>(null);
   const elapsedRef = useRef<HTMLSpanElement | null>(null);
   const scrubberRef = useRef<HTMLInputElement | null>(null);
+  const volumeRef = useRef<HTMLInputElement | null>(null);
 
   const playback = room?.playback;
   const track = playback?.current_track ?? null;
@@ -63,6 +77,18 @@ export function VinylStage() {
       return;
     }
 
+    // Mode sobre et thème rétro : une mise à jour à chaque seconde affichée, au lieu d'une par image.
+    if (plainMode || retro) {
+      let timer = 0;
+      const tickSecond = () => {
+        const posMs = positionAnchorMs + performance.now() - positionSyncedAt;
+        syncDom(posMs);
+        timer = window.setTimeout(tickSecond, 1000 - (posMs % 1000));
+      };
+      tickSecond();
+      return () => window.clearTimeout(timer);
+    }
+
     let rafId = 0;
     const tick = () => {
       const elapsed = performance.now() - positionSyncedAt;
@@ -71,7 +97,14 @@ export function VinylStage() {
     };
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isPlaying, durationMs, playback?.position_ms, track?.id]);
+  }, [
+    isPlaying,
+    durationMs,
+    playback?.position_ms,
+    track?.id,
+    plainMode,
+    retro,
+  ]);
 
   const peerCount = room ? Object.keys(room.peers).length : 0;
   const skipRequired = peerCount > 0 ? Math.floor(peerCount / 2) + 1 : 1;
@@ -89,10 +122,28 @@ export function VinylStage() {
         await apiAddLocalFile(path);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(msg, "error");
+      showToast(errorText(err), "error");
     }
   };
+
+  // Retient le volume une fois le curseur relâché : l'événement natif `change`, alors que
+  // le `onChange` de React se déclenche à chaque cran.
+  useEffect(() => {
+    const slider = volumeRef.current;
+    if (!slider) return;
+    const saveVolume = () => {
+      const volume_percent = Math.round(Number(slider.value) * 100);
+      if (volume_percent === 0) return;
+      const store = useRoomStore.getState();
+      const next = { ...store.settings, volume_percent };
+      store.setSettings(next);
+      void apiUpdateUserSettings(next).catch((err) =>
+        store.showToast(errorText(err), "error"),
+      );
+    };
+    slider.addEventListener("change", saveVolume);
+    return () => slider.removeEventListener("change", saveVolume);
+  }, []);
 
   const handleVolumeChange = (nextVol: number) => {
     setVolume(nextVol);
@@ -105,9 +156,9 @@ export function VinylStage() {
   };
 
   return (
-    <section className="relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-[#0B0C10] px-8 py-7">
+    <section className="relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-ground px-8 py-7">
       {/* Ambiance dynamique subtile derrière le vinyle */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+      <div className="decor pointer-events-none absolute inset-0 overflow-hidden">
         {safeCoverUrl ? (
           <img
             src={safeCoverUrl}
@@ -125,70 +176,83 @@ export function VinylStage() {
       <div className="relative z-10 flex w-full max-w-xl items-center justify-between">
         <span className="font-mono text-[11px] uppercase tracking-widest text-zinc-500">
           {isBuffering
-            ? "Synchronisation…"
+            ? t("Synchronisation…")
             : isPlaying
-              ? "Lecture synchronisée"
+              ? t("Lecture synchronisée")
               : track
-                ? "En pause"
-                : "Platine en attente"}
+                ? t("En pause")
+                : t("Platine en attente")}
         </span>
 
         <button
           type="button"
           onClick={() => void handleOpenFiles()}
-          className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#12141A]/80 px-3 py-1.5 text-xs text-zinc-300 backdrop-blur-md transition hover:border-white/[0.16] hover:text-white"
+          className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-panel/80 px-3 py-1.5 text-xs text-zinc-300 backdrop-blur-md transition hover:border-white/[0.16] hover:text-white"
         >
           <FolderPlus className="h-3.5 w-3.5 text-indigo-400" />
-          <span>Ajouter un fichier</span>
+          <span>{t("Ajouter un fichier")}</span>
         </button>
       </div>
 
       {/* Centre : Disque Vinyle réaliste */}
       <div className="relative z-10 my-auto flex flex-col items-center">
-        <div className="relative flex h-64 w-64 items-center justify-center sm:h-72 sm:w-72">
-          {/* Ombre portée douce */}
-          <div className="absolute inset-2 rounded-full bg-black/70 blur-2xl" />
+        {retro ? (
+          <AsciiVinyl
+            playing={isPlaying}
+            still={plainMode}
+            coverUrl={safeCoverUrl}
+          />
+        ) : (
+          <div className="relative flex h-64 w-64 items-center justify-center sm:h-72 sm:w-72">
+            {/* Ombre portée douce */}
+            <div className="decor absolute inset-2 rounded-full bg-black/70 blur-2xl" />
 
-          {/* Disque rotatif */}
-          <div
-            className="vinyl-disc relative flex h-full w-full items-center justify-center rounded-full border border-white/[0.08] shadow-2xl"
-            style={{
-              animationPlayState: isPlaying ? "running" : "paused",
-            }}
-          >
-            {/* Sillons concentriques subtils */}
-            <div className="vinyl-grooves absolute inset-1.5 rounded-full" />
+            {/* Disque rotatif */}
+            <div
+              className="vinyl-disc relative flex h-full w-full items-center justify-center rounded-full border border-white/[0.08] shadow-2xl"
+              style={{
+                animationPlayState: isPlaying ? "running" : "paused",
+              }}
+            >
+              {/* Sillons concentriques subtils */}
+              <div className="vinyl-grooves absolute inset-1.5 rounded-full" />
 
-            {/* Reflet lumineux spéculaire */}
-            <div className="vinyl-sheen pointer-events-none absolute inset-0 rounded-full" />
+              {/* Reflet lumineux spéculaire */}
+              <div className="vinyl-sheen pointer-events-none absolute inset-0 rounded-full" />
 
-            {/* Macaron central (pochette du morceau) */}
-            <div className="relative z-10 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 border-[#0B0C10] bg-[#171A22] shadow-inner sm:h-28 sm:w-28">
-              {safeCoverUrl ? (
-                <img
-                  src={safeCoverUrl}
-                  alt={track?.title ?? ""}
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <Disc3 className="h-10 w-10 text-zinc-600" />
-              )}
-              {/* Axe central (spindle) */}
-              <div className="absolute h-3.5 w-3.5 rounded-full border border-white/20 bg-[#0B0C10] shadow" />
+              {/* Macaron central (pochette du morceau) */}
+              <div className="relative z-10 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 border-ground bg-raised shadow-inner sm:h-28 sm:w-28">
+                {safeCoverUrl ? (
+                  <img
+                    src={safeCoverUrl}
+                    alt={track?.title ?? ""}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <Disc3 className="h-10 w-10 text-zinc-600" />
+                )}
+                {/* Axe central (spindle) */}
+                <div className="absolute h-3.5 w-3.5 rounded-full border border-white/20 bg-ground shadow" />
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* Métadonnées du morceau */}
         <div className="mt-6 flex max-w-lg flex-col items-center text-center">
           <h2 className="line-clamp-1 text-xl font-semibold tracking-tight text-white">
-            {track ? track.title : "Aucun morceau en lecture"}
+            {track ? track.title : t("Aucun morceau en lecture")}
           </h2>
           <p className="mt-1 line-clamp-1 text-sm text-zinc-400">
             {track
-              ? `${track.artist} · ajouté par ${track.added_by_name}`
-              : "Glissez un fichier FLAC/WAV/MP3 ou tapez !play <titre> dans le chat"}
+              ? t("{artist} · ajouté par {name}", {
+                  artist: tExact(track.artist),
+                  name: track.added_by_name,
+                })
+              : t(
+                  "Glissez un fichier FLAC/WAV/MP3 ou tapez !play <titre> dans le chat",
+                )}
           </p>
 
           {badge && (
@@ -202,6 +266,17 @@ export function VinylStage() {
               >
                 {badge}
               </span>
+              {track && (
+                <button
+                  type="button"
+                  onClick={() => void saveTrack(track)}
+                  title={t("Enregistrer ce morceau sur cet ordinateur")}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-zinc-300 transition hover:border-white/[0.2] hover:text-white"
+                >
+                  <Download decor className="h-3 w-3" />
+                  <span>{t("Enregistrer")}</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -212,17 +287,26 @@ export function VinylStage() {
         {/* Barre de progression fluide (DOM refs, 0 re-render/ms) */}
         <div className="space-y-1.5">
           <div className="relative flex h-4 items-center">
-            <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
-              <div
-                ref={fillRef}
-                className="h-full rounded-full bg-indigo-400 transition-[background-color]"
-                style={{ width: "0%" }}
-              />
-            </div>
+            {retro ? (
+              <div aria-hidden="true" className="ascii-bar">
+                <div ref={fillRef} className="ascii-bar-done">
+                  {BAR_DONE}
+                </div>
+                <div className="ascii-bar-left">{BAR_LEFT}</div>
+              </div>
+            ) : (
+              <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                <div
+                  ref={fillRef}
+                  className="h-full rounded-full bg-indigo-400 transition-[background-color]"
+                  style={{ width: "0%" }}
+                />
+              </div>
+            )}
             <input
               ref={scrubberRef}
               type="range"
-              aria-label="Position de lecture"
+              aria-label={t("Position de lecture")}
               min={0}
               max={Math.max(1, durationMs)}
               defaultValue={0}
@@ -243,9 +327,11 @@ export function VinylStage() {
           <div className="flex w-36 items-center gap-2">
             <button
               type="button"
-              onClick={() => handleVolumeChange(volume > 0 ? 0 : 0.85)}
+              onClick={() => handleVolumeChange(volume > 0 ? 0 : savedVolume)}
               className="cursor-pointer text-zinc-400 transition hover:text-white"
-              aria-label={volume === 0 ? "Réactiver le son" : "Couper le son"}
+              aria-label={
+                volume === 0 ? t("Réactiver le son") : t("Couper le son")
+              }
             >
               {volume === 0 ? (
                 <VolumeX className="h-4 w-4" />
@@ -254,8 +340,9 @@ export function VinylStage() {
               )}
             </button>
             <input
+              ref={volumeRef}
               type="range"
-              aria-label="Volume local"
+              aria-label={t("Volume local")}
               min={0}
               max={1}
               step={0.01}
@@ -271,8 +358,8 @@ export function VinylStage() {
               type="button"
               disabled={!track}
               onClick={() => void apiTogglePlayPause()}
-              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-white text-[#0B0C10] shadow-lg transition hover:scale-105 disabled:cursor-not-allowed disabled:opacity-35"
-              aria-label={isPlaying ? "Mettre en pause" : "Lire"}
+              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-white text-ground shadow-lg transition hover:scale-105 disabled:cursor-not-allowed disabled:opacity-35"
+              aria-label={isPlaying ? t("Mettre en pause") : t("Lire")}
             >
               {isPlaying ? (
                 <Pause className="h-5 w-5 fill-current" />
@@ -285,8 +372,8 @@ export function VinylStage() {
               type="button"
               disabled={!track}
               onClick={() => void apiRequestSkip()}
-              className="flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#12141A] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-white/[0.2] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
-              title="Voter pour passer (!skip)"
+              className="flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.1] bg-panel px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-white/[0.2] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+              title={t("Voter pour passer (!skip)")}
             >
               <SkipForward className="h-4 w-4" />
               <span>Skip</span>

@@ -1,0 +1,320 @@
+/**
+ * Traductions anglaises. La clé est le texte français, qui reste la langue du code.
+ * Une clé absente s'affiche en français ; `{x}` marque une valeur insérée.
+ */
+
+/** Textes écrits dans l'interface : `t()` refuse à la compilation une clé absente d'ici. */
+export const interfaceEn = {
+  // Réglages
+  Réglages: "Settings",
+  "Réglages — Your music sucks": "Settings — Your music sucks",
+  "Fermer les réglages": "Close settings",
+  "Connexion protégée": "Protected connection",
+  "Masque votre adresse IP en passant par une connexion chiffrée avec les autres auditeurs du salon.":
+    "Hides your IP address by using an encrypted connection with the other listeners in the room.",
+  "Connexion protégée activée (effectif au prochain salon)":
+    "Protected connection on (applies to the next room)",
+  "Connexion directe autorisée (effectif au prochain salon)":
+    "Direct connection allowed (applies to the next room)",
+  "Normalisation audio": "Audio normalization",
+  "Baisse d'environ 3 dB le volume des fichiers locaux (FLAC/WAV), souvent plus forts que les flux YouTube / SoundCloud. Le signal est donc modifié.":
+    "Lowers the volume of local files (FLAC/WAV) by about 3 dB, as they are often louder than YouTube / SoundCloud streams. The signal is therefore modified.",
+  "Normalisation audio activée": "Audio normalization on",
+  "Normalisation audio désactivée": "Audio normalization off",
+  "Rechercher les pochettes manquantes": "Look up missing cover art",
+  "Complète automatiquement la pochette des fichiers locaux qui n'en contiennent pas.":
+    "Automatically finds cover art for local files that have none.",
+  "Recherche de pochettes activée": "Cover art lookup on",
+  "Recherche de pochettes désactivée": "Cover art lookup off",
+  "Garder les morceaux joués": "Keep played tracks",
+  "Activé : chaque morceau joué est copié dans votre dossier. Désactivé : les morceaux reçus sont effacés à la sortie du salon, sauf ceux que vous enregistrez vous-même.":
+    "On: every played track is copied to your folder. Off: received tracks are deleted when you leave the room, except the ones you save yourself.",
+  "Les prochains morceaux joués seront gardés":
+    "Tracks played from now on will be kept",
+  "Les morceaux seront effacés à la sortie du salon":
+    "Tracks will be deleted when you leave the room",
+  "Dossier : {folder}": "Folder: {folder}",
+  "Choisir un dossier…": "Choose a folder…",
+
+  Thème: "Theme",
+  Moderne: "Modern",
+  Rétro: "Retro",
+
+  "Mode sobre": "Plain mode",
+  "Retire les animations et les effets décoratifs pour ménager le processeur. Le son ne change pas.":
+    "Removes animations and decorative effects to go easy on the processor. The sound stays the same.",
+  "Mode sobre activé": "Plain mode on",
+  "Mode sobre désactivé": "Plain mode off",
+
+  // Question du premier lancement
+  "Garder les morceaux écoutés ?": "Keep the tracks you listen to?",
+  "Oui, choisir un dossier": "Yes, choose a folder",
+  "Chaque morceau joué y est copié automatiquement.":
+    "Every played track is copied there automatically.",
+  "Non, les effacer": "No, delete them",
+  "Les morceaux reçus sont effacés à la sortie du salon. Le bouton « Enregistrer » permet de garder ceux qui vous plaisent.":
+    "Received tracks are deleted when you leave the room. Use the “Save” button to keep the ones you like.",
+  "Vous pourrez changer d'avis dans les réglages.":
+    "You can change your mind later in the settings.",
+
+  // Accueil
+  "Veuillez renseigner votre pseudo et le nom du salon.":
+    "Please enter your nickname and the room name.",
+  "Veuillez renseigner votre pseudo et un ticket valide.":
+    "Please enter your nickname and a valid ticket.",
+  "Veuillez renseigner votre pseudo.": "Please enter your nickname.",
+  "Salon « {room} » ouvert": "Room “{room}” is open",
+  "Salon retiré du carnet": "Room removed from your list",
+  "yt-dlp non détecté dans le PATH : le partage de fichiers locaux FLAC/WAV/MP3 reste pleinement disponible.":
+    "yt-dlp was not found in the PATH: you can still share local FLAC/WAV/MP3 files.",
+  "Votre pseudo": "Your nickname",
+  "Ex: nomaiden": "E.g. nomaiden",
+  "Créer un salon": "Create a room",
+  Privé: "Private",
+  Public: "Public",
+  "Nom du salon": "Room name",
+  "Mot de passe (optionnel)": "Password (optional)",
+  "Initialisation...": "Starting...",
+  "Ouvrir en Public": "Open as public",
+  "Ouvrir en Privé": "Open as private",
+  "Rejoindre avec un ticket": "Join with a ticket",
+  "Mot de passe du salon (si privé protégé)": "Room password (if it has one)",
+  "Connexion...": "Connecting...",
+  "Mot de passe du salon": "Room password",
+  Rejoindre: "Join",
+  Relancer: "Reopen",
+  "Salons Publics en direct": "Live public rooms",
+  "Mes Salons": "My rooms",
+  "Recherche de salons publics en cours… Aucun salon public détecté pour l'instant.":
+    "Looking for public rooms… None found yet.",
+  "En attente de lecture": "Nothing playing yet",
+  "Aucun salon enregistré dans votre carnet. Créez ou rejoignez un salon pour le retrouver ici.":
+    "No saved rooms yet. Create or join a room to find it here.",
+  PUBLIC: "PUBLIC",
+  PRIVÉ: "PRIVATE",
+  HÔTE: "HOST",
+  INVITÉ: "GUEST",
+  "Supprimer du carnet": "Remove from list",
+  "Basculé vers « {room} »": "Switched to “{room}”",
+
+  // Barre du haut
+  Connecté: "Connected",
+  "En attente": "Waiting",
+  "Aucun ticket disponible pour ce salon": "No ticket available for this room",
+  "Ticket de salon copié dans le presse-papiers":
+    "Room ticket copied to clipboard",
+  "Impossible d'accéder au presse-papiers": "Can't access the clipboard",
+  "Sortie audio : {device}": "Audio output: {device}",
+  "Salon public": "Public room",
+  "Salon privé": "Private room",
+  Copié: "Copied",
+  "Copier le ticket": "Copy ticket",
+  "Périphérique de sortie audio": "Audio output device",
+  "Sortie par défaut": "Default output",
+  "Quitter le salon": "Leave the room",
+
+  // Platine
+  "Synchronisation…": "Syncing…",
+  "Lecture synchronisée": "Playing in sync",
+  "En pause": "Paused",
+  "Platine en attente": "Turntable idle",
+  "Ajouter un fichier": "Add a file",
+  "Aucun morceau en lecture": "Nothing playing",
+  "{artist} · ajouté par {name}": "{artist} · added by {name}",
+  "Glissez un fichier FLAC/WAV/MP3 ou tapez !play <titre> dans le chat":
+    "Drop a FLAC/WAV/MP3 file or type !play <title> in the chat",
+  "Enregistrer ce morceau sur cet ordinateur":
+    "Save this track to this computer",
+  Enregistrer: "Save",
+  "Enregistrer {title}": "Save {title}",
+  "Enregistré : {file}": "Saved: {file}",
+  "Position de lecture": "Playback position",
+  "Réactiver le son": "Unmute",
+  "Couper le son": "Mute",
+  "Volume local": "Local volume",
+  "Mettre en pause": "Pause",
+  Lire: "Play",
+  "Voter pour passer (!skip)": "Vote to skip (!skip)",
+
+  // Panneau de droite
+  Chat: "Chat",
+  File: "Queue",
+  Historique: "History",
+  "Tapez un message ou une commande.": "Type a message or a command.",
+  "Message ou !play, !skip, !help...": "Message or !play, !skip, !help...",
+  Envoyer: "Send",
+  "Membres du salon": "Room members",
+  "Membres du salon ({count})": "Room members ({count})",
+  "Afficher les membres": "Show members",
+  "Masquer les membres": "Hide members",
+  "(vous)": "(you)",
+  hôte: "host",
+  "La file d'attente est vide.": "The queue is empty.",
+  "Glissez un fichier audio ou utilisez !play":
+    "Drop an audio file or use !play",
+  "Session ({count})": "Session ({count})",
+  "Favoris ({count})": "Favorites ({count})",
+  "Aucun morceau joué dans cette session.": "No tracks played in this session.",
+  "Copier le titre": "Copy title",
+  Copier: "Copy",
+  "Retirer des favoris": "Remove from favorites",
+  "Sauvegarder en favoris": "Add to favorites",
+  "Aucun favori enregistré.": "No favorites yet.",
+  "Cliquez sur le cœur dans l'historique": "Click the heart in the history",
+  "Ajouté aux favoris locaux": "Added to local favorites",
+  "Retiré des favoris": "Removed from favorites",
+  "Copié dans le presse-papiers": "Copied to clipboard",
+
+  // Ajout de fichiers
+  "Aucun fichier audio pris en charge détecté": "No supported audio file found",
+  "Déposez vos fichiers audio": "Drop your audio files",
+  "FLAC · WAV · AIFF · MP3 · OGG · OPUS · AAC — Qualité d'origine préservée":
+    "FLAC · WAV · AIFF · MP3 · OGG · OPUS · AAC — Original quality preserved",
+  "Ajouter des fichiers audio au salon": "Add audio files to the room",
+  "Choisir le dossier où enregistrer les morceaux":
+    "Choose the folder to save tracks in",
+
+  // Commandes du chat
+  "Commandes disponibles (préfixes ! ou m!)":
+    "Available commands (prefix ! or m!)",
+  "!play <URL ou recherche> — Ajoute YouTube, SoundCloud ou lien Spotify":
+    "!play <URL or search> — Adds a YouTube, SoundCloud or Spotify link",
+  "!skip — Passe votre morceau ou lance un vote de majorité stricte":
+    "!skip — Skips your own track or starts a majority vote",
+  "!pause / !resume — Met en pause ou reprend pour tout le salon":
+    "!pause / !resume — Pauses or resumes for the whole room",
+  "!queue — Affiche la file d'attente (local)":
+    "!queue — Shows the queue (only to you)",
+  "!np — Affiche le morceau en cours et son format réel (local)":
+    "!np — Shows the current track and its actual format (only to you)",
+  "!help — Affiche cette aide (local uniquement)":
+    "!help — Shows this help (only to you)",
+  "Glisser-déposer — Partage un fichier audio dans le salon":
+    "Drag and drop — Shares an audio file in the room",
+  "▶ En cours : {track}": "▶ Now playing: {track}",
+  "Aucun morceau en attente dans la file.": "No tracks waiting in the queue.",
+  "File d'attente ({count} à venir)": "Queue ({count} up next)",
+  "Aucun morceau en cours de lecture.": "Nothing is playing.",
+  "Format : {format} · Source : {source} · Ajouté par {name}":
+    "Format: {format} · Source: {source} · Added by {name}",
+  "Usage : !play <URL ou recherche>": "Usage: !play <URL or search>",
+  "Commande inconnue : !{name}": "Unknown command: !{name}",
+  "Tapez !help pour voir la liste des commandes.":
+    "Type !help to see the list of commands.",
+};
+
+/**
+ * Textes envoyés en français par Rust, ou reçus d'un autre membre du salon.
+ * À compléter quand Rust affiche un nouveau message. Le premier modèle qui
+ * correspond l'emporte : ceux qui commencent par une valeur insérée vont à la fin.
+ */
+export const backendEn: Record<string, string> = {
+  // Salon
+  "Le nom du salon et le pseudo sont requis.":
+    "A room name and a nickname are required.",
+  "Le ticket de salon et le pseudo sont requis.":
+    "A room ticket and a nickname are required.",
+  "Impossible de sécuriser le mot de passe du salon.":
+    "Couldn't secure the room password.",
+  "Impossible d'initialiser le profil local.":
+    "Couldn't set up the local profile.",
+  "Impossible d'initialiser la connexion.": "Couldn't set up the connection.",
+  "Impossible d'ouvrir le stockage local.": "Couldn't open local storage.",
+  "Impossible de rejoindre les échanges du salon.":
+    "Couldn't connect to the room.",
+  "Impossible de joindre l'hôte du salon.": "Couldn't reach the room's host.",
+  "L'hôte du salon ne répond pas.": "The room's host isn't responding.",
+  "Impossible de générer le ticket du salon.":
+    "Couldn't create the room ticket.",
+  "Ticket de salon invalide.": "Invalid room ticket.",
+  "Ce salon est protégé par un mot de passe.":
+    "This room is password protected.",
+  "Mot de passe incorrect.": "Wrong password.",
+  "Trop d'essais, réessayez dans une minute.":
+    "Too many attempts, try again in a minute.",
+  "Salon occupé, réessayez dans un instant.":
+    "The room is busy, try again in a moment.",
+  "Salon fermé.": "The room is closed.",
+  "Le salon n'est pas encore prêt, réessayez.":
+    "The room isn't ready yet, try again.",
+  "Ce salon est le vôtre : relancez-le depuis « Mes Salons ».":
+    "This room is yours: reopen it from “My rooms”.",
+  "Ce salon n'est plus dans votre carnet.":
+    "This room is no longer in your list.",
+  "Impossible de supprimer le salon.": "Couldn't remove the room.",
+  "Impossible de mettre à jour les favoris.": "Couldn't update your favorites.",
+  "Impossible d'enregistrer les réglages.": "Couldn't save the settings.",
+  "Aucune session active.": "No active session.",
+  "Salon « {room} » ouvert — Public.": "Room “{room}” is open — public.",
+  "Salon « {room} » ouvert — Privé.": "Room “{room}” is open — private.",
+  "Salon « {room} » ouvert — Privé (protégé par mot de passe).":
+    "Room “{room}” is open — private (password protected).",
+  "Copiez le ticket en haut à gauche pour inviter vos amis.":
+    "Copy the ticket at the top left to invite your friends.",
+  "Connexion au salon « {room} »…": "Connecting to room “{room}”…",
+  "Migration d'hôte : {name} reprend le contrôle du salon.":
+    "Host change: {name} is now hosting the room.",
+
+  // Morceaux
+  "Indiquez une URL ou un titre à rechercher.":
+    "Enter a URL or a title to search for.",
+  "Lien ou recherche non pris en charge.": "Unsupported link or search.",
+  "La file d'attente est pleine.": "The queue is full.",
+  "Patiente un instant avant d'ajouter un autre titre.":
+    "Wait a moment before adding another track.",
+  "Demande envoyée à l'hôte : {query}…": "Request sent to the host: {query}…",
+  "Résolution média (hôte) : {query}…": "Fetching track (host): {query}…",
+  "Impossible de charger « {query} » : {err}": "Couldn't load “{query}”: {err}",
+  "Impossible de récupérer les informations du titre.":
+    "Couldn't get the track's details.",
+  "Impossible de lire les informations de ce titre.":
+    "Couldn't read this track's details.",
+  "L'outil de téléchargement audio est indisponible.":
+    "The audio download tool is unavailable.",
+  "Impossible de télécharger ce titre.": "Couldn't download this track.",
+  "Fichier audio téléchargé invalide.": "The downloaded audio file is invalid.",
+  "Format audio non pris en charge.": "Unsupported audio format.",
+  "Fichier audio non pris en charge.": "Unsupported audio file.",
+  "Fichier introuvable.": "File not found.",
+  "Impossible d'analyser le fichier audio.": "Couldn't analyze the audio file.",
+  "Format audio non reconnu ou fichier illisible.":
+    "Unrecognized audio format or unreadable file.",
+  "Fichier trop volumineux.": "The file is too large.",
+  "Fichier reçu refusé et supprimé : ce n'est pas de l'audio.":
+    "Received file rejected and deleted: it isn't audio.",
+  "Impossible de récupérer le fichier audio.": "Couldn't get the audio file.",
+  "Ce morceau n'est plus disponible : il a été effacé pour libérer de la place.":
+    "This track is no longer available: it was deleted to free up space.",
+  "Ce morceau vient déjà de votre ordinateur.":
+    "This track already comes from your computer.",
+  "Choisissez d'abord un dossier d'enregistrement dans les réglages.":
+    "Choose a save folder in the settings first.",
+  "Dossier d'enregistrement introuvable. Choisissez-en un autre dans les réglages.":
+    "Save folder not found. Choose another one in the settings.",
+  "Impossible d'enregistrer ce morceau.": "Couldn't save this track.",
+  "Ajouté : {title} — {artist}": "Added: {title} — {artist}",
+  "Fichier local": "Local file",
+  "Spotify (résolu via yt-dlp)": "Spotify (resolved via yt-dlp)",
+  "Artiste inconnu": "Unknown artist",
+  "Source Web": "Web source",
+
+  // Votes
+  "Morceau passé par son auteur : {title}":
+    "Skipped by the person who added it: {title}",
+  "Vote pour passer : {votes}": "Vote to skip: {votes}",
+  "Vote adopté ({votes}) — {title} passé.":
+    "Vote passed ({votes}) — {title} skipped.",
+  "Vous avez déjà voté pour passer ({votes}).":
+    "You already voted to skip ({votes}).",
+
+  // Sorties audio
+  "Par défaut ({device})": "Default ({device})",
+  "Sortie système par défaut": "System default output",
+
+  // Modèles qui commencent par une valeur insérée
+  "{name} a quitté — nouveau quorum atteint ({votes}), {title} passé.":
+    "{name} left — enough votes now ({votes}), {title} skipped.",
+  "{name} a quitté le salon.": "{name} left the room.",
+  "{name} a rejoint le salon.": "{name} joined the room.",
+  "{format} · par {name}": "{format} · by {name}",
+};

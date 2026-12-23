@@ -1,11 +1,13 @@
 import { useEffect } from "react";
 import { ChannelsRail } from "./components/ChannelsRail";
 import { DropOverlay } from "./components/DropOverlay";
+import { KeepTracksPrompt } from "./components/KeepTracksPrompt";
 import { Lobby } from "./components/Lobby";
 import { RightPanel } from "./components/RightPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { TopBar } from "./components/TopBar";
 import { VinylStage } from "./components/VinylStage";
+import { currentLanguage, errorText, t } from "./lib/i18n";
 import {
   apiAddLocalFile,
   apiGetFavorites,
@@ -39,7 +41,7 @@ function ToastBanner() {
       ? "border-emerald-500/35 bg-emerald-950/90 text-emerald-100"
       : toast.tone === "error"
         ? "border-rose-500/35 bg-rose-950/90 text-rose-100"
-        : "border-white/[0.12] bg-[#171A22]/95 text-zinc-100";
+        : "border-white/[0.12] bg-raised/95 text-zinc-100";
 
   return (
     <div className="pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2">
@@ -55,6 +57,24 @@ function ToastBanner() {
 function App() {
   const inRoom = useRoomStore((s) => s.inRoom);
   const isDraggingFile = useRoomStore((s) => s.isDraggingFile);
+  const plainMode = useRoomStore((s) => s.settings.plain_mode);
+
+  const theme = useRoomStore((s) => s.settings.theme);
+
+  // Les effets retirés par le mode sobre et l'apparence des thèmes sont dans `index.css`.
+  // Le thème rétro n'a aucun de ces effets.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.toggleAttribute("data-plain", plainMode || theme === "retro");
+    root.dataset.theme = theme;
+  }, [plainMode, theme]);
+
+  // Changer de langue réaffiche App et tous ses enfants : `t()` y lit la nouvelle langue.
+  useRoomStore((s) => s.settings.language);
+  const language = currentLanguage();
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
 
   // Abonnement unique aux événements backend Tauri + nettoyage garanti au démontage.
   useEffect(() => {
@@ -67,11 +87,6 @@ function App() {
       onChatMessage: (entry) => useRoomStore.getState().appendMessage(entry),
       onDirectoryRooms: (rooms) =>
         useRoomStore.getState().setPublicRooms(rooms),
-      onAuthRejected: (reason) => {
-        const s = useRoomStore.getState();
-        s.resetSession();
-        s.showToast(reason || "Mot de passe du salon incorrect", "error");
-      },
       onCoverReady: (trackId) =>
         useRoomStore.getState().markCoverReady(trackId),
       onOsMediaAction: (action) => {
@@ -92,13 +107,12 @@ function App() {
         if (!current.inRoom) return;
         const audioPaths = paths.filter(isSupportedAudioPath);
         if (audioPaths.length === 0) {
-          current.showToast("Aucun fichier audio pris en charge détecté", "error");
+          current.showToast(t("Aucun fichier audio pris en charge détecté"), "error");
           return;
         }
         for (const path of audioPaths) {
           void apiAddLocalFile(path).catch((err) => {
-            const msg = err instanceof Error ? err.message : String(err);
-            useRoomStore.getState().showToast(msg, "error");
+            useRoomStore.getState().showToast(errorText(err), "error");
           });
         }
       },
@@ -114,7 +128,10 @@ function App() {
       .catch(() => {});
 
     void apiGetUserSettings()
-      .then((settings) => store.setSettings(settings))
+      .then((settings) => {
+        store.setSettings(settings);
+        store.setVolume(settings.volume_percent / 100);
+      })
       .catch(() => {});
 
     void apiGetSavedChannels()
@@ -133,7 +150,7 @@ function App() {
   return (
     <>
       {inRoom ? (
-        <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0B0C10] text-zinc-100">
+        <div className="flex h-screen w-screen flex-col overflow-hidden bg-ground text-zinc-100">
           <TopBar />
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <ChannelsRail />
@@ -147,6 +164,7 @@ function App() {
 
       {isDraggingFile && <DropOverlay />}
       <SettingsModal />
+      <KeepTracksPrompt />
       <ToastBanner />
     </>
   );

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
+import { t } from "./i18n";
 import type {
   AudioDeviceInfo,
   ChatEntry,
@@ -56,6 +57,18 @@ export async function apiJoinRoom(
 ): Promise<RoomSessionSnapshot> {
   return invoke<RoomSessionSnapshot>("join_room", {
     ticket,
+    username,
+    password: password?.trim() ? password.trim() : null,
+  });
+}
+
+export async function apiReopenRoom(
+  channelId: string,
+  username: string,
+  password?: string,
+): Promise<RoomSessionSnapshot> {
+  return invoke<RoomSessionSnapshot>("reopen_room", {
+    channelId,
     username,
     password: password?.trim() ? password.trim() : null,
   });
@@ -125,6 +138,15 @@ export async function apiGetTrackCover(trackId: string): Promise<Blob | null> {
   } catch {
     return null;
   }
+}
+
+/** Enregistre un morceau dans le dossier choisi et retourne le nom du fichier. */
+export async function apiSaveTrack(
+  trackId: string,
+  artist: string,
+  title: string,
+): Promise<string> {
+  return invoke<string>("save_track", { trackId, artist, title });
 }
 
 export async function apiTogglePlayPause(): Promise<void> {
@@ -212,7 +234,7 @@ export async function apiListPublicRooms(): Promise<PublicRoomAnnouncement[]> {
 export async function openAudioFileDialog(): Promise<string[] | null> {
   const selected = await open({
     multiple: true,
-    title: "Ajouter des fichiers audio au salon",
+    title: t("Ajouter des fichiers audio au salon"),
     filters: [
       {
         name: "Audio (FLAC, WAV, AIFF, MP3, OGG, Opus, AAC)",
@@ -225,6 +247,13 @@ export async function openAudioFileDialog(): Promise<string[] | null> {
   return Array.isArray(selected) ? selected : [selected];
 }
 
+export async function openSaveFolderDialog(): Promise<string | null> {
+  return open({
+    directory: true,
+    title: t("Choisir le dossier où enregistrer les morceaux"),
+  });
+}
+
 export type OsMediaAction = "play" | "pause" | "toggle" | "next";
 
 export interface BackendEventHandlers {
@@ -233,7 +262,6 @@ export interface BackendEventHandlers {
   onP2pStatus: (status: P2pStatus) => void;
   onChatMessage: (entry: ChatEntry) => void;
   onDirectoryRooms: (rooms: PublicRoomAnnouncement[]) => void;
-  onAuthRejected: (reason: string) => void;
   onCoverReady?: (trackId: string) => void;
   onOsMediaAction: (action: OsMediaAction) => void;
   onDragEnter: () => void;
@@ -291,12 +319,6 @@ export function subscribeBackendEvents(
   void register(
     listen<PublicRoomAnnouncement[]>("directory:rooms-updated", (event) => {
       handlers.onDirectoryRooms(event.payload);
-    }),
-  );
-
-  void register(
-    listen<string>("room:auth-rejected", (event) => {
-      handlers.onAuthRejected(event.payload);
     }),
   );
 

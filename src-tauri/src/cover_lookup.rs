@@ -25,7 +25,7 @@ use uuid::Uuid;
 use crate::cover_art::{validate_cover_bytes, ValidatedCover, MAX_COVER_SIZE_BYTES};
 
 /// User-Agent descriptif envoyé à MusicBrainz / Cover Art Archive.
-pub const LOOKUP_USER_AGENT: &str = "LosRodillosPlayer/0.2";
+pub const LOOKUP_USER_AGENT: &str = "YourMusicSucks/0.2";
 
 /// Longueur maximale par champ de métadonnées nettoyé.
 pub const MAX_FIELD_LEN: usize = 120;

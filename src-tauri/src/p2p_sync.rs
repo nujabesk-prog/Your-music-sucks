@@ -14,6 +14,8 @@ use iroh::EndpointId;
 use iroh_gossip::TopicId;
 use serde::{Deserialize, Serialize};
 
+use crate::room::{PlaybackState, PlaybackStatus};
+
 const TICKET_PREFIX: &str = "vinyl1:";
 const MAX_CLOCK_SAMPLES: usize = 5;
 pub const HEARTBEAT_DRIFT_THRESHOLD_MS: u64 = 100;
@@ -325,6 +327,15 @@ impl MonotonicClockSync {
         self.samples.iter().copied().min_by_key(|s| s.rtt_ms)
     }
 
+    pub fn has_samples(&self) -> bool {
+        !self.samples.is_empty()
+    }
+
+    /// Oublie les mesures (changement d'hôte : l'ancienne horloge de référence n'existe plus).
+    pub fn reset_samples(&mut self) {
+        self.samples.clear();
+    }
+
     pub fn estimated_offset_ms(&self) -> i64 {
         self.best_sample().map(|s| s.offset_ms).unwrap_or(0)
     }
@@ -346,6 +357,22 @@ impl MonotonicClockSync {
         } else {
             Duration::ZERO
         }
+    }
+}
+
+/// Position que l'hôte aura atteinte à `host_time_ms`, connaissant le point de départ planifié.
+pub fn position_at_host_time(position_ms: u64, host_start_at_ms: u64, host_time_ms: u64) -> u64 {
+    position_ms.saturating_add(host_time_ms.saturating_sub(host_start_at_ms))
+}
+
+/// Position à afficher maintenant. L'état du salon ne garde que le dernier point de départ connu.
+/// `host_now_ms` vaut `None` tant que l'horloge de l'hôte n'a pas été mesurée.
+pub fn displayed_position_ms(playback: &PlaybackState, host_now_ms: Option<u64>) -> u64 {
+    match (playback.status, playback.host_start_at_ms, host_now_ms) {
+        (PlaybackStatus::Playing, Some(start_at), Some(now)) => {
+            position_at_host_time(playback.position_ms, start_at, now)
+        }
+        _ => playback.position_ms,
     }
 }
 
@@ -578,5 +605,31 @@ mod tests {
         assert!(fast >= now + 250);
         let slow = clock.compute_scheduled_start_ms(5000);
         assert!(slow <= now + 2_050);
+    }
+
+    #[test]
+    fn position_at_host_time_follows_the_host_clock() {
+        // Départ planifié à t=1000 depuis la position 5000.
+        assert_eq!(position_at_host_time(5_000, 1_000, 900), 5_000);
+        assert_eq!(position_at_host_time(5_000, 1_000, 1_000), 5_000);
+        assert_eq!(position_at_host_time(5_000, 1_000, 4_500), 8_500);
+    }
+
+    #[test]
+    fn displayed_position_moves_only_while_playing_with_a_known_clock() {
+        let mut playback = PlaybackState {
+            status: PlaybackStatus::Playing,
+            position_ms: 5_000,
+            host_start_at_ms: Some(1_000),
+            ..PlaybackState::default()
+        };
+        assert_eq!(displayed_position_ms(&playback, Some(23_000)), 27_000);
+        // Départ planifié mais pas encore atteint, puis horloge inconnue.
+        assert_eq!(displayed_position_ms(&playback, Some(800)), 5_000);
+        assert_eq!(displayed_position_ms(&playback, None), 5_000);
+
+        playback.status = PlaybackStatus::Paused;
+        playback.host_start_at_ms = None;
+        assert_eq!(displayed_position_ms(&playback, Some(23_000)), 5_000);
     }
 }

@@ -1,12 +1,12 @@
 [package]
-name = "los-rodillos-player"
+name = "your-music-sucks"
 version = "0.2.0"
-description = "LOS RODILLOS PLAYER — Application desktop d'écoute musicale P2P lossless (Tauri v2 + Rust + Iroh)"
+description = "Your music sucks — Application desktop d'écoute musicale P2P lossless (Tauri v2 + Rust + Iroh)"
 authors = ["nomaiden"]
 edition = "2024"
 
 [lib]
-name = "los_rodillos_player_lib"
+name = "your_music_sucks_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -50,3 +50,11 @@ rubato = "0.16"
 ringbuf = "0.4"
 cpal = "0.15"
 souvlaki = "0.9"
+
+# Application publiée la plus légère possible (compilation plus longue).
+# « s » garde le décodage audio à plus de 200 fois le temps réel.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

@@ -69,22 +69,33 @@ export interface RoomState {
   skip_votes: string[];
 }
 
+export type Language = "fr" | "en";
+export type Theme = "modern" | "retro";
+
 export interface UserSettings {
   privacy_relay_only: boolean;
   audio_normalization: boolean;
   online_cover_lookup: boolean;
+  /** `null` tant que l'utilisateur n'a pas répondu à la question du premier lancement. */
+  keep_tracks: boolean | null;
+  save_folder: string | null;
+  plain_mode: boolean;
   username: string | null;
+  /** `null` : langue du système. */
+  language: Language | null;
+  theme: Theme;
+  /** Dernier volume choisi, de 1 à 100 (le mode muet n'est pas retenu). */
+  volume_percent: number;
 }
 
 export interface SavedChannel {
   id: string;
   name: string;
-  topic_id: string;
   ticket: string;
   is_host: boolean;
   is_public: boolean;
-  last_joined_at: number;
-  saved_queue: Track[];
+  /** Le mot de passe doit être saisi avant de rouvrir ou de rejoindre le salon. */
+  needs_password: boolean;
 }
 
 export interface FavoriteTrack {

@@ -24,11 +24,11 @@ use symphonia::core::codecs::{
     CODEC_TYPE_PCM_S32BE, CODEC_TYPE_PCM_S32LE, CODEC_TYPE_PCM_U8, CODEC_TYPE_VORBIS,
 };
 use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo};
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::{MetadataOptions, StandardTagKey};
 use symphonia::core::probe::Hint;
-use symphonia::core::units::Time;
+use symphonia::core::units::{Time, TimeBase};
 
 use crate::room::{AudioFormat, AudioQuality};
 
@@ -46,8 +46,29 @@ pub struct ProbedAudioMetadata {
 /// Commandes envoyées au thread de décodage dédié.
 #[derive(Debug)]
 pub enum DecodeControl {
-    Seek(u64),
+    /// Déplacement vers `position_ms`, acquitté via `DecodeSignals::seek_done = seq`.
+    Seek { position_ms: u64, seq: u64 },
     Stop,
+}
+
+/// Signaux lock-free entre le moteur, le thread de décodage et le callback `cpal` d'un pipeline.
+///
+/// Un seek se déroule en trois temps : le moteur incrémente `seek_requested` (le callback se tait),
+/// le décodeur se repositionne, publie dans `flush_to` le nombre total d'échantillons produits
+/// avant le seek, puis acquitte via `seek_done`. Le callback jette alors tout l'ancien son.
+#[derive(Debug, Default)]
+pub struct DecodeSignals {
+    pub seek_requested: AtomicU64,
+    pub seek_done: AtomicU64,
+    pub flush_to: AtomicU64,
+    /// Tous les échantillons du morceau ont été poussés dans le ringbuf.
+    pub finished: AtomicBool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PendingSeek {
+    position_ms: u64,
+    seq: u64,
 }
 
 fn detect_audio_format(codec: symphonia::core::codecs::CodecType, ext: Option<&str>) -> AudioFormat {
@@ -231,24 +252,26 @@ fn push_interleaved(
     samples: &[f32],
     stop_flag: &AtomicBool,
     ctrl_rx: &std::sync::mpsc::Receiver<DecodeControl>,
-    pending_seek: &mut Option<u64>,
+    pending_seek: &mut Option<PendingSeek>,
+    total_pushed: &mut u64,
 ) -> bool {
     let mut offset = 0;
     while offset < samples.len() {
         if stop_flag.load(Ordering::Relaxed) {
             return false;
         }
-        while let Ok(cmd) = ctrl_rx.try_recv() {
+        if let Ok(cmd) = ctrl_rx.try_recv() {
             match cmd {
                 DecodeControl::Stop => return false,
-                DecodeControl::Seek(ms) => {
-                    *pending_seek = Some(ms);
+                DecodeControl::Seek { position_ms, seq } => {
+                    *pending_seek = Some(PendingSeek { position_ms, seq });
                     return true;
                 }
             }
         }
         let pushed = prod.push_slice(&samples[offset..]);
         offset += pushed;
+        *total_pushed += pushed as u64;
         if offset < samples.len() {
             if prod.vacant_len() < 256 {
                 thread::sleep(Duration::from_millis(2));
@@ -256,6 +279,49 @@ fn push_interleaved(
         }
     }
     true
+}
+
+/// Attend la prochaine commande une fois le morceau terminé (ou illisible).
+/// Retourne `None` si le thread doit s'arrêter.
+fn wait_for_seek(ctrl_rx: &std::sync::mpsc::Receiver<DecodeControl>) -> Option<PendingSeek> {
+    match ctrl_rx.recv() {
+        Ok(DecodeControl::Seek { position_ms, seq }) => Some(PendingSeek { position_ms, seq }),
+        Ok(DecodeControl::Stop) | Err(_) => None,
+    }
+}
+
+/// Repositionne le lecteur et retourne le nombre de frames source à ignorer : `symphonia` se place
+/// au début du paquet contenant la position, soit jusqu'à ~90 ms trop tôt en FLAC.
+fn seek_reader(
+    format: &mut dyn FormatReader,
+    track_id: u32,
+    time_base: Option<TimeBase>,
+    src_sr: u32,
+    position_ms: u64,
+) -> usize {
+    let time = Time::new(position_ms / 1000, (position_ms % 1000) as f64 / 1000.0);
+    match format.seek(
+        SeekMode::Accurate,
+        SeekTo::Time {
+            time,
+            track_id: Some(track_id),
+        },
+    ) {
+        Ok(seeked) => {
+            let early_ts = seeked.required_ts.saturating_sub(seeked.actual_ts);
+            match time_base {
+                Some(tb) => {
+                    let early = tb.calc_time(early_ts);
+                    ((early.seconds as f64 + early.frac) * f64::from(src_sr)).round() as usize
+                }
+                None => early_ts as usize,
+            }
+        }
+        Err(err) => {
+            tracing::warn!("Seek symphonia échoué ({position_ms}ms): {err}");
+            0
+        }
+    }
 }
 
 /// Lance la boucle de décodage `symphonia` (+ rééchantillonnage `rubato` si nécessaire)
@@ -268,8 +334,7 @@ pub fn run_decode_loop(
     mut prod: HeapProd<f32>,
     ctrl_rx: std::sync::mpsc::Receiver<DecodeControl>,
     stop_flag: Arc<AtomicBool>,
-    finished_flag: Arc<AtomicBool>,
-    played_frames: Arc<AtomicU64>,
+    signals: Arc<DecodeSignals>,
 ) -> Result<()> {
     let file = File::open(path).with_context(|| format!("Ouverture audio {}", path.display()))?;
     let mut hint = Hint::new();
@@ -293,6 +358,7 @@ pub fn run_decode_loop(
         .ok_or_else(|| anyhow!("Aucune piste audio par défaut"))?;
     let track_id = track.id;
     let codec_params = track.codec_params.clone();
+    let time_base = codec_params.time_base;
     let src_sr = codec_params.sample_rate.unwrap_or(target_sample_rate);
     let src_ch = codec_params.channels.map(|c| c.count()).unwrap_or(2).max(1);
 
@@ -301,17 +367,15 @@ pub fn run_decode_loop(
         .make(&codec_params, &DecoderOptions::default())
         .map_err(|e| anyhow!("Création décodeur symphonia échouée: {e}"))?;
 
+    let mut skip_frames: usize = 0;
     if initial_position_ms > 0 {
-        let seek_time = Time::from(initial_position_ms as f64 / 1000.0);
-        let _ = probed.format.seek(
-            SeekMode::Accurate,
-            SeekTo::Time {
-                time: seek_time,
-                track_id: Some(track_id),
-            },
+        skip_frames = seek_reader(
+            probed.format.as_mut(),
+            track_id,
+            time_base,
+            src_sr,
+            initial_position_ms,
         );
-        let target_frames = (initial_position_ms.saturating_mul(u64::from(target_sample_rate))) / 1000;
-        played_frames.store(target_frames, Ordering::Relaxed);
     }
 
     let needs_resample = src_sr != target_sample_rate && src_sr > 0 && target_sample_rate > 0;
@@ -337,7 +401,8 @@ pub fn run_decode_loop(
     let mut remapped = Vec::<f32>::new();
     let mut interleaved_out = Vec::<f32>::new();
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
-    let mut pending_seek: Option<u64> = None;
+    let mut pending_seek: Option<PendingSeek> = None;
+    let mut total_pushed: u64 = 0;
 
     loop {
         if stop_flag.load(Ordering::Relaxed) {
@@ -347,28 +412,30 @@ pub fn run_decode_loop(
         while let Ok(cmd) = ctrl_rx.try_recv() {
             match cmd {
                 DecodeControl::Stop => return Ok(()),
-                DecodeControl::Seek(ms) => pending_seek = Some(ms),
+                DecodeControl::Seek { position_ms, seq } => {
+                    pending_seek = Some(PendingSeek { position_ms, seq });
+                }
             }
         }
 
-        if let Some(seek_ms) = pending_seek.take() {
-            let seek_time = Time::from(seek_ms as f64 / 1000.0);
-            if let Err(err) = probed.format.seek(
-                SeekMode::Accurate,
-                SeekTo::Time {
-                    time: seek_time,
-                    track_id: Some(track_id),
-                },
-            ) {
-                tracing::warn!("Seek symphonia échoué ({seek_ms}ms): {err}");
-            }
+        if let Some(seek) = pending_seek.take() {
+            skip_frames = seek_reader(
+                probed.format.as_mut(),
+                track_id,
+                time_base,
+                src_sr,
+                seek.position_ms,
+            );
             decoder.reset();
+            if let Some(ref mut rs) = resampler {
+                rs.reset();
+            }
             for ch in &mut planar_buf {
                 ch.clear();
             }
-            let target_frames = (seek_ms.saturating_mul(u64::from(target_sample_rate))) / 1000;
-            played_frames.store(target_frames, Ordering::Relaxed);
-            finished_flag.store(false, Ordering::Relaxed);
+            signals.finished.store(false, Ordering::Release);
+            signals.flush_to.store(total_pushed, Ordering::Release);
+            signals.seek_done.store(seek.seq, Ordering::Release);
         }
 
         let packet = match probed.format.next_packet() {
@@ -376,14 +443,14 @@ pub fn run_decode_loop(
             Err(SymphoniaError::IoError(err))
                 if err.kind() == std::io::ErrorKind::UnexpectedEof =>
             {
-                finished_flag.store(true, Ordering::Relaxed);
+                signals.finished.store(true, Ordering::Release);
                 // Reste vivant pour accepter un Seek ou un Stop propre.
-                match ctrl_rx.recv() {
-                    Ok(DecodeControl::Seek(ms)) => {
-                        pending_seek = Some(ms);
+                match wait_for_seek(&ctrl_rx) {
+                    Some(seek) => {
+                        pending_seek = Some(seek);
                         continue;
                     }
-                    Ok(DecodeControl::Stop) | Err(_) => return Ok(()),
+                    None => return Ok(()),
                 }
             }
             Err(SymphoniaError::ResetRequired) => {
@@ -392,8 +459,14 @@ pub fn run_decode_loop(
             }
             Err(err) => {
                 tracing::warn!("Erreur lecture paquet symphonia: {err}");
-                finished_flag.store(true, Ordering::Relaxed);
-                return Ok(());
+                signals.finished.store(true, Ordering::Release);
+                match wait_for_seek(&ctrl_rx) {
+                    Some(seek) => {
+                        pending_seek = Some(seek);
+                        continue;
+                    }
+                    None => return Ok(()),
+                }
             }
         };
 
@@ -423,7 +496,12 @@ pub fn run_decode_loop(
             *buf = SampleBuffer::<f32>::new(frames as u64, spec);
         }
         buf.copy_interleaved_ref(decoded);
-        let samples = buf.samples();
+        let skipped = skip_frames.min(frames);
+        skip_frames -= skipped;
+        if skipped == frames {
+            continue;
+        }
+        let samples = &buf.samples()[skipped * dec_ch..];
 
         remap_channels(samples, dec_ch.max(src_ch.min(dec_ch)), target_channels, &mut remapped);
 
@@ -457,8 +535,13 @@ pub fn run_decode_loop(
                             &stop_flag,
                             &ctrl_rx,
                             &mut pending_seek,
+                            &mut total_pushed,
                         ) {
                             return Ok(());
+                        }
+                        // Un seek est arrivé : le reste de ce bloc est déjà périmé.
+                        if pending_seek.is_some() {
+                            break;
                         }
                     }
                     Err(err) => {
@@ -473,8 +556,113 @@ pub fn run_decode_loop(
             &stop_flag,
             &ctrl_rx,
             &mut pending_seek,
+            &mut total_pushed,
         ) {
             return Ok(());
         }
+    }
+}
+
+/// Paquets analysés au début d'un fichier reçu (environ une seconde de musique).
+const VERIFY_PACKETS: usize = 64;
+
+/// Vérifie d'après son contenu qu'un fichier est réellement de l'audio, quelle que soit
+/// l'extension annoncée. Reconnaître l'en-tête ne suffit pas : le lecteur MP3 trouve de faux
+/// débuts de trame dans n'importe quelles données, d'où le décodage des premiers paquets.
+pub fn verify_audio_content(path: &Path, ext: &str) -> Result<()> {
+    let (good, bad) = count_decodable_packets(path, ext)?;
+    if good == 0 || bad * 4 > good {
+        return Err(anyhow!("Contenu non audio ({good} paquets valides, {bad} invalides)."));
+    }
+    Ok(())
+}
+
+fn count_decodable_packets(path: &Path, ext: &str) -> Result<(usize, usize)> {
+    let mut hint = Hint::new();
+    hint.with_extension(ext);
+    let stream = MediaSourceStream::new(Box::new(File::open(path)?), Default::default());
+    let mut format = symphonia::default::get_probe()
+        .format(
+            &hint,
+            stream,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .map_err(|e| anyhow!("Format audio non reconnu : {e}"))?
+        .format;
+    let track = format
+        .default_track()
+        .ok_or_else(|| anyhow!("Aucune piste audio trouvée."))?;
+    let track_id = track.id;
+    let codec = track.codec_params.codec;
+    // Opus n'a pas de décodeur ici : seule la structure du conteneur est vérifiée.
+    let mut decoder = match symphonia::default::get_codecs()
+        .make(&track.codec_params, &DecoderOptions::default())
+    {
+        Ok(decoder) => Some(decoder),
+        Err(_) if codec == CODEC_TYPE_OPUS => None,
+        Err(e) => return Err(anyhow!("Codec audio non pris en charge : {e}")),
+    };
+
+    let (mut good, mut bad) = (0, 0);
+    while good + bad < VERIFY_PACKETS {
+        let Ok(packet) = format.next_packet() else {
+            break;
+        };
+        if packet.track_id() != track_id {
+            continue;
+        }
+        let valid = match decoder.as_mut() {
+            Some(decoder) => decoder.decode(&packet).is_ok(),
+            None => !packet.data.is_empty(),
+        };
+        if valid {
+            good += 1;
+        } else {
+            bad += 1;
+        }
+    }
+    Ok((good, bad))
+}
+
+#[cfg(test)]
+mod verify_tests {
+    use super::*;
+
+    fn verify(bytes: &[u8], ext: &str) -> Result<()> {
+        let path = std::env::temp_dir().join(format!("rodillos-verify-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&path, bytes).expect("écriture");
+        let verdict = verify_audio_content(&path, ext);
+        let _ = std::fs::remove_file(&path);
+        verdict
+    }
+
+    /// Trame MP3 silencieuse valide (MPEG-1 Layer III, 128 kbit/s, 44,1 kHz).
+    fn silent_mp3_frame() -> Vec<u8> {
+        let mut frame = vec![0xFF, 0xFB, 0x90, 0x00];
+        frame.resize(417, 0);
+        frame
+    }
+
+    #[test]
+    fn content_decides_not_the_extension() {
+        let mp3 = silent_mp3_frame().repeat(100);
+        assert!(verify(&mp3, "mp3").is_ok());
+        assert!(verify(&mp3, "flac").is_ok());
+        assert!(verify(b"MZ\x90 programme".repeat(5_000).as_slice(), "mp3").is_err());
+        assert!(verify(&[0; 200_000], "wav").is_err());
+        assert!(verify(b"", "mp3").is_err());
+    }
+
+    #[test]
+    fn recognized_header_followed_by_other_data_is_refused() {
+        // Des en-têtes de trame plausibles, mais un contenu impossible à décoder.
+        let mut fake = silent_mp3_frame().repeat(4);
+        for _ in 0..100 {
+            let mut frame = silent_mp3_frame();
+            frame[4..].fill(0xFF);
+            fake.extend(frame);
+        }
+        assert!(verify(&fake, "mp3").is_err());
     }
 }
