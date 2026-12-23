@@ -1,14 +1,52 @@
 @import "tailwindcss";
+@import "./modern.css";
 
+/* Utilitaires réservés au thème rétro : `retro:uppercase`. */
+@custom-variant retro (html[data-theme="retro"] &);
+
+/* Couleurs, tailles et arrondis du thème Moderne ; le thème rétro redéfinit les siens plus bas. */
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: "Mona Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --text-tiny: 12px;
+  --text-small: 12px;
+
+  --radius-md: 6px;
+  --radius-lg: 6px;
+  --radius-xl: 6px;
+  --radius-2xl: 12px;
 
   /* Fonds de l'application, du plus profond au plus proche. */
-  --color-ground: #0B0C10;
-  --color-sidebar: #101218;
-  --color-panel: #12141A;
-  --color-raised: #171A22;
+  --color-ground: #0a0a0a;
+  --color-sidebar: #0a0a0a;
+  --color-panel: #141414;
+  --color-raised: #242424;
+
+  /* Gris neutres, puis les teintes : bleu, vert, jaune, rouge. */
+  --color-zinc-100: #f2f2f2;
+  --color-zinc-200: #e6e6e6;
+  --color-zinc-300: #d1d1d1;
+  --color-zinc-400: #9e9e9e;
+  --color-zinc-500: #8a8a8a;
+  --color-zinc-600: #757575;
+  --color-indigo-200: #79c0ff;
+  --color-indigo-300: #58a6ff;
+  --color-indigo-400: #4493f8;
+  --color-indigo-500: #1f6feb;
+  --color-emerald-100: #d2f4d9;
+  --color-emerald-300: #56d364;
+  --color-emerald-400: #3fb950;
+  --color-emerald-500: #238636;
+  --color-emerald-950: #0f1f13;
+  --color-amber-300: #d29922;
+  --color-amber-400: #d29922;
+  --color-rose-100: #ffdcd7;
+  --color-rose-200: #ffa198;
+  --color-rose-300: #f85149;
+  --color-rose-400: #f85149;
+  --color-rose-500: #da3633;
+  --color-rose-950: #25100f;
 }
 
 html,
@@ -19,7 +57,7 @@ body,
   padding: 0;
   overflow: hidden;
   background-color: var(--color-ground);
-  color: #f4f4f5;
+  color: var(--color-zinc-100);
 }
 
 @keyframes vinyl-spin {
@@ -34,31 +72,15 @@ body,
 .vinyl-disc {
   background: radial-gradient(
     circle at center,
-    #14161d 0%,
-    #0e1015 38%,
-    #181b23 40%,
-    #0c0d12 72%,
-    #151821 100%
+    #1c1c1c 0%,
+    #161616 38%,
+    #242424 40%,
+    #161616 72%,
+    #202020 100%
   );
   /* 540 pas par tour, soit 30 images par seconde au lieu de 60. */
   animation: vinyl-spin 18s steps(540) infinite;
   will-change: transform;
-}
-
-/* Halo sans pochette : dégradé qui reprend le rendu d'un cercle flouté sur 120 px. */
-.default-halo {
-  background: radial-gradient(
-    circle at center,
-    --alpha(var(--color-indigo-500) / 8.7%) 0px,
-    --alpha(var(--color-indigo-500) / 8.1%) 60px,
-    --alpha(var(--color-indigo-500) / 6.7%) 120px,
-    --alpha(var(--color-indigo-500) / 4.8%) 180px,
-    --alpha(var(--color-indigo-500) / 2.9%) 240px,
-    --alpha(var(--color-indigo-500) / 1.5%) 300px,
-    --alpha(var(--color-indigo-500) / 0.6%) 360px,
-    --alpha(var(--color-indigo-500) / 0.2%) 420px,
-    transparent 480px
-  );
 }
 
 .vinyl-grooves {
@@ -99,10 +121,7 @@ body,
   background: rgba(255, 255, 255, 0.2);
 }
 
-/* Mode sobre : aucun effet décoratif, le vinyle reste fixe. */
-html[data-plain] .decor {
-  display: none;
-}
+/* Mode sobre : aucune animation, le vinyle reste fixe. */
 html[data-plain] *,
 html[data-plain] *::before,
 html[data-plain] *::after {
@@ -136,6 +155,8 @@ html[data-theme="retro"] {
   --font-mono: var(--font-sans);
   --font-weight-medium: 400;
   --font-weight-semibold: 700;
+  --text-tiny: 10px;
+  --text-small: 11px;
 
   /* Fond et texte du profil « Breeze » de Konsole. */
   --color-ground: #232627;

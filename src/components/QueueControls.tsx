@@ -33,12 +33,12 @@ export function QueueModePicker() {
   if (!current) return null;
 
   return (
-    <div className="shrink-0 border-b border-white/[0.06] px-3.5 py-2 text-[11px]">
+    <div className="shrink-0 border-b border-white/[0.06] px-3.5 py-2 text-small">
       {isHost ? (
         <div
           role="group"
           aria-label={t("Ordre de passage")}
-          className="flex gap-1.5"
+          className="segmented flex gap-1.5"
         >
           {MODES.map(({ id, label }) => (
             <button
@@ -46,7 +46,7 @@ export function QueueModePicker() {
               type="button"
               aria-pressed={id === mode}
               onClick={() => id !== mode && void run(apiSetQueueMode(id))}
-              className={`flex-1 cursor-pointer rounded-md py-1 font-mono transition ${
+              className={`flex-1 cursor-pointer rounded-md py-1 transition ${
                 id === mode
                   ? "bg-white/[0.1] text-white"
                   : "text-zinc-500 hover:text-zinc-300"

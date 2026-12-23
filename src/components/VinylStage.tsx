@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 import { AsciiVinyl } from "./AsciiVinyl";
-import { CoverHalo } from "./CoverHalo";
 import {
   Disc3,
   Download,
@@ -141,20 +140,9 @@ export function VinylStage() {
 
   return (
     <section className="stage relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-ground px-8 py-7">
-      {/* Ambiance dynamique subtile derrière le vinyle */}
-      <div
-        className={`decor pointer-events-none absolute inset-0 overflow-hidden ${safeCoverUrl ? "saturate-150" : ""}`}
-      >
-        {safeCoverUrl ? (
-          <CoverHalo coverUrl={safeCoverUrl} />
-        ) : (
-          <div className="default-halo absolute left-1/2 top-1/2 h-[960px] w-[960px] -translate-x-1/2 -translate-y-1/2" />
-        )}
-      </div>
-
       {/* Haut : statut / bouton ajout rapide */}
       <div className="stage-status relative z-10 flex w-full max-w-xl items-center justify-between">
-        <span className="stage-status-label font-mono text-[11px] uppercase tracking-widest text-zinc-500">
+        <span className="stage-status-label text-xs text-zinc-400 retro:text-small retro:uppercase retro:text-zinc-500">
           {isBuffering
             ? t("Synchronisation…")
             : isPlaying
@@ -167,9 +155,9 @@ export function VinylStage() {
         <button
           type="button"
           onClick={() => void handleOpenFiles()}
-          className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-panel/80 px-3 py-1.5 text-xs text-zinc-300 transition hover:border-white/[0.16] hover:text-white"
+          className="btn flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-panel/80 px-3 py-1.5 text-xs text-zinc-300 transition hover:border-white/[0.16] hover:text-white"
         >
-          <FolderPlus className="h-3.5 w-3.5 text-indigo-400" />
+          <FolderPlus className="h-3.5 w-3.5 text-zinc-400 retro:text-white" />
           <span>{t("Ajouter un fichier")}</span>
         </button>
       </div>
@@ -184,9 +172,6 @@ export function VinylStage() {
           />
         ) : (
           <div className="stage-disc relative flex h-64 w-64 items-center justify-center sm:h-72 sm:w-72">
-            {/* Ombre portée douce */}
-            <div className="decor absolute inset-2 rounded-full shadow-[0_0_80px_rgb(0_0_0/0.7),0_25px_50px_-4px_rgb(0_0_0/0.25)]" />
-
             {/* Disque rotatif */}
             <div
               className="vinyl-disc relative flex h-full w-full items-center justify-center rounded-full border border-white/[0.08]"
@@ -201,7 +186,7 @@ export function VinylStage() {
               <div className="vinyl-sheen pointer-events-none absolute inset-0 rounded-full" />
 
               {/* Macaron central (pochette du morceau) */}
-              <div className="stage-label relative z-10 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 border-ground bg-raised shadow-inner sm:h-28 sm:w-28">
+              <div className="stage-label relative z-10 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 border-ground bg-raised sm:h-28 sm:w-28">
                 {safeCoverUrl ? (
                   <img
                     src={safeCoverUrl}
@@ -213,7 +198,7 @@ export function VinylStage() {
                   <Disc3 className="h-10 w-10 text-zinc-600" />
                 )}
                 {/* Axe central (spindle) */}
-                <div className="absolute h-3.5 w-3.5 rounded-full border border-white/20 bg-ground shadow" />
+                <div className="absolute h-3.5 w-3.5 rounded-full border border-white/20 bg-ground" />
               </div>
             </div>
           </div>
@@ -238,9 +223,9 @@ export function VinylStage() {
           {badge && (
             <div className="stage-badge mt-3 flex items-center gap-2">
               <span
-                className={`rounded-md border px-2.5 py-0.5 font-mono text-[11px] font-medium tracking-wider ${
+                className={`label rounded-md border px-2.5 py-0.5 text-small font-medium ${
                   lossless
-                    ? "border-amber-400/35 bg-amber-400/10 text-amber-300"
+                    ? "label-lossless border-amber-400/35 bg-amber-400/10 text-amber-300"
                     : "border-white/[0.1] bg-white/[0.04] text-zinc-300"
                 }`}
               >
@@ -251,7 +236,7 @@ export function VinylStage() {
                   type="button"
                   onClick={() => void saveTrack(track)}
                   title={t("Enregistrer ce morceau sur cet ordinateur")}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-zinc-300 transition hover:border-white/[0.2] hover:text-white"
+                  className="btn flex cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.04] px-2.5 py-0.5 text-small text-zinc-300 transition hover:border-white/[0.2] hover:text-white"
                 >
                   <Download decor className="h-3 w-3" />
                   <span>{t("Enregistrer")}</span>
@@ -275,10 +260,10 @@ export function VinylStage() {
                 <div className="ascii-bar-left">{BAR_LEFT}</div>
               </div>
             ) : (
-              <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-raised">
                 <div
                   ref={fillRef}
-                  className="h-full rounded-full bg-indigo-400 transition-[background-color]"
+                  className="h-full bg-emerald-500"
                   style={{ width: "0%" }}
                 />
               </div>
@@ -295,7 +280,7 @@ export function VinylStage() {
               className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
             />
           </div>
-          <div className="stage-times flex items-center justify-between font-mono text-[11px] text-zinc-500">
+          <div className="stage-times flex items-center justify-between text-small text-zinc-500">
             <span ref={elapsedRef}>0:00</span>
             <span>{formatDuration(durationMs)}</span>
           </div>
@@ -338,7 +323,7 @@ export function VinylStage() {
               type="button"
               disabled={!track}
               onClick={() => void apiTogglePlayPause()}
-              className="stage-play flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-white text-ground shadow-lg transition hover:scale-105 disabled:cursor-not-allowed disabled:opacity-35"
+              className="btn btn-primary stage-play flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-white text-ground disabled:cursor-not-allowed disabled:opacity-35"
               aria-label={isPlaying ? t("Mettre en pause") : t("Lire")}
             >
               {isPlaying ? (
@@ -352,13 +337,13 @@ export function VinylStage() {
               type="button"
               disabled={!track}
               onClick={() => void apiRequestSkip()}
-              className="flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.1] bg-panel px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-white/[0.2] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+              className="btn stage-skip flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.1] bg-panel px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-white/[0.2] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
               title={t("Voter pour passer (!skip)")}
             >
               <SkipForward className="h-4 w-4" />
               <span className="stage-skip-label">Skip</span>
               {track && (
-                <span className="rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                <span className="counter rounded bg-white/[0.08] px-1.5 py-0.5 text-tiny text-zinc-300">
                   {skipVotes}/{skipRequired}
                 </span>
               )}
@@ -366,7 +351,7 @@ export function VinylStage() {
           </div>
 
           {/* Équilibreur droite */}
-          <div className="stage-side flex w-36 justify-end font-mono text-[11px] text-zinc-500">
+          <div className="stage-side flex w-36 justify-end text-small text-zinc-500">
             <span className="max-[960px]:hidden">
               {Math.round(volume * 100)}%
             </span>

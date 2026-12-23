@@ -4,14 +4,14 @@ import { t } from "../lib/i18n";
 import { useRoomStore } from "../store/useRoomStore";
 
 const BUTTON_CLASS =
-  "flex flex-auto cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-white/[0.08] py-1.5 text-[11px] text-zinc-300 transition hover:border-indigo-400/50 hover:text-white";
+  "btn flex flex-auto cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-white/[0.08] py-1.5 text-small text-zinc-300 transition hover:border-indigo-400/50 hover:text-white";
 
 /** Export des morceaux joués depuis l'arrivée dans le salon. */
 export function HistoryExport() {
   const isEmpty = useRoomStore((s) => s.sessionHistory.length === 0);
   if (isEmpty) return null;
   return (
-    <div className="flex gap-1.5 px-3.5 pt-2.5">
+    <div className="export-bar flex gap-1.5 px-3.5 pt-2.5">
       <button
         type="button"
         onClick={() => void copyHistory()}

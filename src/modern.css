@@ -1,0 +1,366 @@
+/*
+ * Thème Moderne, inspiré de l'interface de GitHub : fond noir, encarts à bordure fine
+ * avec un bandeau, onglets soulignés, boutons gris et une action principale verte.
+ * Ni flou, ni halo, ni ombre pendant la lecture : tout ce qui bouge est le vinyle.
+ */
+@font-face {
+  font-family: "Mona Sans";
+  src: url("./assets/fonts/mona-sans-latin-wght-normal.woff2") format("woff2");
+  font-weight: 200 900;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
+    U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Mona Sans";
+  src: url("./assets/fonts/mona-sans-latin-ext-wght-normal.woff2") format("woff2");
+  font-weight: 200 900;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF,
+    U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+html[data-theme="modern"] {
+  --line: #2e2e2e;
+  --line-strong: #3d3d3d;
+  --tab-active: #f78166;
+
+  [class*="border-white/"] {
+    border-color: var(--line);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-indigo-500);
+    outline-offset: -1px;
+  }
+  .app-header {
+    background: #000;
+  }
+
+  .status {
+    border-color: transparent;
+    background: none;
+    padding-inline: 4px;
+  }
+
+  /* Boutons */
+  .btn {
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background: #1f1f1f;
+    color: var(--color-zinc-100);
+    font-weight: 500;
+    transition: none;
+  }
+  .btn:hover:not(:disabled),
+  .btn[aria-pressed="true"] {
+    background: #2b2b2b;
+  }
+  .btn-primary {
+    border-color: rgb(255 255 255 / 0.1);
+    background: var(--color-emerald-500);
+    color: #fff;
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: #29903b;
+  }
+
+  /* Champs */
+  input:is([type="text"], [type="password"]):not(.bg-transparent) {
+    border-color: var(--line-strong);
+    font-size: 14px;
+    line-height: 20px;
+    padding: 5px 12px;
+  }
+  input:is([type="text"], [type="password"])::placeholder {
+    color: var(--color-zinc-500);
+  }
+  input:is([type="text"], [type="password"]):not(.bg-transparent):focus,
+  :focus-within:has(> input.bg-transparent) {
+    border-color: var(--color-indigo-500);
+    outline: 1px solid var(--color-indigo-500);
+    outline-offset: -2px;
+  }
+  input.bg-transparent {
+    outline: none;
+  }
+
+  /* Encarts */
+  .box {
+    background: var(--color-ground);
+  }
+  .box-head {
+    min-height: 45px;
+    margin: -16px -16px 16px;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--line);
+    border-radius: 5px 5px 0 0;
+    background: var(--color-panel);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .box-head > div:first-child {
+    font-weight: 600;
+  }
+  .box > .btn[type="submit"] {
+    align-self: flex-end;
+    width: auto;
+    padding: 5px 16px;
+    line-height: 20px;
+  }
+
+  /* Listes : des lignes séparées par un trait plutôt que des cartes */
+  .list {
+    padding: 0;
+  }
+  .list > .space-y-2 > *,
+  .list > :not(.space-y-2, .empty, p) {
+    margin: 0;
+    padding: 10px 16px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .list > .space-y-2 > :not(:last-child),
+  .list > :not(.space-y-2, .empty, p) {
+    border-bottom: 1px solid var(--line);
+  }
+
+  /* Onglets */
+  .tab {
+    position: relative;
+    isolation: isolate;
+    border: 0;
+    color: var(--color-zinc-200);
+    font-size: 14px;
+    font-weight: 400;
+    transition: none;
+  }
+  .tab:hover::before {
+    content: "";
+    position: absolute;
+    inset: 6px 2px;
+    z-index: -1;
+    border-radius: 6px;
+    background: #1f1f1f;
+  }
+  .tab[aria-current] {
+    font-weight: 600;
+    box-shadow: inset 0 -2px var(--tab-active);
+  }
+  .tab > svg {
+    color: var(--color-zinc-400);
+  }
+
+  /* Panneau de 320 px : les libellés seuls, sinon les onglets se chevauchent. */
+  @media (width < 1280px) {
+    .side-panel .tab > svg {
+      display: none;
+    }
+  }
+
+  /* Compteurs et étiquettes */
+  .counter {
+    min-width: 20px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--color-raised);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 18px;
+    text-align: center;
+  }
+  .label {
+    padding: 0 7px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: none;
+    color: var(--color-zinc-400);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 18px;
+  }
+  .label-lossless {
+    border-color: #9e6a03;
+    color: var(--color-amber-300);
+  }
+
+  /* Choix entre deux options */
+  .segmented {
+    gap: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: var(--color-raised);
+    font-size: 12px;
+  }
+  .segmented > button {
+    padding: 3px 12px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: var(--color-zinc-200);
+    line-height: 20px;
+    transition: none;
+  }
+  .segmented > :is([aria-pressed="true"], [data-selected]) {
+    border-color: #6b6b6b;
+    background: var(--color-ground);
+    color: #fff;
+    font-weight: 600;
+  }
+
+  .switch {
+    flex-shrink: 0;
+    width: 48px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background: var(--color-raised);
+    cursor: pointer;
+  }
+  .switch-knob {
+    display: block;
+    width: 23px;
+    height: 24px;
+    margin: -1px;
+    border: 1px solid #6b6b6b;
+    border-radius: 6px;
+    background: var(--color-ground);
+  }
+  .switch[aria-checked="true"] {
+    border-color: var(--color-indigo-500);
+    background: var(--color-indigo-500);
+  }
+  .switch[aria-checked="true"] > .switch-knob {
+    margin-left: auto;
+    border-color: var(--color-indigo-500);
+    background: #fff;
+  }
+
+  /* Accueil */
+  .lobby {
+    padding: 0 0 32px;
+  }
+  .lobby > .app-header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    height: 48px;
+    margin-bottom: 24px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .lobby > .max-w-3xl {
+    padding: 0 16px;
+  }
+  .lobby-field {
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .lobby-field > label {
+    color: var(--color-zinc-100);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  /* Salons enregistrés : un repère bleu à gauche du salon ouvert */
+  .nav-item {
+    position: relative;
+    border-color: transparent;
+    border-radius: 6px;
+    color: var(--color-zinc-200);
+    font-size: 14px;
+    line-height: 20px;
+    padding-block: 5px;
+  }
+  .nav-item-current {
+    background: #1f1f1f;
+    font-weight: 600;
+  }
+  .nav-item-current::before {
+    content: "";
+    position: absolute;
+    inset: 4px auto 4px -8px;
+    width: 4px;
+    border-radius: 6px;
+    background: var(--color-indigo-500);
+  }
+
+  /* Réglages : un seul encart, une ligne par réglage */
+  .dialog {
+    border-color: var(--line-strong);
+    padding: 0;
+  }
+  .dialog-head {
+    margin: 0;
+    padding: 12px 16px;
+  }
+  .settings-list {
+    margin: 0;
+  }
+  .settings-list > * {
+    margin: 0;
+    padding: 14px 16px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .settings-list > :not(:last-child) {
+    border-bottom: 1px solid var(--line);
+  }
+  .settings-list .text-xs {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .settings-list p {
+    font-size: 12px;
+  }
+  .dialog-head svg,
+  .settings-list svg {
+    color: var(--color-zinc-400);
+  }
+
+  /* Platine */
+  .side-panel {
+    background: var(--color-ground);
+  }
+  .export-bar {
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .stage-badge > .btn {
+    height: 22px;
+    padding-block: 0;
+  }
+  .stage-play {
+    border-radius: 6px;
+  }
+  .stage-skip {
+    height: 32px;
+    padding: 0 12px;
+  }
+
+  /* Assez haute, elle devient un encart : bandeau en haut, commandes en bas. */
+  @container stage (height >= 591px) {
+    .stage {
+      padding: 0;
+    }
+    .stage-status {
+      height: 44px;
+      max-width: none;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--line);
+    }
+    .stage-center {
+      padding: 0 16px;
+    }
+    .stage-bottom {
+      max-width: none;
+      padding: 12px 16px 16px;
+      border-top: 1px solid var(--line);
+      background: var(--color-panel);
+    }
+    .stage-bottom > * + * {
+      margin-top: 8px;
+    }
+  }
+}
