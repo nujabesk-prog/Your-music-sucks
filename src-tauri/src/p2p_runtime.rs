@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::audio::compute_normalization_gain;
 use crate::commands::{
     AppState, ChatEntry, ChatEntryKind, EVENT_CHAT_MESSAGE, EVENT_COVER_READY, EVENT_P2P_STATUS,
-    emit_room_state, emit_system_chat,
+    announce_tools_download, emit_room_state, emit_system_chat,
 };
 use crate::cover_art::store_validated_cover;
 use crate::cover_lookup::CoverLookupQuery;
@@ -1103,6 +1103,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
             tauri::async_runtime::spawn(async move {
                 let _permit = download_permit;
                 let st = app_clone.state::<AppState>();
+                announce_tools_download(&app_clone, &st);
                 match st.media.resolve_and_download(&query).await {
                     Ok(resolved) => {
                         let blob_hash = st.share_file(&resolved.file_path).await;

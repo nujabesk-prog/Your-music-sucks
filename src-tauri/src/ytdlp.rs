@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
-use tokio::process::Command;
 use url::{Host, Url};
 
+use crate::media_tools::MediaTools;
 use crate::p2p::{sanitize_audio_ext, validate_safe_cache_child};
 use crate::p2p_guards::sanitize_cover_url;
 use crate::room::{AudioFormat, AudioQuality, TrackSource};
@@ -44,7 +44,7 @@ const SOUNDCLOUD_HOSTS: &[&str] = &[
 ];
 const SPOTIFY_HOSTS: &[&str] = &["open.spotify.com"];
 
-/// Statut de disponibilité de `yt-dlp` dans le `PATH`.
+/// Statut de `yt-dlp`, celui de l'application ou celui de l'ordinateur.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct YtDlpStatus {
     pub available: bool,
@@ -190,29 +190,19 @@ fn detect_format_from_ytdlp(ext: Option<&str>, acodec: Option<&str>) -> AudioFor
     }
 }
 
-/// Construit une commande `yt-dlp` sans flash de console sous Windows (`CREATE_NO_WINDOW`).
-fn ytdlp_command() -> Command {
-    #[allow(unused_mut)]
-    let mut cmd = Command::new("yt-dlp");
-    #[cfg(target_os = "windows")]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    cmd
-}
-
 /// Gestionnaire de résolution média (`yt-dlp` + Spotify oEmbed).
 #[derive(Debug, Clone)]
 pub struct MediaResolver {
     cache_dir: PathBuf,
+    tools: MediaTools,
     http: reqwest::Client,
 }
 
 impl MediaResolver {
-    pub fn new(cache_dir: PathBuf) -> Self {
+    pub fn new(cache_dir: PathBuf, tools: MediaTools) -> Self {
         Self {
             cache_dir,
+            tools,
             http: reqwest::Client::new(),
         }
     }
@@ -221,9 +211,13 @@ impl MediaResolver {
         &self.cache_dir
     }
 
-    /// Vérifie la présence de `yt-dlp` dans le `PATH`.
+    pub fn tools(&self) -> &MediaTools {
+        &self.tools
+    }
+
+    /// Vérifie que `yt-dlp` est présent et démarre.
     pub async fn check_availability(&self) -> YtDlpStatus {
-        let output = ytdlp_command().arg("--version").output().await;
+        let output = self.tools.ytdlp_command().arg("--version").output().await;
         match output {
             Ok(out) if out.status.success() => {
                 let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -265,6 +259,18 @@ impl MediaResolver {
             tracing::warn!("Décodage JSON Spotify oEmbed échoué: {e}");
             anyhow!("Impossible de récupérer les informations du titre.")
         })
+    }
+
+    async fn run_ytdlp(&self, args: &[&str]) -> Result<std::process::Output> {
+        self.tools
+            .ytdlp_command()
+            .args(args)
+            .output()
+            .await
+            .map_err(|e| {
+                tracing::error!("Impossible d'exécuter yt-dlp: {e}");
+                anyhow!("L'outil de téléchargement audio est indisponible.")
+            })
     }
 
     /// Résout et télécharge le flux audio brut via `yt-dlp` dans le dossier cache.
@@ -316,24 +322,26 @@ impl MediaResolver {
             .to_string();
 
         // Sélection strictement audio alignée sur ALLOWED_AUDIO_EXTENSIONS (sans fallback /best)
-        let out = ytdlp_command()
-            .args([
-                "-f",
-                YTDLP_AUDIO_FORMAT_SELECTOR,
-                "--no-playlist",
-                "--no-warnings",
-                "--print-json",
-                "-o",
-                &output_template,
-                "--",
-                &ytdlp_target,
-            ])
-            .output()
-            .await
-            .map_err(|e| {
-                tracing::error!("Impossible d'exécuter yt-dlp: {e}");
-                anyhow!("L'outil de téléchargement audio est indisponible.")
-            })?;
+        let args = [
+            "-f",
+            YTDLP_AUDIO_FORMAT_SELECTOR,
+            "--no-playlist",
+            "--no-warnings",
+            "--print-json",
+            "-o",
+            &output_template,
+            "--",
+            &ytdlp_target,
+        ];
+        self.tools.ensure().await.map_err(|e| {
+            tracing::error!("Installation de yt-dlp échouée : {e:#}");
+            anyhow!("L'outil de téléchargement audio est indisponible.")
+        })?;
+        let mut out = self.run_ytdlp(&args).await?;
+        // YouTube a pu changer : un seul nouvel essai, si une version plus récente existe.
+        if !out.status.success() && self.tools.update().await.unwrap_or(false) {
+            out = self.run_ytdlp(&args).await?;
+        }
 
         if !out.status.success() {
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -775,7 +783,7 @@ mod tests {
     #[test]
     fn media_resolver_uses_explicit_cache_dir_outside_temp_dir() {
         let custom_dir = PathBuf::from("/var/lib/los-rodillos-player/ytdlp-cache");
-        let resolver = MediaResolver::new(custom_dir.clone());
+        let resolver = MediaResolver::new(custom_dir.clone(), MediaTools::new(PathBuf::from("tools")));
         assert_eq!(resolver.cache_dir(), custom_dir.as_path());
         assert!(!resolver.cache_dir().starts_with(std::env::temp_dir()));
     }

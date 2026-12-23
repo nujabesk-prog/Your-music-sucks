@@ -349,6 +349,18 @@ pub async fn emit_room_state(app: &AppHandle, room: &RoomState) -> RoomState {
     shown
 }
 
+/// Prévient que le premier lien sera plus long, le temps de télécharger `yt-dlp`.
+pub fn announce_tools_download(app: &AppHandle, state: &AppState) {
+    if !state.media.tools().is_ready() {
+        emit_system_chat(
+            app,
+            ChatEntryKind::System,
+            "Premier lien : téléchargement de yt-dlp (environ 40 Mo), une seule fois…".to_string(),
+            None,
+        );
+    }
+}
+
 pub fn emit_system_chat(
     app: &AppHandle,
     kind: ChatEntryKind,
@@ -927,6 +939,7 @@ pub async fn request_play(
         None,
     );
 
+    announce_tools_download(&app, &state);
     let resolved = state
         .media
         .resolve_and_download(&trimmed)

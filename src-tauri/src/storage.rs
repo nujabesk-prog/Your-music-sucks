@@ -265,6 +265,11 @@ impl StorageManager {
         self.data_dir.join("ytdlp-cache")
     }
 
+    /// Dossier des outils téléchargés par l'application (`yt-dlp`, moteur JavaScript).
+    pub fn tools_dir(&self) -> PathBuf {
+        self.data_dir.join("tools")
+    }
+
     /// Dossier dédié au cache confiné des pochettes validées sous `app_data_dir`.
     pub fn covers_cache_dir(&self) -> PathBuf {
         self.data_dir.join("covers-cache")

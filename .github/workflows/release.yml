@@ -4,12 +4,15 @@ on:
   push:
     branches: ["main"]
     tags: ["v*"]
+    # Un simple changement de README ne relance pas la compilation (sans effet sur les tags).
+    paths-ignore: ["**.md"]
   pull_request:
     branches: ["main"]
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   check:
@@ -88,16 +91,7 @@ jobs:
         run: npm ci
 
       - name: Build Tauri bundles
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-          releaseName: "Your music sucks ${{ github.ref_name }}"
-          releaseBody: "Installeurs Windows (`.exe` / `.msi`), Linux (`.AppImage` / `.deb`) et macOS (`.dmg`)."
-          releaseDraft: true
-          prerelease: false
-          args: ${{ matrix.args }}
+        run: npm run tauri build -- ${{ matrix.args }}
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -108,5 +102,51 @@ jobs:
             src-tauri/target/**/release/bundle/msi/*.msi
             src-tauri/target/**/release/bundle/appimage/*.AppImage
             src-tauri/target/**/release/bundle/deb/*.deb
+            src-tauri/target/**/release/bundle/rpm/*.rpm
             src-tauri/target/**/release/bundle/dmg/*.dmg
           if-no-files-found: ignore
+
+  # Brouillon de release, à relire puis publier à la main. Si macOS a échoué, Windows et Linux
+  # y sont quand même : « Re-run failed jobs » ajoutera le `.dmg` plus tard.
+  release:
+    name: Draft release
+    needs: build-desktop
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: bundles
+
+      # Noms sans numéro de version : les liens du README mènent toujours à la dernière release.
+      - name: Rename installers
+        run: |
+          mkdir release
+          pick() {
+            local found
+            found=$(find bundles -type f -name "$1" -print -quit)
+            if [ -n "$found" ]; then
+              cp "$found" "release/Your-music-sucks-$2"
+            else
+              echo "::warning::Installeur absent : $2"
+            fi
+          }
+          pick "*.exe" windows.exe
+          pick "*.dmg" macos.dmg
+          pick "*.AppImage" linux.AppImage
+          pick "*.deb" linux.deb
+          pick "*.rpm" linux.rpm
+          ls release/*
+
+      - name: Create or complete the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 ||
+            gh release create "$TAG" --draft --verify-tag --title "Your music sucks $TAG" \
+              --notes "Installation : voir le [README](https://github.com/$GH_REPO#readme)."
+          gh release upload "$TAG" release/* --clobber

@@ -41,6 +41,13 @@
         "installMode": "currentUser",
         "languages": ["French", "English"]
       }
+    },
+    "linux": {
+      "deb": { "depends": ["libasound2 | libasound2t64"] },
+      "rpm": { "depends": ["alsa-lib"] }
+    },
+    "macOS": {
+      "signingIdentity": "-"
     }
   }
 }

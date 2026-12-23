@@ -5,6 +5,7 @@ pub mod cover_art;
 pub mod cover_lookup;
 pub mod join_gate;
 pub mod media_keys;
+pub mod media_tools;
 pub mod p2p;
 pub mod p2p_directory;
 pub mod p2p_guards;
@@ -18,6 +19,7 @@ pub mod ytdlp;
 
 use commands::AppState;
 use media_keys::MediaKeysManager;
+use media_tools::MediaTools;
 use storage::{enforce_lru_cache_limit, StorageManager, COVER_CACHE_MAX_BYTES};
 use tauri::Manager;
 use tracing_subscriber::EnvFilter;
@@ -61,7 +63,15 @@ pub fn run() {
                     );
                 }
             }
-            let media = MediaResolver::new(storage.ytdlp_cache_dir());
+            let tools = MediaTools::new(storage.tools_dir());
+            let media = MediaResolver::new(storage.ytdlp_cache_dir(), tools.clone());
+            tauri::async_runtime::spawn(async move {
+                match tools.update().await {
+                    Ok(true) => tracing::info!("yt-dlp mis à jour."),
+                    Ok(false) => {}
+                    Err(err) => tracing::warn!("Mise à jour de yt-dlp impossible : {err:#}"),
+                }
+            });
             let media_keys = MediaKeysManager::init(app.handle());
             app.manage(AppState::new(storage, media, media_keys));
             Ok(())

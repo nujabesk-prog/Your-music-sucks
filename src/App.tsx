@@ -13,7 +13,6 @@ import {
   apiGetFavorites,
   apiGetSavedChannels,
   apiGetUserSettings,
-  apiGetYtDlpStatus,
   apiListAudioDevices,
   apiPausePlayback,
   apiRequestSkip,
@@ -118,13 +117,9 @@ function App() {
       },
     });
 
-    // Chargement initial : sorties cpal, statut yt-dlp, réglages, carnet de salons & favoris
+    // Chargement initial : sorties cpal, réglages, carnet de salons & favoris
     void apiListAudioDevices()
       .then((devices) => store.setDevices(devices))
-      .catch(() => {});
-
-    void apiGetYtDlpStatus()
-      .then((status) => store.setYtDlpStatus(status))
       .catch(() => {});
 
     void apiGetUserSettings()

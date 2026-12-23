@@ -65,8 +65,8 @@ export const interfaceEn = {
   "Veuillez renseigner votre pseudo.": "Please enter your nickname.",
   "Salon « {room} » ouvert": "Room “{room}” is open",
   "Salon retiré du carnet": "Room removed from your list",
-  "yt-dlp non détecté dans le PATH : le partage de fichiers locaux FLAC/WAV/MP3 reste pleinement disponible.":
-    "yt-dlp was not found in the PATH: you can still share local FLAC/WAV/MP3 files.",
+  "Au premier lien YouTube, SoundCloud ou Spotify, l'app téléchargera yt-dlp (environ 40 Mo), une seule fois.":
+    "The first YouTube, SoundCloud or Spotify link makes the app download yt-dlp (about 40 MB), once.",
   "Votre pseudo": "Your nickname",
   "Ex: nomaiden": "E.g. nomaiden",
   "Créer un salon": "Create a room",
@@ -288,6 +288,8 @@ export const backendEn: Record<string, string> = {
     "Couldn't read this track's details.",
   "L'outil de téléchargement audio est indisponible.":
     "The audio download tool is unavailable.",
+  "Premier lien : téléchargement de yt-dlp (environ 40 Mo), une seule fois…":
+    "First link: downloading yt-dlp (about 40 MB), only once…",
   "Impossible de télécharger ce titre.": "Couldn't download this track.",
   "Fichier audio téléchargé invalide.": "The downloaded audio file is invalid.",
   "Format audio non pris en charge.": "Unsupported audio format.",
