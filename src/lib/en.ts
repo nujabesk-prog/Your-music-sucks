@@ -150,6 +150,20 @@ export const interfaceEn = {
   "(vous)": "(you)",
   hôte: "host",
   "La file d'attente est vide.": "The queue is empty.",
+  "Ordre de passage": "Playing order",
+  "Chacun son tour": "Take turns",
+  "Un morceau par personne, dans l'ordre d'arrivée dans le salon.":
+    "One track per person, in the order they joined the room.",
+  Libre: "Free",
+  "Les morceaux passent dans l'ordre d'ajout. L'hôte peut tous les déplacer.":
+    "Tracks play in the order they were added. The host can move any of them.",
+  "Mode choisi par l'hôte : {mode}": "Mode chosen by the host: {mode}",
+  "Faire passer plus tôt": "Play earlier",
+  "Faire passer {title} plus tôt": "Play {title} earlier",
+  "Faire passer plus tard": "Play later",
+  "Faire passer {title} plus tard": "Play {title} later",
+  "Retirer de la file": "Remove from the queue",
+  "Retirer {title} de la file": "Remove {title} from the queue",
   "Glissez un fichier audio ou utilisez !play":
     "Drop an audio file or use !play",
   "Session ({count})": "Session ({count})",

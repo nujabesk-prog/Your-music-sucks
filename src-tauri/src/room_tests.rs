@@ -563,3 +563,152 @@ fn track_texts_are_bounded_and_stripped_of_control_chars() {
     assert_eq!(title.chars().count(), MAX_TRACK_TEXT_CHARS);
     assert!(title.starts_with("abé"));
 }
+
+fn queue_titles(room: &RoomManager) -> Vec<&str> {
+    room.state().queue.iter().map(|t| t.title.as_str()).collect()
+}
+
+/// Ajoute des morceaux nommés d'après leur auteur : `a1` vient du membre `a`.
+fn enqueue_titles(room: &mut RoomManager, titles: &[&str]) {
+    for title in titles {
+        let owner = if title.starts_with('h') { "host" } else { &title[..1] };
+        let track = sample_track(title, owner, AudioFormat::Flac, TrackSource::LocalFile);
+        room.enqueue_track(track).expect("enqueue");
+    }
+}
+
+fn queued_id(room: &RoomManager, title: &str) -> TrackId {
+    let track = room.state().queue.iter().find(|t| t.title == title);
+    track.expect("queued track").id
+}
+
+fn move_track(room: &RoomManager, title: &str, earlier: bool) -> QueueEdit {
+    let track_id = queued_id(room, title);
+    QueueEdit::Move { track_id, earlier }
+}
+
+fn remove_track(room: &RoomManager, title: &str) -> QueueEdit {
+    let track_id = queued_id(room, title);
+    QueueEdit::Remove { track_id }
+}
+
+#[test]
+fn turns_follow_entry_order_whatever_the_order_of_additions() {
+    // `z` est entré avant `a` : l'ordre d'entrée compte, pas celui des identifiants.
+    let mut room = setup_room_with_peers(&["z", "a"]);
+    assert_eq!(room.state().queue_mode, QueueMode::TakeTurns);
+    enqueue_titles(&mut room, &["z1", "z2", "z3", "z4", "z5", "a1", "h1", "a2"]);
+    assert_eq!(queue_titles(&room), ["a1", "h1", "z2", "a2", "z3", "z4", "z5"]);
+
+    // Le tour continue après le morceau en cours, y compris pour un ajout tardif.
+    room.advance_track();
+    enqueue_titles(&mut room, &["h2", "a3"]);
+    assert_eq!(
+        queue_titles(&room),
+        ["h1", "z2", "a2", "h2", "z3", "a3", "z4", "z5"]
+    );
+}
+
+#[test]
+fn departed_member_keeps_their_turn_until_their_tracks_are_played() {
+    let mut room = setup_room_with_peers(&["z", "a"]);
+    enqueue_titles(&mut room, &["h1", "z1", "z2", "a1", "a2"]);
+    room.handle_peer_disconnect(&"z".to_string());
+    assert_eq!(queue_titles(&room), ["z1", "a1", "z2", "a2"]);
+    assert_eq!(room.state().turn_order, ["host", "z", "a"]);
+
+    let edit = remove_track(&room, "z1");
+    assert!(room.edit_queue(&"host".to_string(), edit));
+    let edit = remove_track(&room, "z2");
+    assert!(room.edit_queue(&"host".to_string(), edit));
+    assert_eq!(room.state().turn_order, ["host", "a"]);
+    assert_eq!(queue_titles(&room), ["a1", "a2"]);
+}
+
+#[test]
+fn free_mode_keeps_displayed_order_then_appends() {
+    let mut room = setup_room_with_peers(&["a"]);
+    enqueue_titles(&mut room, &["a1", "a2", "a3", "h1"]);
+    assert_eq!(queue_titles(&room), ["h1", "a2", "a3"]);
+    room.set_queue_mode(QueueMode::Free);
+    enqueue_titles(&mut room, &["a4", "h2"]);
+    assert_eq!(queue_titles(&room), ["h1", "a2", "a3", "a4", "h2"]);
+    room.set_queue_mode(QueueMode::TakeTurns);
+    assert_eq!(queue_titles(&room), ["h1", "a2", "h2", "a3", "a4"]);
+}
+
+#[test]
+fn queue_edits_are_limited_to_own_tracks_except_for_the_host() {
+    let (host, a) = ("host".to_string(), "a".to_string());
+    let mut room = setup_room_with_peers(&["a", "b"]);
+    enqueue_titles(&mut room, &["h1", "a1", "b1", "a2", "b2"]);
+    assert_eq!(queue_titles(&room), ["a1", "b1", "a2", "b2"]);
+
+    // Un membre ne touche ni aux morceaux des autres, ni au salon s'il n'en fait pas partie.
+    let refused = [remove_track(&room, "b1"), move_track(&room, "b2", true)];
+    for edit in refused {
+        assert!(!room.edit_queue(&a, edit));
+    }
+    let edit = remove_track(&room, "a1");
+    assert!(!room.edit_queue(&"intrus".to_string(), edit));
+
+    // Il échange les siens entre eux : ceux de `b` gardent leur rang.
+    let edit = move_track(&room, "a2", true);
+    assert!(room.edit_queue(&a, edit));
+    assert_eq!(queue_titles(&room), ["a2", "b1", "a1", "b2"]);
+    assert!(!room.edit_queue(&a, edit), "déjà le premier des siens");
+
+    // L'hôte ne casse pas le tour de rôle, mais déplace tout en mode libre.
+    let edit = move_track(&room, "b2", true);
+    assert!(!room.edit_queue(&host, edit));
+    room.set_queue_mode(QueueMode::Free);
+    assert!(room.edit_queue(&host, edit));
+    assert_eq!(queue_titles(&room), ["a2", "b1", "b2", "a1"]);
+
+    let edit = remove_track(&room, "b1");
+    assert!(room.edit_queue(&host, edit));
+    assert!(!room.edit_queue(&host, edit), "morceau déjà retiré");
+    assert_eq!(queue_titles(&room), ["a2", "b2", "a1"]);
+}
+
+#[test]
+fn new_host_inherits_queue_mode_turns_and_rights() {
+    let mut room = setup_room_with_peers(&["z", "a"]);
+    enqueue_titles(&mut room, &["h1", "a1", "a2", "z1"]);
+
+    let mut guest = RoomManager::join_room("a".to_string());
+    guest.apply_state_sync(room.state().clone());
+    guest.handle_peer_disconnect(&"host".to_string());
+    assert!(guest.state().is_host);
+    assert_eq!(guest.state().queue_mode, QueueMode::TakeTurns);
+    assert_eq!(queue_titles(&guest), ["z1", "a1", "a2"]);
+    enqueue_titles(&mut guest, &["z2"]);
+    assert_eq!(queue_titles(&guest), ["z1", "a1", "z2", "a2"]);
+    let edit = remove_track(&guest, "z1");
+    assert!(guest.edit_queue(&"a".to_string(), edit));
+}
+
+#[test]
+fn state_from_an_older_host_is_read_as_free_mode() {
+    let room = setup_room_with_peers(&["a"]);
+    let mut json = serde_json::to_value(room.state()).expect("serialize");
+    let fields = json.as_object_mut().expect("object");
+    fields.remove("queue_mode");
+    fields.remove("turn_order");
+    let state: RoomState = serde_json::from_value(json).expect("deserialize");
+    assert_eq!(state.queue_mode, QueueMode::Free);
+    assert!(state.turn_order.is_empty());
+}
+
+#[test]
+fn queue_edit_survives_gossip_and_matches_the_interface_format() {
+    let track_id = Uuid::new_v4();
+    let edit = QueueEdit::Move { track_id, earlier: true };
+    assert_eq!(
+        serde_json::to_value(edit).expect("serialize"),
+        serde_json::json!({ "kind": "move", "track_id": track_id, "earlier": true })
+    );
+    let message = GossipMessage::QueueEdit { requester_id: "a".to_string(), edit };
+    let bytes = serde_json::to_vec(&message).expect("serialize");
+    assert_eq!(serde_json::from_slice::<GossipMessage>(&bytes).expect("decode"), message);
+}

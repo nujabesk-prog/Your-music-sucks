@@ -101,6 +101,8 @@ L'interface existe en français et en anglais. Elle suit la langue de votre syst
 3. **Rejoindre** : collez le ticket dans **Rejoindre avec un ticket**, puis cliquez sur **Rejoindre**.
 4. **Ajouter de la musique** : glissez un fichier dans la fenêtre (FLAC, WAV, AIFF, ALAC, MP3, OGG, AAC) ou tapez `!play` dans le chat.
 
+Dans l'onglet **File**, l'hôte choisit l'ordre de passage : **Chacun son tour** (un morceau par personne, par défaut) ou **Libre** (ordre d'ajout, que l'hôte peut changer). Chacun peut retirer ses morceaux, et l'hôte tous.
+
 Les morceaux reçus sont effacés à la sortie du salon, sauf si vous choisissez de les garder.
 
 Sur un ordinateur modeste, activez **Mode sobre** dans les **Réglages** : il retire les animations et les effets décoratifs, sans toucher au son.

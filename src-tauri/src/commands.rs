@@ -22,13 +22,13 @@ use crate::p2p_guards::{
     sanitize_cover_url_option, PlayRequestRateLimiter, MAX_CONCURRENT_YTDLP_DOWNLOADS,
 };
 use crate::p2p_runtime::{
-    broadcast_gossip, host_now_ms, prefetch_next_queued_track, prepare_track_for_playback,
+    self, broadcast_gossip, host_confirm_skip, host_now_ms, prefetch_next_queued_track, prepare_track_for_playback,
     schedule_local_play, spawn_gossip_loop, spawn_guest_clock_sync_loop, spawn_host_heartbeat_loop,
     spawn_host_track_end_loop, spawn_online_cover_lookup, sync_local_playback,
 };
 use crate::p2p_sync::{displayed_position_ms, PublicRoomAnnouncement, RoomTicket};
 use crate::room::{
-    hash_room_password, GossipMessage, PeerInfo, PlaybackStatus, RoomManager, RoomState,
+    hash_room_password, GossipMessage, PeerInfo, PlaybackStatus, QueueEdit, QueueMode, RoomManager, RoomState,
     SkipOutcome, Track, TrackSource,
 };
 use crate::storage::{
@@ -1287,6 +1287,7 @@ pub async fn request_skip(app: AppHandle, state: State<'_, AppState>) -> Result<
         },
     )
     .await;
+    host_confirm_skip(&state, &outcome).await;
 
     match outcome {
         SkipOutcome::OwnerSkip {
@@ -1347,6 +1348,18 @@ pub async fn request_skip(app: AppHandle, state: State<'_, AppState>) -> Result<
         SkipOutcome::NoActiveTrack | SkipOutcome::UnknownPeer | SkipOutcome::StaleTrack { .. } => {}
     }
 
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_queue_mode(mode: QueueMode, app: AppHandle) -> Result<(), String> {
+    p2p_runtime::set_queue_mode(&app, mode).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn edit_queue(edit: QueueEdit, app: AppHandle) -> Result<(), String> {
+    p2p_runtime::edit_queue(&app, edit).await;
     Ok(())
 }
 

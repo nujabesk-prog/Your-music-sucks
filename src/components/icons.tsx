@@ -26,6 +26,8 @@ function themed(Modern: LucideIcon, ascii: string) {
 }
 
 // Boutons sans libellé
+export const ArrowDown = themed(Lucide.ArrowDown, "dn");
+export const ArrowUp = themed(Lucide.ArrowUp, "up");
 export const Copy = themed(Lucide.Copy, "cp");
 export const Download = themed(Lucide.Download, "dl");
 export const Heart = themed(Lucide.Heart, "+");

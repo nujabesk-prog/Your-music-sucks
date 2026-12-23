@@ -101,6 +101,8 @@ The interface comes in English and French. It follows your system language; to c
 3. **Join**: paste the ticket under **Join with a ticket**, then click **Join**.
 4. **Add music**: drop a file into the window (FLAC, WAV, AIFF, ALAC, MP3, OGG, AAC) or type `!play` in the chat.
 
+In the **Queue** tab, the host picks the playing order: **Take turns** (one track per person, the default) or **Free** (order of addition, which the host can change). You can remove your own tracks, and the host can remove any.
+
 Received tracks are deleted when you leave the room, unless you choose to keep them.
 
 On a modest computer, turn on **Plain mode** in **Settings**: it removes animations and decorative effects without touching the sound.

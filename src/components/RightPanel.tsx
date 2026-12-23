@@ -15,6 +15,7 @@ import {
   SkipForward,
   Terminal,
 } from "./icons";
+import { QueueModePicker, QueueTrackActions } from "./QueueControls";
 import { MembersButton, MembersList } from "./RoomMembers";
 import { executeChatInput } from "../lib/commands";
 import { errorText, t, tBackend, tExact } from "../lib/i18n";
@@ -176,6 +177,7 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
             {badge} · {formatDuration(track.duration_ms)}
           </div>
         </div>
+        <QueueTrackActions track={track} index={index} />
       </div>
     );
   }
@@ -207,7 +209,7 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
         </div>
         <div className="mt-1 flex items-center gap-2">
           <span
-            className={`rounded px-1.5 py-0.5 font-mono text-[9px] ${
+            className={`whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[9px] ${
               lossless
                 ? "bg-amber-400/15 text-amber-300"
                 : "bg-white/[0.06] text-zinc-400"
@@ -220,6 +222,7 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
           </span>
         </div>
       </div>
+      <QueueTrackActions track={track} index={index} />
     </div>
   );
 }
@@ -419,6 +422,7 @@ export function RightPanel() {
         </>
       )}
 
+      {activeTab === "queue" && <QueueModePicker />}
       {activeTab === "queue" && (
         <div className="flex-1 space-y-2 overflow-y-auto px-3.5 py-3">
           {queue.length === 0 ? (

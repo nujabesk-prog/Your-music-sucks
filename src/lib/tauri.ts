@@ -9,6 +9,8 @@ import type {
   FavoriteTrack,
   P2pStatus,
   PublicRoomAnnouncement,
+  QueueEdit,
+  QueueMode,
   RoomSessionSnapshot,
   RoomState,
   SavedChannel,
@@ -172,6 +174,16 @@ export async function apiResumePlayback(): Promise<void> {
 
 export async function apiRequestSkip(): Promise<void> {
   return invoke("request_skip");
+}
+
+/** Sans effet si l'utilisateur n'est pas l'hôte. */
+export async function apiSetQueueMode(mode: QueueMode): Promise<void> {
+  return invoke("set_queue_mode", { mode });
+}
+
+/** Un invité envoie sa demande à l'hôte : la file change quand celui-ci l'a acceptée. */
+export async function apiEditQueue(edit: QueueEdit): Promise<void> {
+  return invoke("edit_queue", { edit });
 }
 
 export async function apiSeekTrack(positionMs: number): Promise<void> {

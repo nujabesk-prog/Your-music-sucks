@@ -87,6 +87,8 @@ pub fn run() {
             commands::pause_playback,
             commands::resume_playback,
             commands::request_skip,
+            commands::set_queue_mode,
+            commands::edit_queue,
             commands::seek_track,
             commands::get_saved_channels,
             commands::delete_saved_channel,

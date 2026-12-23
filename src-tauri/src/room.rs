@@ -250,6 +250,33 @@ pub struct PlaybackState {
     pub ready_peers: HashSet<PeerId>,
 }
 
+/// Ordre de passage des morceaux, choisi par l'hôte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueMode {
+    /// Un morceau par membre à tour de rôle, dans l'ordre d'entrée dans le salon.
+    #[default]
+    TakeTurns,
+    /// Ordre d'ajout, que l'hôte peut changer librement.
+    Free,
+}
+
+impl QueueMode {
+    /// Un hôte d'une version antérieure ne précise rien : sa file suit l'ordre d'ajout.
+    fn of_older_host() -> Self {
+        Self::Free
+    }
+}
+
+/// Modification de la file demandée par un membre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum QueueEdit {
+    Remove { track_id: TrackId },
+    /// Avance ou recule le morceau d'un rang parmi ceux que le membre peut déplacer.
+    Move { track_id: TrackId, earlier: bool },
+}
+
 /// État autoritaire complet du salon, synchronisé vers les invités et reflété dans Zustand.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct RoomState {
@@ -262,7 +289,13 @@ pub struct RoomState {
     #[serde(default)]
     pub requires_password: bool,
     pub peers: BTreeMap<PeerId, PeerInfo>,
+    /// Prochains morceaux, toujours dans leur ordre de passage réel.
     pub queue: VecDeque<Track>,
+    #[serde(default = "QueueMode::of_older_host")]
+    pub queue_mode: QueueMode,
+    /// Membres dans leur ordre d'entrée. Un membre parti y reste tant qu'il a des morceaux.
+    #[serde(default)]
+    pub turn_order: Vec<PeerId>,
     pub playback: PlaybackState,
     pub skip_vote_track_id: Option<TrackId>,
     pub skip_votes: HashSet<PeerId>,
@@ -377,6 +410,11 @@ pub enum GossipMessage {
         requester_id: PeerId,
         track_id: TrackId,
     },
+    /// Demande d'un invité : seul l'hôte la traite, après vérification des droits.
+    QueueEdit {
+        requester_id: PeerId,
+        edit: QueueEdit,
+    },
     Pause {
         requester_id: PeerId,
         position_ms: u64,
@@ -455,12 +493,14 @@ impl RoomManager {
             state: RoomState {
                 room_name,
                 host_id: host_id.clone(),
-                local_peer_id: host_id,
+                local_peer_id: host_id.clone(),
                 is_host: true,
                 is_public,
                 requires_password,
                 peers,
                 queue: VecDeque::new(),
+                queue_mode: QueueMode::default(),
+                turn_order: vec![host_id.clone()],
                 playback: PlaybackState::default(),
                 skip_vote_track_id: None,
                 skip_votes: HashSet::new(),
@@ -516,6 +556,9 @@ impl RoomManager {
 
     /// Ajoute ou met à jour un pair dans le salon.
     pub fn upsert_peer(&mut self, peer: PeerInfo) {
+        if !self.state.turn_order.contains(&peer.id) {
+            self.state.turn_order.push(peer.id.clone());
+        }
         self.state.peers.insert(peer.id.clone(), peer);
     }
 
@@ -551,7 +594,107 @@ impl RoomManager {
             Err("La file d'attente est pleine.")
         } else {
             self.state.queue.push_back(track);
+            self.arrange_queue();
             Ok(false)
+        }
+    }
+
+    /// Change l'ordre de passage. Le mode libre part de la file telle qu'elle est affichée.
+    pub fn set_queue_mode(&mut self, mode: QueueMode) {
+        self.state.queue_mode = mode;
+        self.arrange_queue();
+    }
+
+    /// Applique une modification de la file si `requester_id` en a le droit.
+    ///
+    /// Chacun retire ses morceaux et les réordonne entre eux, sans toucher au rang des autres.
+    /// L'hôte retire tous les morceaux, et les déplace tous en mode libre.
+    pub fn edit_queue(&mut self, requester_id: &PeerId, edit: QueueEdit) -> bool {
+        if !self.state.peers.contains_key(requester_id) {
+            return false;
+        }
+        let is_host = *requester_id == self.state.host_id;
+        let moves_all = is_host && self.state.queue_mode == QueueMode::Free;
+        let queue = &mut self.state.queue;
+        let (QueueEdit::Remove { track_id } | QueueEdit::Move { track_id, .. }) = edit;
+        let Some(index) = queue.iter().position(|t| t.id == track_id) else {
+            return false;
+        };
+        let is_own = queue[index].added_by == *requester_id;
+
+        match edit {
+            QueueEdit::Remove { .. } => {
+                if !is_own && !is_host {
+                    return false;
+                }
+                queue.remove(index);
+                self.arrange_queue();
+            }
+            QueueEdit::Move { earlier, .. } => {
+                if !is_own && !moves_all {
+                    return false;
+                }
+                let can_swap = |i: &usize| moves_all || queue[*i].added_by == *requester_id;
+                let target = if earlier {
+                    (0..index).rev().find(can_swap)
+                } else {
+                    (index + 1..queue.len()).find(can_swap)
+                };
+                let Some(target) = target else {
+                    return false;
+                };
+                queue.swap(index, target);
+            }
+        }
+        true
+    }
+
+    /// Oublie les membres partis sans morceau restant puis, en mode « chacun son tour »,
+    /// range la file : le tour reprend après l'auteur du morceau en cours.
+    fn arrange_queue(&mut self) {
+        let RoomState {
+            peers,
+            queue,
+            queue_mode,
+            turn_order,
+            playback,
+            ..
+        } = &mut self.state;
+        let current_owner = playback.current_track.as_ref().map(|t| &t.added_by);
+        let owners: Vec<&PeerId> = current_owner
+            .into_iter()
+            .chain(queue.iter().map(|t| &t.added_by))
+            .collect();
+        turn_order.retain(|id| peers.contains_key(id) || owners.contains(&id));
+        for owner in owners {
+            if !turn_order.contains(owner) {
+                turn_order.push(owner.clone());
+            }
+        }
+        if *queue_mode != QueueMode::TakeTurns {
+            return;
+        }
+
+        let first = current_owner
+            .and_then(|owner| turn_order.iter().position(|id| id == owner))
+            .map_or(0, |index| index + 1);
+        let mut waiting: BTreeMap<PeerId, VecDeque<Track>> = BTreeMap::new();
+        for track in queue.drain(..) {
+            waiting
+                .entry(track.added_by.clone())
+                .or_default()
+                .push_back(track);
+        }
+        for owner in turn_order.iter().cycle().skip(first) {
+            if waiting.is_empty() {
+                break;
+            }
+            if let Some(tracks) = waiting.get_mut(owner) {
+                queue.extend(tracks.pop_front());
+                if tracks.is_empty() {
+                    waiting.remove(owner);
+                }
+            }
         }
     }
 
@@ -728,6 +871,7 @@ impl RoomManager {
 
         self.state.skip_votes.remove(peer_id);
         self.state.playback.ready_peers.remove(peer_id);
+        self.arrange_queue();
 
         // Migration d'hôte déterministe si l'hôte vient de quitter
         let mut new_host: Option<PeerInfo> = None;

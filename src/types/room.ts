@@ -57,6 +57,13 @@ export interface PlaybackState {
   ready_peers: string[];
 }
 
+/** Ordre de passage des morceaux, choisi par l'hôte. */
+export type QueueMode = "take_turns" | "free";
+
+export type QueueEdit =
+  | { kind: "remove"; track_id: string }
+  | { kind: "move"; track_id: string; earlier: boolean };
+
 export interface RoomState {
   room_name: string;
   host_id: string;
@@ -66,6 +73,7 @@ export interface RoomState {
   requires_password: boolean;
   peers: Record<string, PeerInfo>;
   queue: Track[];
+  queue_mode: QueueMode;
   playback: PlaybackState;
   skip_vote_track_id: string | null;
   skip_votes: string[];
