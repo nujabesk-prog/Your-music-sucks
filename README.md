@@ -45,8 +45,8 @@ Téléchargez le nouveau fichier et installez-le par-dessus l'ancien.
 L'interface existe en français et en anglais. Elle suit la langue de votre système ; pour en changer, ouvrez les **Réglages**, puis **Langue / Language**.
 
 1. **Créer un salon** : choisissez un pseudo et un nom de salon, laissez **Privé**, puis cliquez sur **Ouvrir en Privé**.
-2. **Inviter** : cliquez sur **Copier le ticket** et envoyez-le à vos amis.
-3. **Rejoindre** : collez le ticket dans **Rejoindre avec un ticket**, puis cliquez sur **Rejoindre**.
+2. **Inviter** : cliquez sur **Copier le ticket** et envoyez-le à vos amis. C'est un code court, comme `K7QX2-M9RT0`, que vous pouvez aussi dicter.
+3. **Rejoindre** : collez ou tapez le ticket dans **Rejoindre avec un ticket**, puis cliquez sur **Rejoindre**.
 4. **Ajouter de la musique** : glissez un fichier dans la fenêtre (FLAC, WAV, AIFF, ALAC, MP3, OGG, AAC) ou tapez `!play` dans le chat.
 
 Dans l'onglet **Queue**, l'hôte choisit l'ordre de passage : **Chacun son tour** (un morceau par personne, par défaut) ou **Libre** (ordre d'ajout, que l'hôte peut changer). Chacun peut retirer ses morceaux, et l'hôte tous.

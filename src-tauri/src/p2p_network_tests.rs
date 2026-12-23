@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use iroh::address_lookup::memory::MemoryLookup;
 use iroh_gossip::Event;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::timeout;
 
 use super::*;
@@ -14,7 +15,58 @@ use crate::room::{
 
 const WAIT: Duration = Duration::from_secs(15);
 
+/// Annuaire local : garde ce qu'on y dépose (PUT) et le rend tel quel (GET).
+fn spawn_directory() -> Url {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let url = format!("http://{}/pkarr", listener.local_addr().expect("addr"));
+    let listener = tokio::net::TcpListener::from_std(listener).expect("listener");
+    tokio::spawn(async move {
+        let records = Arc::new(Mutex::new(HashMap::<String, Vec<u8>>::new()));
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let records = Arc::clone(&records);
+            tokio::spawn(async move {
+                let mut request = Vec::new();
+                let (head, body_start) = loop {
+                    if stream.read_buf(&mut request).await.expect("lecture") == 0 {
+                        return;
+                    }
+                    if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break (String::from_utf8_lossy(&request[..end]).into_owned(), end + 4);
+                    }
+                };
+                let path = head.split(' ').nth(1).expect("chemin").to_string();
+                let (status, body) = if head.starts_with("PUT") {
+                    let length: usize = head
+                        .lines()
+                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length: ")?.parse().ok())
+                        .expect("content-length");
+                    while request.len() < body_start + length {
+                        stream.read_buf(&mut request).await.expect("lecture");
+                    }
+                    let record = request[body_start..].to_vec();
+                    records.lock().expect("fiches").insert(path, record);
+                    ("204 No Content", Vec::new())
+                } else {
+                    match records.lock().expect("fiches").get(&path) {
+                        Some(record) => ("200 OK", record.clone()),
+                        None => ("404 Not Found", Vec::new()),
+                    }
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes()).await;
+                let _ = stream.write_all(&body).await;
+            });
+        }
+    });
+    url.parse().expect("url")
+}
+
 struct TestNet {
+    directory: Url,
     lookup: MemoryLookup,
     root: PathBuf,
 }
@@ -22,8 +74,16 @@ struct TestNet {
 impl TestNet {
     fn new() -> Self {
         Self {
+            directory: spawn_directory(),
             lookup: MemoryLookup::new(),
             root: std::env::temp_dir().join(format!("rodillos-net-{}", Uuid::new_v4())),
+        }
+    }
+
+    fn manager(&self) -> P2pManager {
+        P2pManager {
+            directory: self.directory.clone(),
+            ..P2pManager::default()
         }
     }
 
@@ -53,7 +113,7 @@ impl TestNet {
     ) -> TestHost {
         let endpoint = self.endpoint(secret_key).await;
         let state = room.state().clone();
-        let mut manager = P2pManager::new();
+        let mut manager = self.manager();
         let options = HostOptions {
             room_id,
             room_name: "Salon".to_string(),
@@ -64,12 +124,18 @@ impl TestNet {
                 Box::pin(async move { state })
             }),
         };
-        let (_, _, ticket, receiver) = manager
+        let HostedRoom {
+            code,
+            ticket,
+            receiver,
+            ..
+        } = manager
             .host_on(endpoint, false, options, &self.root)
             .await
             .expect("host");
         TestHost {
             manager,
+            code: code.to_string(),
             ticket,
             receiver,
         }
@@ -77,12 +143,12 @@ impl TestNet {
 
     async fn join(&self, ticket: &str, password: Option<&str>) -> (P2pManager, Result<JoinedRoom>) {
         let endpoint = self.endpoint(SecretKey::generate()).await;
-        let mut manager = P2pManager::new();
-        let ticket = RoomTicket::decode(ticket).expect("ticket");
+        let mut manager = self.manager();
+        let invite = RoomInvite::parse(ticket).expect("ticket");
         let joined = manager
             .join_on(
                 endpoint,
-                ticket,
+                invite,
                 false,
                 password.map(str::to_string),
                 &self.root,
@@ -100,6 +166,7 @@ impl Drop for TestNet {
 
 struct TestHost {
     manager: P2pManager,
+    code: String,
     ticket: String,
     receiver: GossipReceiver,
 }
@@ -177,6 +244,62 @@ async fn password_is_checked_before_entry_and_ticket_never_reveals_the_topic() {
     assert!(joined.state.playback.current_track.is_some());
 }
 
+/// Le ticket court mène au même salon, et le mot de passe reste vérifié par l'hôte.
+#[tokio::test(flavor = "multi_thread")]
+async fn short_code_opens_the_room_and_keeps_the_password() {
+    let net = TestNet::new();
+    let host = net.host(room_with_tracks(1), Some("s3cret")).await;
+    assert_eq!(host.code.len(), 11);
+
+    let (_, refused) = net.join(&host.code, None).await;
+    let err = refused.err().expect("refus sans mot de passe").to_string();
+    assert_eq!(err, "Ce salon est protégé par un mot de passe.");
+
+    let typed = host.code.to_lowercase().replace('-', " ");
+    let (guest, joined) = net.join(&typed, Some("s3cret")).await;
+    let joined = joined.expect("entrée acceptée");
+    assert_eq!(guest.topic_id(), host.manager.topic_id());
+    assert_eq!(guest.room_id(), host.manager.room_id());
+    // Le ticket complet reconstitué sert à revenir depuis le carnet, sans l'annuaire.
+    let full = joined.ticket.encode().expect("ticket");
+    assert_eq!(joined.ticket.room_name, "Salon");
+    let (_, again) = net.join(&full, Some("s3cret")).await;
+    again.expect("retour avec le ticket complet");
+
+    let err = net.join("00000-00000", None).await.1.err().expect("inconnu");
+    assert!(err.to_string().starts_with("Salon introuvable"), "{err}");
+}
+
+/// Qui connaît le ticket peut remplacer la fiche, mais pas attirer les invités chez soi.
+#[tokio::test(flavor = "multi_thread")]
+async fn someone_with_the_code_cannot_impersonate_the_host() {
+    let net = TestNet::new();
+    let host = net.host(room_with_tracks(0), Some("s3cret")).await;
+    let code = RoomCode::parse(&host.code).expect("code");
+    let room_id = host.manager.room_id().expect("salon");
+
+    let guest = net.endpoint(SecretKey::generate()).await;
+    let host_id = host.manager.host_endpoint_id().expect("hôte");
+    let found = code.resolve(&guest, &net.directory).await.expect("fiche");
+    assert_eq!(found, (host_id, room_id));
+
+    let intruder = net.endpoint(SecretKey::generate()).await;
+    let _forged = code
+        .publish(&intruder, &net.directory, room_id)
+        .await
+        .expect("fausse fiche");
+    let err = timeout(WAIT, async {
+        loop {
+            if let Err(err) = code.resolve(&guest, &net.directory).await {
+                return err.to_string();
+            }
+        }
+    })
+    .await
+    .expect("la fausse fiche doit être refusée");
+    assert_eq!(err, "Ticket de salon invalide.");
+}
+
 /// Un salon rouvert garde son ticket et son mot de passe, mais change de topic secret.
 #[tokio::test(flavor = "multi_thread")]
 async fn reopened_room_keeps_its_ticket_and_password() {
@@ -193,6 +316,7 @@ async fn reopened_room_keeps_its_ticket_and_password() {
 
     let reopened = net.host_as(key, room_id, room_with_tracks(0), hash).await;
     assert_eq!(reopened.ticket, first.ticket);
+    assert_eq!(reopened.code, first.code);
     assert_ne!(reopened.manager.topic_id(), first_topic);
 
     let (_, refused) = net.join(&first.ticket, None).await;

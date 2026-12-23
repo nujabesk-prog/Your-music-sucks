@@ -45,8 +45,8 @@ Download the new file and install it over the old one.
 The interface comes in English and French. It follows your system language; to change it, open **Settings**, then **Langue / Language**.
 
 1. **Create a room**: pick a nickname and a room name, leave **Private** selected, then click **Open as private**.
-2. **Invite**: click **Copy ticket** and send it to your friends.
-3. **Join**: paste the ticket under **Join with a ticket**, then click **Join**.
+2. **Invite**: click **Copy ticket** and send it to your friends. It is a short code, like `K7QX2-M9RT0`, that you can also read out loud.
+3. **Join**: paste or type the ticket under **Join with a ticket**, then click **Join**.
 4. **Add music**: drop a file into the window (FLAC, WAV, AIFF, ALAC, MP3, OGG, AAC) or type `!play` in the chat.
 
 In the **Queue** tab, the host picks the playing order: **Take turns** (one track per person, the default) or **Free** (order of addition, which the host can change). You can remove your own tracks, and the host can remove any.

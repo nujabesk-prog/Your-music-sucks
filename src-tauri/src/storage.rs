@@ -184,7 +184,11 @@ pub struct SavedChannel {
     pub id: String,
     pub name: String,
     pub topic_id: String,
+    /// Ticket complet `vinyl1:`, même si le salon a été rejoint avec un ticket court.
     pub ticket: String,
+    /// Ticket court à partager, inconnu pour un salon enregistré par la version 0.2.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
     pub is_host: bool,
     pub is_public: bool,
     pub last_joined_at: u64,
@@ -197,6 +201,11 @@ pub struct SavedChannel {
 }
 
 impl SavedChannel {
+    /// Ticket affiché et copié : le court s'il est connu.
+    pub fn shared_ticket(&self) -> &str {
+        self.code.as_deref().unwrap_or(&self.ticket)
+    }
+
     /// Vrai si cet ordinateur héberge le salon. Le ticket fait foi : une ancienne version
     /// notait « invité » l'hôte qui rejoignait son propre salon.
     pub fn is_hosted_by(&self, local_id: Option<EndpointId>) -> bool {
@@ -655,6 +664,7 @@ mod tests {
             name: "Studio A".to_string(),
             topic_id: "topic-a".to_string(),
             ticket: "vinyl1:aaa".to_string(),
+            code: None,
             is_host: true,
             is_public: false,
             last_joined_at: 100,
@@ -666,6 +676,7 @@ mod tests {
             name: "Club Public".to_string(),
             topic_id: "topic-b".to_string(),
             ticket: "vinyl1:bbb".to_string(),
+            code: None,
             is_host: false,
             is_public: true,
             last_joined_at: 200,
@@ -701,6 +712,7 @@ mod tests {
             )
             .encode()
             .expect("ticket"),
+            code: None,
             is_host: false,
             is_public: false,
             last_joined_at: 1,
@@ -912,6 +924,7 @@ mod tests {
             name: "Salon Test".to_string(),
             topic_id: "topic-sanitized".to_string(),
             ticket: "vinyl1:aa".to_string(),
+            code: None,
             is_host: true,
             is_public: false,
             last_joined_at: 1_000,

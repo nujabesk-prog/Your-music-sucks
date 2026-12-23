@@ -311,6 +311,8 @@ export const backendEn: Record<string, string> = {
   "Impossible de générer le ticket du salon.":
     "Couldn't create the room ticket.",
   "Ticket de salon invalide.": "Invalid room ticket.",
+  "Salon introuvable : vérifiez le ticket, votre connexion, et que le salon est ouvert.":
+    "Room not found: check the ticket, your connection, and that the room is open.",
   "Ce salon est protégé par un mot de passe.":
     "This room is password protected.",
   "Mot de passe incorrect.": "Wrong password.",

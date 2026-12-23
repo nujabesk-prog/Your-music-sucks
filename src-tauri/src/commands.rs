@@ -19,6 +19,7 @@ use crate::lastfm::{open_in_browser, Lastfm, LastfmStatus};
 use crate::media_keys::MediaKeysManager;
 use crate::p2p::{sanitize_audio_ext, BlobTransfers, HostOptions, JoinedRoom, P2pManager, P2pStatus};
 use crate::p2p_directory::{PublicDirectoryListener, spawn_public_room_announcer};
+use crate::p2p_code::{HostedRoom, OWN_ROOM_ERROR, RoomInvite};
 use crate::p2p_guards::{
     sanitize_cover_url_option, PlayRequestRateLimiter, MAX_CONCURRENT_YTDLP_DOWNLOADS,
 };
@@ -575,7 +576,16 @@ pub async fn reopen_room(
         .ok_or("Ce salon n'est plus dans votre carnet.")?;
 
     if !channel.is_hosted_by(Some(load_identity(&state)?.public())) {
-        return enter_room(&channel.ticket, trimmed_user, password, &app, &state).await;
+        // Le ticket complet évite de repasser par l'annuaire.
+        return enter_room(
+            &channel.ticket,
+            channel.code,
+            trimmed_user,
+            password,
+            &app,
+            &state,
+        )
+        .await;
     }
 
     let ticket = RoomTicket::decode(&channel.ticket).map_err(|e| format!("{e:#}"))?;
@@ -647,7 +657,13 @@ async fn host_room(
             &sessions_dir,
         )
         .await;
-    let (host_id, room_id, ticket, gossip_rx) = match hosted {
+    let HostedRoom {
+        host_id,
+        room_id,
+        code,
+        ticket: full_ticket,
+        receiver: gossip_rx,
+    } = match hosted {
         Ok(hosted) => hosted,
         Err(err) => {
             show_no_room(app, state).await;
@@ -655,11 +671,13 @@ async fn host_room(
         }
     };
 
+    let ticket = code.to_string();
     let _ = state.storage.upsert_channel(SavedChannel {
         id: room_id.to_string(),
         name: name.clone(),
         topic_id: room_id.to_string(),
-        ticket: ticket.clone(),
+        ticket: full_ticket,
+        code: Some(ticket.clone()),
         is_host: true,
         is_public,
         last_joined_at: now_unix_secs(),
@@ -729,22 +747,36 @@ pub async fn join_room(
     if trimmed_ticket.is_empty() || trimmed_user.is_empty() {
         return Err("Le ticket de salon et le pseudo sont requis.".to_string());
     }
-    enter_room(trimmed_ticket, trimmed_user, password, &app, &state).await
+    enter_room(trimmed_ticket, None, trimmed_user, password, &app, &state).await
 }
 
+/// `code` : ticket court déjà connu d'un salon du carnet, rejoint avec son ticket complet.
 async fn enter_room(
     ticket: &str,
+    code: Option<String>,
     username: &str,
     password: Option<String>,
     app: &AppHandle,
     state: &AppState,
 ) -> Result<RoomSessionSnapshot, String> {
     let secret_key = load_identity(state)?;
-    let own_ticket = RoomTicket::decode(ticket)
-        .and_then(|t| t.host_endpoint_id())
-        .is_ok_and(|host_id| host_id == secret_key.public());
-    if own_ticket {
-        return Err("Ce salon est le vôtre : relancez-le depuis « Mes Salons ».".to_string());
+    // Vérifié avant de quitter le salon en cours.
+    let invite = RoomInvite::parse(ticket).map_err(|e| format!("{e:#}"))?;
+    let (code, own_room) = match &invite {
+        RoomInvite::Code(typed) => {
+            let typed = typed.to_string();
+            let own = state.storage.load_channels().iter().any(|c| {
+                c.code.as_ref() == Some(&typed) && c.is_hosted_by(Some(secret_key.public()))
+            });
+            (Some(typed), own)
+        }
+        RoomInvite::Ticket(t) => (
+            code,
+            t.host_endpoint_id().ok() == Some(secret_key.public()),
+        ),
+    };
+    if own_room {
+        return Err(OWN_ROOM_ERROR.to_string());
     }
 
     state.stop_playback().await;
@@ -760,8 +792,8 @@ async fn enter_room(
         .p2p
         .lock()
         .await
-        .join_with_ticket(
-            ticket,
+        .join_with_invite(
+            invite,
             secret_key,
             settings.privacy_relay_only,
             clean_password(password),
@@ -783,11 +815,14 @@ async fn enter_room(
 
     let topic_hex = parsed_ticket.topic_id().to_string();
 
+    let full_ticket = parsed_ticket.encode().map_err(|e| format!("{e:#}"))?;
+    let shared_ticket = code.clone().unwrap_or_else(|| full_ticket.clone());
     let _ = state.storage.upsert_channel(SavedChannel {
         id: topic_hex,
         name: parsed_ticket.room_name.clone(),
         topic_id: parsed_ticket.topic_id().to_string(),
-        ticket: ticket.to_string(),
+        ticket: full_ticket,
+        code,
         is_host: false,
         is_public: parsed_ticket.is_public,
         last_joined_at: now_unix_secs(),
@@ -806,7 +841,7 @@ async fn enter_room(
 
     let snapshot_state = manager.state().clone();
     *state.room.lock().await = manager;
-    *state.ticket.lock().await = Some(ticket.to_string());
+    *state.ticket.lock().await = Some(shared_ticket.clone());
 
     let gossip_task = spawn_gossip_loop(app.clone(), gossip_rx);
     let clock_task = spawn_guest_clock_sync_loop(app.clone());
@@ -821,7 +856,7 @@ async fn enter_room(
 
     let p2p_status = state.p2p.lock().await.status();
     let snapshot_state = emit_room_state(app, &snapshot_state).await;
-    let _ = app.emit(EVENT_ROOM_TICKET, Some(ticket.to_string()));
+    let _ = app.emit(EVENT_ROOM_TICKET, Some(shared_ticket.clone()));
     let _ = app.emit(EVENT_P2P_STATUS, p2p_status);
     emit_system_chat(
         app,
@@ -832,7 +867,7 @@ async fn enter_room(
 
     Ok(RoomSessionSnapshot {
         state: snapshot_state,
-        ticket: Some(ticket.to_string()),
+        ticket: Some(shared_ticket),
         p2p_status,
     })
 }
@@ -1491,9 +1526,9 @@ fn view_channels(state: &AppState, channels: Vec<SavedChannel>) -> Vec<SavedChan
         .map(|channel| SavedChannelView {
             is_host: channel.is_hosted_by(local_id),
             needs_password: channel.needs_password(),
+            ticket: channel.shared_ticket().to_string(),
             id: channel.id,
             name: channel.name,
-            ticket: channel.ticket,
             is_public: channel.is_public,
         })
         .collect()

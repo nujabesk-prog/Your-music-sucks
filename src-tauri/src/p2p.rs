@@ -11,6 +11,7 @@ use std::time::Duration;
 use anyhow::{anyhow, Context, Result};
 use bytes::Bytes;
 use futures_lite::{Stream, StreamExt};
+use iroh::address_lookup::PkarrPublisher;
 use iroh::endpoint::presets;
 use iroh::protocol::Router;
 use iroh::{Endpoint, EndpointId, RelayMode, SecretKey};
@@ -23,6 +24,7 @@ use iroh_blobs::{BlobsProtocol, Hash};
 use iroh_gossip::{Gossip, GossipReceiver, GossipSender, TopicId};
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::JoinHandle;
+use url::Url;
 use uuid::Uuid;
 
 use crate::audio_decode::verify_audio_content;
@@ -30,6 +32,7 @@ use crate::cover_art::{
     build_safe_cover_path, detect_cover_format, sanitize_cover_ext, MAX_COVER_SIZE_BYTES,
 };
 use crate::join_gate::{JOIN_ALPN, JoinGate, RoomSnapshot, request_join};
+use crate::p2p_code::{DEFAULT_DIRECTORY, HostedRoom, OWN_ROOM_ERROR, RoomCode, RoomInvite};
 use crate::p2p_guards::MAX_GOSSIP_PAYLOAD_BYTES;
 use crate::p2p_sync::{MonotonicClockSync, RoomTicket, public_directory_topic_id};
 use crate::room::{GossipMessage, PeerId, RoomState};
@@ -129,10 +132,18 @@ pub struct P2pSession {
     /// Identifiant public du salon, celui qui figure dans le ticket.
     pub room_id: TopicId,
     pub host_endpoint_id: EndpointId,
+    /// Invitation publiée par l'hôte, `None` chez un invité.
+    invite: Option<HostInvite>,
     pub privacy_relay_only: bool,
     pub clock: Arc<Mutex<MonotonicClockSync>>,
     pub peer_rtts_ms: Arc<Mutex<HashMap<PeerId, u64>>>,
     pub tasks: Vec<JoinHandle<()>>,
+}
+
+struct HostInvite {
+    ticket: String,
+    /// Garde la fiche du ticket court dans l'annuaire tant que le salon est ouvert.
+    _publisher: PkarrPublisher,
 }
 
 /// Paramètres d'ouverture d'un salon côté hôte.
@@ -517,10 +528,21 @@ impl BlobTransfers {
 }
 
 /// Gestionnaire P2P Iroh (`iroh` + `iroh-gossip` + `iroh-blobs`).
-#[derive(Default)]
 pub struct P2pManager {
     status: P2pStatus,
     session: Option<P2pSession>,
+    /// Annuaire où sont publiées les fiches des tickets courts.
+    directory: Url,
+}
+
+impl Default for P2pManager {
+    fn default() -> Self {
+        Self {
+            status: P2pStatus::default(),
+            session: None,
+            directory: DEFAULT_DIRECTORY.parse().expect("URL valide"),
+        }
+    }
 }
 
 impl P2pManager {
@@ -575,6 +597,12 @@ impl P2pManager {
         self.session.as_ref().map(|s| s.room_id)
     }
 
+    /// Ticket complet du salon hébergé ici, pour l'annuaire des salons publics.
+    pub fn hosted_ticket(&self) -> Option<String> {
+        let invite = self.session.as_ref()?.invite.as_ref()?;
+        Some(invite.ticket.clone())
+    }
+
     pub fn gossip_clone(&self) -> Option<Gossip> {
         self.session.as_ref().map(|s| s.gossip.clone())
     }
@@ -593,9 +621,9 @@ impl P2pManager {
         }
     }
 
-    /// Démarre un nœud Iroh en tant qu'hôte et retourne le ticket de salon.
+    /// Démarre un nœud Iroh en tant qu'hôte et retourne ses tickets.
     ///
-    /// Le ticket contient un identifiant public de salon, jamais le topic Gossip réel : celui-ci
+    /// Un ticket mène à un identifiant public de salon, jamais le topic Gossip réel : celui-ci
     /// n'est remis qu'aux invités admis par la [`JoinGate`].
     pub async fn start_host(
         &mut self,
@@ -603,7 +631,7 @@ impl P2pManager {
         privacy_relay_only: bool,
         options: HostOptions,
         sessions_root_dir: &Path,
-    ) -> Result<(EndpointId, TopicId, String, GossipReceiver)> {
+    ) -> Result<HostedRoom> {
         self.shutdown().await;
         self.status = P2pStatus::Connecting;
         let result = match bind_iroh_endpoint(secret_key, privacy_relay_only).await {
@@ -625,7 +653,7 @@ impl P2pManager {
         privacy_relay_only: bool,
         options: HostOptions,
         sessions_root_dir: &Path,
-    ) -> Result<(EndpointId, TopicId, String, GossipReceiver)> {
+    ) -> Result<HostedRoom> {
         let host_id = endpoint.id();
         let relay_url = endpoint.addr().relay_urls().next().map(|u| u.to_string());
         let room_id = options.room_id.unwrap_or_else(random_topic_id);
@@ -641,6 +669,9 @@ impl P2pManager {
         )
         .encode()?;
 
+        let code = RoomCode::for_room(host_id, room_id).await?;
+        let publisher = code.publish(&endpoint, &self.directory, room_id).await?;
+
         let gate = JoinGate::new(topic_id, options.password_hash, options.snapshot);
         let receiver = self
             .open_session(
@@ -655,32 +686,43 @@ impl P2pManager {
                 sessions_root_dir,
             )
             .await?;
+        if let Some(ref mut sess) = self.session {
+            sess.invite = Some(HostInvite {
+                ticket: ticket.clone(),
+                _publisher: publisher,
+            });
+        }
         self.status = if privacy_relay_only {
             P2pStatus::ConnectedRelay
         } else {
             P2pStatus::ConnectedDirect
         };
-        Ok((host_id, room_id, ticket, receiver))
+        Ok(HostedRoom {
+            host_id,
+            room_id,
+            code,
+            ticket,
+            receiver,
+        })
     }
 
-    /// Rejoint un salon à partir d'un ticket `vinyl1:...` : l'hôte vérifie le mot de passe
+    /// Rejoint un salon à partir d'une invitation : l'hôte vérifie le mot de passe
     /// avant de remettre le topic du salon et son état complet.
-    pub async fn join_with_ticket(
+    pub async fn join_with_invite(
         &mut self,
-        raw_ticket: &str,
+        invite: RoomInvite,
         secret_key: SecretKey,
         privacy_relay_only: bool,
         password: Option<String>,
         sessions_root_dir: &Path,
     ) -> Result<JoinedRoom> {
         self.shutdown().await;
-        let ticket = RoomTicket::decode(raw_ticket)?;
         self.status = P2pStatus::Connecting;
         let result = match bind_iroh_endpoint(secret_key, privacy_relay_only).await {
             Ok(endpoint) => {
                 self.join_on(
                     endpoint,
-                    ticket,
+                    invite,
                     privacy_relay_only,
                     password,
                     sessions_root_dir,
@@ -698,20 +740,21 @@ impl P2pManager {
     async fn join_on(
         &mut self,
         endpoint: Endpoint,
-        ticket: RoomTicket,
+        invite: RoomInvite,
         privacy_relay_only: bool,
         password: Option<String>,
         sessions_root_dir: &Path,
     ) -> Result<JoinedRoom> {
-        let host_id = ticket.host_endpoint_id()?;
         let local_id = endpoint.id();
-        let (topic_id, state) = match request_join(&endpoint, host_id, password).await {
+        let admitted = Self::request_entry(&endpoint, invite, &self.directory, password).await;
+        let (ticket, topic_id, state) = match admitted {
             Ok(admitted) => admitted,
             Err(err) => {
                 endpoint.close().await;
                 return Err(err);
             }
         };
+        let host_id = ticket.host_endpoint_id()?;
         let receiver = self
             .open_session(
                 endpoint,
@@ -732,6 +775,38 @@ impl P2pManager {
             state,
             receiver,
         })
+    }
+
+    /// Trouve l'hôte puis lui demande l'entrée. Retourne le ticket complet du salon.
+    async fn request_entry(
+        endpoint: &Endpoint,
+        invite: RoomInvite,
+        directory: &Url,
+        password: Option<String>,
+    ) -> Result<(RoomTicket, TopicId, RoomState)> {
+        match invite {
+            RoomInvite::Ticket(ticket) => {
+                let host_id = ticket.host_endpoint_id()?;
+                let (topic_id, state) = request_join(endpoint, host_id, password).await?;
+                Ok((ticket, topic_id, state))
+            }
+            RoomInvite::Code(code) => {
+                let (host_id, room_id) = code.resolve(endpoint, directory).await?;
+                if host_id == endpoint.id() {
+                    return Err(anyhow!(OWN_ROOM_ERROR));
+                }
+                let (topic_id, state) = request_join(endpoint, host_id, password).await?;
+                let ticket = RoomTicket::with_options(
+                    room_id,
+                    host_id,
+                    state.room_name.clone(),
+                    state.is_public,
+                    state.requires_password,
+                    None,
+                );
+                Ok((ticket, topic_id, state))
+            }
+        }
     }
 
     /// Ouvre le stockage, les protocoles et l'abonnement Gossip d'une session (hôte ou invité).
@@ -801,6 +876,7 @@ impl P2pManager {
             topic_id: ids.topic_id,
             room_id: ids.room_id,
             host_endpoint_id: ids.host_id,
+            invite: None,
             privacy_relay_only,
             clock: Arc::new(Mutex::new(MonotonicClockSync::new())),
             peer_rtts_ms: Arc::new(Mutex::new(HashMap::new())),

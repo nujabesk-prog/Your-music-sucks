@@ -9,6 +9,7 @@ pub mod lastfm;
 pub mod media_keys;
 pub mod media_tools;
 pub mod p2p;
+pub mod p2p_code;
 pub mod p2p_directory;
 pub mod p2p_guards;
 pub mod p2p_runtime;

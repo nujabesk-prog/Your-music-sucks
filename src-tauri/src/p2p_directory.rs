@@ -156,8 +156,10 @@ pub fn spawn_public_room_announcer(app: AppHandle) -> JoinHandle<()> {
             let state = app.state::<AppState>();
             let announcement = {
                 // Verrous pris l'un après l'autre, jamais imbriqués (risque d'interblocage).
-                let ticket = state.ticket.lock().await.clone();
-                let room_id = state.p2p.lock().await.room_id();
+                let (ticket, room_id) = {
+                    let p2p = state.p2p.lock().await;
+                    (p2p.hosted_ticket(), p2p.room_id())
+                };
                 let room = state.room.lock().await;
                 let rs = room.state();
 
