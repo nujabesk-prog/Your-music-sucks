@@ -84,6 +84,8 @@ export interface UserSettings {
   /** `null` : langue du système. */
   language: Language | null;
   theme: Theme;
+  /** Dernier volume choisi, de 1 à 100 (le mode muet n'est pas retenu). */
+  volume_percent: number;
 }
 
 export interface SavedChannel {

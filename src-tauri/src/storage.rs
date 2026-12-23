@@ -137,6 +137,13 @@ pub struct UserSettings {
     pub language: Option<Language>,
     #[serde(default)]
     pub theme: Theme,
+    /// Dernier volume choisi, de 1 à 100 (le mode muet n'est pas retenu).
+    #[serde(default = "default_volume_percent")]
+    pub volume_percent: u8,
+}
+
+const fn default_volume_percent() -> u8 {
+    100
 }
 
 const fn default_true() -> bool {
@@ -155,6 +162,7 @@ impl Default for UserSettings {
             username: None,
             language: None,
             theme: Theme::default(),
+            volume_percent: default_volume_percent(),
         }
     }
 }
@@ -552,6 +560,7 @@ mod tests {
             username: Some("nomaiden".to_string()),
             language: Some(Language::En),
             theme: Theme::Retro,
+            volume_percent: 40,
         };
         storage.save_settings(&updated).expect("save settings");
         assert_eq!(storage.load_settings(), updated);
@@ -578,6 +587,7 @@ mod tests {
         assert!(loaded.save_folder.is_none());
         assert!(loaded.language.is_none());
         assert_eq!(loaded.theme, Theme::Modern);
+        assert_eq!(loaded.volume_percent, 100);
         assert_eq!(loaded.username.as_deref(), Some("nomaiden"));
         let _ = fs::remove_dir_all(storage.data_dir());
     }

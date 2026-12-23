@@ -128,7 +128,10 @@ function App() {
       .catch(() => {});
 
     void apiGetUserSettings()
-      .then((settings) => store.setSettings(settings))
+      .then((settings) => {
+        store.setSettings(settings);
+        store.setVolume(settings.volume_percent / 100);
+      })
       .catch(() => {});
 
     void apiGetSavedChannels()

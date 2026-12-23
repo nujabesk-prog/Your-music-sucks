@@ -89,6 +89,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
     username: null,
     language: null,
     theme: "modern",
+    volume_percent: 100,
   },
   savedChannels: [],
   publicRooms: [],

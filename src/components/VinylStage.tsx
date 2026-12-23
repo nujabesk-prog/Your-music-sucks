@@ -19,6 +19,7 @@ import {
   apiSeekTrack,
   apiSetVolume,
   apiTogglePlayPause,
+  apiUpdateUserSettings,
   openAudioFileDialog,
 } from "../lib/tauri";
 import { useIsRetro } from "../lib/theme";
@@ -38,12 +39,14 @@ export function VinylStage() {
   const room = useRoomStore((s) => s.room);
   const volume = useRoomStore((s) => s.volume);
   const setVolume = useRoomStore((s) => s.setVolume);
+  const savedVolume = useRoomStore((s) => s.settings.volume_percent / 100);
   const showToast = useRoomStore((s) => s.showToast);
   const plainMode = useRoomStore((s) => s.settings.plain_mode);
 
   const fillRef = useRef<HTMLDivElement | null>(null);
   const elapsedRef = useRef<HTMLSpanElement | null>(null);
   const scrubberRef = useRef<HTMLInputElement | null>(null);
+  const volumeRef = useRef<HTMLInputElement | null>(null);
 
   const playback = room?.playback;
   const track = playback?.current_track ?? null;
@@ -122,6 +125,25 @@ export function VinylStage() {
       showToast(errorText(err), "error");
     }
   };
+
+  // Retient le volume une fois le curseur relâché : l'événement natif `change`, alors que
+  // le `onChange` de React se déclenche à chaque cran.
+  useEffect(() => {
+    const slider = volumeRef.current;
+    if (!slider) return;
+    const saveVolume = () => {
+      const volume_percent = Math.round(Number(slider.value) * 100);
+      if (volume_percent === 0) return;
+      const store = useRoomStore.getState();
+      const next = { ...store.settings, volume_percent };
+      store.setSettings(next);
+      void apiUpdateUserSettings(next).catch((err) =>
+        store.showToast(errorText(err), "error"),
+      );
+    };
+    slider.addEventListener("change", saveVolume);
+    return () => slider.removeEventListener("change", saveVolume);
+  }, []);
 
   const handleVolumeChange = (nextVol: number) => {
     setVolume(nextVol);
@@ -305,7 +327,7 @@ export function VinylStage() {
           <div className="flex w-36 items-center gap-2">
             <button
               type="button"
-              onClick={() => handleVolumeChange(volume > 0 ? 0 : 1)}
+              onClick={() => handleVolumeChange(volume > 0 ? 0 : savedVolume)}
               className="cursor-pointer text-zinc-400 transition hover:text-white"
               aria-label={
                 volume === 0 ? t("Réactiver le son") : t("Couper le son")
@@ -318,6 +340,7 @@ export function VinylStage() {
               )}
             </button>
             <input
+              ref={volumeRef}
               type="range"
               aria-label={t("Volume local")}
               min={0}

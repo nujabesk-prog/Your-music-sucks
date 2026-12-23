@@ -122,11 +122,13 @@ impl AppState {
         media: MediaResolver,
         media_keys: MediaKeysManager,
     ) -> Self {
+        let mut audio = AudioManager::default();
+        audio.set_volume(f32::from(storage.load_settings().volume_percent) / 100.0);
         Self {
             room: tokio::sync::Mutex::default(),
             p2p: tokio::sync::Mutex::default(),
             directory: tokio::sync::Mutex::default(),
-            audio: tokio::sync::Mutex::default(),
+            audio: tokio::sync::Mutex::new(audio),
             playback: std::sync::Mutex::default(),
             play_epoch: AtomicU64::new(0),
             media,
