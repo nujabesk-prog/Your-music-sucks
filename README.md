@@ -101,7 +101,7 @@ L'interface existe en français et en anglais. Elle suit la langue de votre syst
 3. **Rejoindre** : collez le ticket dans **Rejoindre avec un ticket**, puis cliquez sur **Rejoindre**.
 4. **Ajouter de la musique** : glissez un fichier dans la fenêtre (FLAC, WAV, AIFF, ALAC, MP3, OGG, AAC) ou tapez `!play` dans le chat.
 
-Dans l'onglet **File**, l'hôte choisit l'ordre de passage : **Chacun son tour** (un morceau par personne, par défaut) ou **Libre** (ordre d'ajout, que l'hôte peut changer). Chacun peut retirer ses morceaux, et l'hôte tous.
+Dans l'onglet **Queue**, l'hôte choisit l'ordre de passage : **Chacun son tour** (un morceau par personne, par défaut) ou **Libre** (ordre d'ajout, que l'hôte peut changer). Chacun peut retirer ses morceaux, et l'hôte tous.
 
 Les morceaux reçus sont effacés à la sortie du salon, sauf si vous choisissez de les garder.
 
@@ -111,10 +111,10 @@ Le réglage **Thème** change l'apparence : **Moderne**, ou **Rétro**, inspiré
 
 | Commande | Effet |
 | :--- | :--- |
-| `!play <lien ou recherche>` | Ajoute un morceau à la file |
+| `!play <lien ou recherche>` | Ajoute un morceau à la queue |
 | `!skip` | Passe votre morceau, ou vote pour passer celui d'un autre |
 | `!pause` / `!resume` | Met en pause ou reprend pour tout le salon |
-| `!queue` | Affiche la file d'attente |
+| `!queue` | Affiche la queue |
 | `!np` | Affiche le morceau en cours et son format |
 | `!help` | Affiche l'aide |
 

@@ -137,8 +137,8 @@ export function QueueTrackActions({
         onClick={() =>
           void run(apiEditQueue({ kind: "remove", track_id: track.id }))
         }
-        title={t("Retirer de la file")}
-        aria-label={t("Retirer {title} de la file", { title: track.title })}
+        title={t("Retirer de la queue")}
+        aria-label={t("Retirer {title} de la queue", { title: track.title })}
         className={BUTTON_CLASS}
       >
         <X className="h-3.5 w-3.5" />

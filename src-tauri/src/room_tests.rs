@@ -98,7 +98,7 @@ fn enqueue_rejects_tracks_beyond_max_queue_len() {
     let overflow = sample_track("Overflow", "alice", AudioFormat::Flac, TrackSource::LocalFile);
     assert_eq!(
         room.enqueue_track(overflow),
-        Err("La file d'attente est pleine.")
+        Err("La queue est pleine.")
     );
     assert_eq!(room.state().queue.len(), MAX_QUEUE_LEN);
 }

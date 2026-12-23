@@ -1060,7 +1060,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                 emit_system_chat(
                     app,
                     ChatEntryKind::System,
-                    "La file d'attente est pleine.".to_string(),
+                    "La queue est pleine.".to_string(),
                     None,
                 );
                 return;

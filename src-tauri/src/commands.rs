@@ -913,7 +913,7 @@ pub async fn request_play(
     }
 
     if state.room.lock().await.is_queue_full() {
-        return Err("La file d'attente est pleine.".to_string());
+        return Err("La queue est pleine.".to_string());
     }
 
     let _download_permit = Arc::clone(&state.ytdlp_semaphore)
@@ -970,7 +970,7 @@ pub async fn add_local_file(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     if state.room.lock().await.is_queue_full() {
-        return Err("La file d'attente est pleine.".to_string());
+        return Err("La queue est pleine.".to_string());
     }
 
     let file_path = PathBuf::from(path.trim());
@@ -1088,7 +1088,7 @@ pub async fn replay_track(
         return request_play(url, app, state).await;
     };
     if state.room.lock().await.is_queue_full() {
-        return Err("La file d'attente est pleine.".to_string());
+        return Err("La queue est pleine.".to_string());
     }
 
     let (added_by, added_by_name, _) = local_peer_identity(&state).await;

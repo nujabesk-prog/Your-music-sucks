@@ -138,7 +138,7 @@ export const interfaceEn = {
 
   // Panneau de droite
   Chat: "Chat",
-  File: "Queue",
+  Queue: "Queue",
   Historique: "History",
   "Tapez un message ou une commande.": "Type a message or a command.",
   "Message ou !play, !skip, !help...": "Message or !play, !skip, !help...",
@@ -149,7 +149,7 @@ export const interfaceEn = {
   "Masquer les membres": "Hide members",
   "(vous)": "(you)",
   hôte: "host",
-  "La file d'attente est vide.": "The queue is empty.",
+  "La queue est vide.": "The queue is empty.",
   "Ordre de passage": "Playing order",
   "Chacun son tour": "Take turns",
   "Un morceau par personne, dans l'ordre d'arrivée dans le salon.":
@@ -162,8 +162,8 @@ export const interfaceEn = {
   "Faire passer {title} plus tôt": "Play {title} earlier",
   "Faire passer plus tard": "Play later",
   "Faire passer {title} plus tard": "Play {title} later",
-  "Retirer de la file": "Remove from the queue",
-  "Retirer {title} de la file": "Remove {title} from the queue",
+  "Retirer de la queue": "Remove from the queue",
+  "Retirer {title} de la queue": "Remove {title} from the queue",
   "Glissez un fichier audio ou utilisez !play":
     "Drop an audio file or use !play",
   "Session ({count})": "Session ({count})",
@@ -171,8 +171,8 @@ export const interfaceEn = {
   "Aucun morceau joué dans cette session.": "No tracks played in this session.",
   "Copier le titre": "Copy title",
   Copier: "Copy",
-  "Remettre dans la file": "Add to the queue again",
-  "Remettre {title} dans la file": "Add {title} to the queue again",
+  "Remettre dans la queue": "Add to the queue again",
+  "Remettre {title} dans la queue": "Add {title} to the queue again",
   "Nouveau message": "New message",
   "Retirer des favoris": "Remove from favorites",
   "Sauvegarder en favoris": "Add to favorites",
@@ -200,7 +200,7 @@ export const interfaceEn = {
     "!skip — Skips your own track or starts a majority vote",
   "!pause / !resume — Met en pause ou reprend pour tout le salon":
     "!pause / !resume — Pauses or resumes for the whole room",
-  "!queue — Affiche la file d'attente (local)":
+  "!queue — Affiche la queue (local)":
     "!queue — Shows the queue (only to you)",
   "!np — Affiche le morceau en cours et son format réel (local)":
     "!np — Shows the current track and its actual format (only to you)",
@@ -209,8 +209,8 @@ export const interfaceEn = {
   "Glisser-déposer — Partage un fichier audio dans le salon":
     "Drag and drop — Shares an audio file in the room",
   "▶ En cours : {track}": "▶ Now playing: {track}",
-  "Aucun morceau en attente dans la file.": "No tracks waiting in the queue.",
-  "File d'attente ({count} à venir)": "Queue ({count} up next)",
+  "Aucun morceau en attente dans la queue.": "No tracks waiting in the queue.",
+  "Queue ({count} à venir)": "Queue ({count} up next)",
   "Aucun morceau en cours de lecture.": "Nothing is playing.",
   "Format : {format} · Source : {source} · Ajouté par {name}":
     "Format: {format} · Source: {source} · Added by {name}",
@@ -276,7 +276,7 @@ export const backendEn: Record<string, string> = {
   "Indiquez une URL ou un titre à rechercher.":
     "Enter a URL or a title to search for.",
   "Lien ou recherche non pris en charge.": "Unsupported link or search.",
-  "La file d'attente est pleine.": "The queue is full.",
+  "La queue est pleine.": "The queue is full.",
   "Patiente un instant avant d'ajouter un autre titre.":
     "Wait a moment before adding another track.",
   "Demande envoyée à l'hôte : {query}…": "Request sent to the host: {query}…",

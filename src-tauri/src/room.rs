@@ -591,7 +591,7 @@ impl RoomManager {
             self.activate_track(track);
             Ok(true)
         } else if self.state.queue.len() >= MAX_QUEUE_LEN {
-            Err("La file d'attente est pleine.")
+            Err("La queue est pleine.")
         } else {
             self.state.queue.push_back(track);
             self.arrange_queue();

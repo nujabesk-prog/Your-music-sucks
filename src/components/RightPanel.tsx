@@ -244,8 +244,8 @@ function ReplayButton({
         setPending(true);
         void onReplay().finally(() => setPending(false));
       }}
-      title={t("Remettre dans la file")}
-      aria-label={t("Remettre {title} dans la file", { title })}
+      title={t("Remettre dans la queue")}
+      aria-label={t("Remettre {title} dans la queue", { title })}
       className="cursor-pointer rounded-md p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200 disabled:cursor-default disabled:opacity-40"
     >
       <Replay className="h-3.5 w-3.5" />
@@ -309,7 +309,7 @@ export function RightPanel() {
 
   return (
     <aside className="flex w-80 shrink-0 flex-col border-l border-white/[0.08] bg-panel/90 backdrop-blur-md xl:w-96">
-      {/* Onglets Chat / File / Historique */}
+      {/* Onglets Chat / Queue / Historique */}
       <div className="flex h-11 shrink-0 border-b border-white/[0.08] px-1.5">
         <button
           type="button"
@@ -334,7 +334,7 @@ export function RightPanel() {
           }`}
         >
           <ListMusic className="h-3.5 w-3.5" />
-          <span>{t("File")}</span>
+          <span>{t("Queue")}</span>
           <span className="rounded-full bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
             {queue.length}
           </span>
@@ -428,7 +428,7 @@ export function RightPanel() {
           {queue.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
               <ListMusic className="mb-2 h-5 w-5 text-zinc-600" />
-              <p>{t("La file d'attente est vide.")}</p>
+              <p>{t("La queue est vide.")}</p>
               <p className="mt-1 font-mono text-[11px] text-zinc-600">
                 {t("Glissez un fichier audio ou utilisez !play")}
               </p>
