@@ -13,6 +13,7 @@ import {
   SkipForward,
   Terminal,
 } from "./icons";
+import { RoomMembers } from "./RoomMembers";
 import { executeChatInput } from "../lib/commands";
 import { errorText, t, tBackend, tExact } from "../lib/i18n";
 import { saveTrack } from "../lib/saveTrack";
@@ -329,6 +330,7 @@ export function RightPanel() {
       {/* Contenu */}
       {activeTab === "chat" && (
         <>
+          <RoomMembers />
           <div className="flex-1 space-y-2.5 overflow-y-auto px-3.5 py-3">
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">

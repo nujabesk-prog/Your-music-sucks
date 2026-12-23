@@ -48,7 +48,7 @@ export const Globe = themed(Lucide.Globe, "*");
 export const Lock = themed(Lucide.Lock, "#");
 export const SkipForward = themed(Lucide.SkipForward, ">>");
 export const Speaker = themed(Lucide.Speaker, "out:");
-export const Users = themed(Lucide.Users, "@");
+export const Users = themed(Lucide.Users, "\\o/");
 
 // Décor
 export const Bookmark = themed(Lucide.Bookmark, "");

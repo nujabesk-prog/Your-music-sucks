@@ -142,6 +142,12 @@ export const interfaceEn = {
   "Tapez un message ou une commande.": "Type a message or a command.",
   "Message ou !play, !skip, !help...": "Message or !play, !skip, !help...",
   Envoyer: "Send",
+  "Membres du salon": "Room members",
+  "Membres du salon ({count})": "Room members ({count})",
+  "Afficher les membres": "Show members",
+  "Masquer les membres": "Hide members",
+  "(vous)": "(you)",
+  hôte: "host",
   "La file d'attente est vide.": "The queue is empty.",
   "Glissez un fichier audio ou utilisez !play":
     "Drop an audio file or use !play",
