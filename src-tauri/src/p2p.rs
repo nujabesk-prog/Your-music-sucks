@@ -137,6 +137,8 @@ pub struct P2pSession {
 
 /// Paramètres d'ouverture d'un salon côté hôte.
 pub struct HostOptions {
+    /// Identifiant du salon à rouvrir, `None` pour un nouveau salon.
+    pub room_id: Option<TopicId>,
     pub room_name: String,
     pub is_public: bool,
     pub password_hash: Option<String>,
@@ -626,7 +628,7 @@ impl P2pManager {
     ) -> Result<(EndpointId, TopicId, String, GossipReceiver)> {
         let host_id = endpoint.id();
         let relay_url = endpoint.addr().relay_urls().next().map(|u| u.to_string());
-        let room_id = random_topic_id();
+        let room_id = options.room_id.unwrap_or_else(random_topic_id);
         let topic_id = random_topic_id();
         // Le ticket ne contient JAMAIS d'adresse IP directe ni le topic réel.
         let ticket = RoomTicket::with_options(

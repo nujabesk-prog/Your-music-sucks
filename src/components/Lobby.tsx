@@ -15,6 +15,7 @@ import {
   Users,
 } from "./icons";
 import { errorText, t } from "../lib/i18n";
+import { reopenRoom } from "../lib/reopenRoom";
 import {
   apiCreateRoom,
   apiDeleteSavedChannel,
@@ -27,6 +28,7 @@ import {
 import { useIsRetro } from "../lib/theme";
 import { useRoomStore } from "../store/useRoomStore";
 import type { PublicRoomAnnouncement, SavedChannel } from "../types/room";
+import { RoomPasswordForm } from "./RoomPasswordForm";
 
 /** Titre du thème rétro. */
 const BANNER = `
@@ -63,6 +65,8 @@ export function Lobby() {
   const [directoryTab, setDirectoryTab] = useState<"public" | "saved">("public");
   const [busyMode, setBusyMode] = useState<"create" | "join" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Salon du carnet dont le mot de passe est en cours de saisie. */
+  const [passwordFor, setPasswordFor] = useState<string | null>(null);
 
   // Démarre l'écoute de l'annuaire public Iroh tant qu'on est dans le Lobby
   useEffect(() => {
@@ -144,28 +148,28 @@ export function Lobby() {
     await joinWithTicket(ticketInput, joinPassword);
   };
 
-  const handleLaunchSavedChannel = async (ch: SavedChannel) => {
+  const handleLaunchSavedChannel = async (
+    ch: SavedChannel,
+    password?: string,
+  ) => {
+    setError(null);
     const cleanUser = username.trim();
     if (!cleanUser) {
       setError(t("Veuillez renseigner votre pseudo."));
       return;
     }
-    if (ch.is_host) {
-      setBusyMode("create");
-      try {
-        await persistUsername(cleanUser);
-        const snapshot = await apiCreateRoom(ch.name, cleanUser, ch.is_public);
-        applyRoomState(snapshot.state);
-        setTicket(snapshot.ticket);
-        setP2pStatus(snapshot.p2p_status);
-        refreshSavedChannels();
-      } catch (err) {
-        setError(errorText(err));
-      } finally {
-        setBusyMode(null);
-      }
-    } else {
-      await joinWithTicket(ch.ticket);
+    if (ch.needs_password && !password) {
+      setPasswordFor((current) => (current === ch.id ? null : ch.id));
+      return;
+    }
+    setBusyMode(ch.is_host ? "create" : "join");
+    try {
+      await persistUsername(cleanUser);
+      await reopenRoom(ch, cleanUser, password);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusyMode(null);
     }
   };
 
@@ -450,37 +454,48 @@ export function Lobby() {
                 {savedChannels.map((ch) => (
                   <div
                     key={ch.id}
-                    className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-ground px-3.5 py-2.5"
+                    className="rounded-lg border border-white/[0.06] bg-ground px-3.5 py-2.5"
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-xs font-medium text-white">
-                          {ch.name}
-                        </span>
-                        <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9px] text-zinc-400">
-                          {ch.is_public ? t("PUBLIC") : t("PRIVÉ")} ·{" "}
-                          {ch.is_host ? t("HÔTE") : t("INVITÉ")}
-                        </span>
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-xs font-medium text-white">
+                            {ch.name}
+                          </span>
+                          <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9px] text-zinc-400">
+                            {ch.is_public ? t("PUBLIC") : t("PRIVÉ")} ·{" "}
+                            {ch.is_host ? t("HÔTE") : t("INVITÉ")}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busyMode !== null}
+                          onClick={() => void handleLaunchSavedChannel(ch)}
+                          className="cursor-pointer rounded-md bg-white/[0.07] px-2.5 py-1 text-xs text-zinc-200 transition hover:bg-white/[0.14]"
+                        >
+                          {ch.is_host ? t("Relancer") : t("Rejoindre")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteSaved(ch.id)}
+                          aria-label={t("Supprimer du carnet")}
+                          className="cursor-pointer rounded-md p-1 text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
+                    {ch.needs_password && passwordFor === ch.id && (
+                      <RoomPasswordForm
+                        channel={ch}
                         disabled={busyMode !== null}
-                        onClick={() => void handleLaunchSavedChannel(ch)}
-                        className="cursor-pointer rounded-md bg-white/[0.07] px-2.5 py-1 text-xs text-zinc-200 transition hover:bg-white/[0.14]"
-                      >
-                        {ch.is_host ? t("Relancer") : t("Rejoindre")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteSaved(ch.id)}
-                        aria-label={t("Supprimer du carnet")}
-                        className="cursor-pointer rounded-md p-1 text-zinc-500 transition hover:bg-rose-500/15 hover:text-rose-300"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                        onSubmit={(password) =>
+                          void handleLaunchSavedChannel(ch, password)
+                        }
+                      />
+                    )}
                   </div>
                 ))}
               </div>

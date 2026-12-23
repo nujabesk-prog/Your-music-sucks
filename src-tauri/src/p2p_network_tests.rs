@@ -27,25 +27,38 @@ impl TestNet {
         }
     }
 
-    async fn endpoint(&self) -> Endpoint {
+    async fn endpoint(&self, secret_key: SecretKey) -> Endpoint {
         let endpoint = Endpoint::builder(presets::Minimal)
+            .secret_key(secret_key)
             .relay_mode(RelayMode::Disabled)
             .address_lookup(self.lookup.clone())
             .bind()
             .await
             .expect("bind");
-        self.lookup.add_endpoint_info(endpoint.addr());
+        self.lookup.set_endpoint_info(endpoint.addr());
         endpoint
     }
 
     async fn host(&self, room: RoomManager, password: Option<&str>) -> TestHost {
-        let endpoint = self.endpoint().await;
+        let hash = password.map(|p| hash_room_password(p).expect("hash"));
+        self.host_as(SecretKey::generate(), None, room, hash).await
+    }
+
+    async fn host_as(
+        &self,
+        secret_key: SecretKey,
+        room_id: Option<TopicId>,
+        room: RoomManager,
+        password_hash: Option<String>,
+    ) -> TestHost {
+        let endpoint = self.endpoint(secret_key).await;
         let state = room.state().clone();
         let mut manager = P2pManager::new();
         let options = HostOptions {
+            room_id,
             room_name: "Salon".to_string(),
             is_public: false,
-            password_hash: password.map(|p| hash_room_password(p).expect("hash")),
+            password_hash,
             snapshot: Arc::new(move || {
                 let state = state.clone();
                 Box::pin(async move { state })
@@ -63,7 +76,7 @@ impl TestNet {
     }
 
     async fn join(&self, ticket: &str, password: Option<&str>) -> (P2pManager, Result<JoinedRoom>) {
-        let endpoint = self.endpoint().await;
+        let endpoint = self.endpoint(SecretKey::generate()).await;
         let mut manager = P2pManager::new();
         let ticket = RoomTicket::decode(ticket).expect("ticket");
         let joined = manager
@@ -158,6 +171,31 @@ async fn password_is_checked_before_entry_and_ticket_never_reveals_the_topic() {
     assert!(joined.state.playback.current_track.is_some());
 }
 
+/// Un salon rouvert garde son ticket et son mot de passe, mais change de topic secret.
+#[tokio::test(flavor = "multi_thread")]
+async fn reopened_room_keeps_its_ticket_and_password() {
+    let net = TestNet::new();
+    let key = SecretKey::generate();
+    let hash = Some(hash_room_password("s3cret").expect("hash"));
+
+    let mut first = net
+        .host_as(key.clone(), None, room_with_tracks(0), hash.clone())
+        .await;
+    let first_topic = first.manager.topic_id();
+    let room_id = first.manager.room_id();
+    first.manager.shutdown().await;
+
+    let reopened = net.host_as(key, room_id, room_with_tracks(0), hash).await;
+    assert_eq!(reopened.ticket, first.ticket);
+    assert_ne!(reopened.manager.topic_id(), first_topic);
+
+    let (_, refused) = net.join(&first.ticket, None).await;
+    assert!(refused.is_err());
+    let (guest, joined) = net.join(&first.ticket, Some("s3cret")).await;
+    joined.expect("entrée acceptée");
+    assert_eq!(guest.topic_id(), reopened.manager.topic_id());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn intruder_with_only_the_ticket_hears_nothing() {
     let net = TestNet::new();
@@ -171,7 +209,7 @@ async fn intruder_with_only_the_ticket_hears_nothing() {
 
     // L'intrus utilise tout ce que le ticket contient, sans passer par la porte d'entrée.
     let ticket = RoomTicket::decode(&host.ticket).expect("ticket");
-    let endpoint = net.endpoint().await;
+    let endpoint = net.endpoint(SecretKey::generate()).await;
     let gossip = Gossip::builder()
         .max_message_size(MAX_GOSSIP_PAYLOAD_BYTES)
         .spawn(endpoint.clone());
@@ -217,7 +255,7 @@ async fn repeated_wrong_passwords_are_locked_out_for_that_peer() {
     let net = TestNet::new();
     let host = net.host(room_with_tracks(0), Some("s3cret")).await;
     let host_id = host.manager.local_endpoint_id().expect("id");
-    let endpoint = net.endpoint().await;
+    let endpoint = net.endpoint(SecretKey::generate()).await;
     for _ in 0..5 {
         let err = request_join(&endpoint, host_id, Some("non".into())).await;
         assert_eq!(
@@ -232,7 +270,7 @@ async fn repeated_wrong_passwords_are_locked_out_for_that_peer() {
             .starts_with("Trop d'essais")
     );
     // Un autre invité n'est pas pénalisé.
-    let other = net.endpoint().await;
+    let other = net.endpoint(SecretKey::generate()).await;
     assert!(
         request_join(&other, host_id, Some("s3cret".into()))
             .await

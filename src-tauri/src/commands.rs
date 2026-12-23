@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use iroh::SecretKey;
+use iroh_gossip::TopicId;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
@@ -24,7 +26,7 @@ use crate::p2p_runtime::{
     schedule_local_play, spawn_gossip_loop, spawn_guest_clock_sync_loop, spawn_host_heartbeat_loop,
     spawn_host_track_end_loop, spawn_online_cover_lookup, sync_local_playback,
 };
-use crate::p2p_sync::{displayed_position_ms, PublicRoomAnnouncement};
+use crate::p2p_sync::{displayed_position_ms, PublicRoomAnnouncement, RoomTicket};
 use crate::room::{
     hash_room_password, GossipMessage, PeerInfo, PlaybackStatus, RoomManager, RoomState,
     SkipOutcome, Track, TrackSource,
@@ -457,6 +459,43 @@ pub async fn set_volume(volume: f32, state: State<'_, AppState>) -> Result<f32, 
     Ok(audio.volume())
 }
 
+/// Salon à ouvrir sur cet ordinateur.
+struct RoomToHost {
+    /// Identifiant du salon à rouvrir, `None` pour un nouveau salon.
+    room_id: Option<TopicId>,
+    name: String,
+    is_public: bool,
+    password_hash: Option<String>,
+}
+
+fn clean_password(password: Option<String>) -> Option<String> {
+    password
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+}
+
+async fn hash_password(password: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || hash_room_password(&password))
+        .await
+        .map_err(|_| "Impossible de sécuriser le mot de passe du salon.".to_string())?
+}
+
+fn load_identity(state: &AppState) -> Result<SecretKey, String> {
+    state.storage.load_or_create_secret_key().map_err(|e| {
+        tracing::error!("Impossible de charger l'identité locale: {e:#}");
+        "Impossible d'initialiser le profil local.".to_string()
+    })
+}
+
+/// Le salon précédent est déjà fermé quand une ouverture échoue : l'interface doit le refléter.
+async fn show_no_room(app: &AppHandle, state: &AppState) {
+    *state.room.lock().await = RoomManager::new();
+    *state.ticket.lock().await = None;
+    let _ = app.emit(EVENT_ROOM_STATE, RoomState::default());
+    let _ = app.emit(EVENT_ROOM_TICKET, Option::<String>::None);
+    let _ = app.emit(EVENT_P2P_STATUS, P2pStatus::Disconnected);
+}
+
 #[tauri::command]
 pub async fn create_room(
     room_name: String,
@@ -473,19 +512,76 @@ pub async fn create_room(
     }
 
     let is_public = is_public.unwrap_or(false);
-    let clean_password = password
-        .map(|p| p.trim().to_string())
-        .filter(|p| !p.is_empty());
-    let clean_password = clean_password.filter(|_| !is_public);
-    let requires_password = clean_password.is_some();
-    let password_hash = match clean_password {
-        Some(pw) => Some(
-            tokio::task::spawn_blocking(move || hash_room_password(&pw))
-                .await
-                .map_err(|_| "Impossible de sécuriser le mot de passe du salon.".to_string())??,
-        ),
+    let password_hash = match clean_password(password).filter(|_| !is_public) {
+        Some(pw) => Some(hash_password(pw).await?),
         None => None,
     };
+    let room = RoomToHost {
+        room_id: None,
+        name: trimmed_room.to_string(),
+        is_public,
+        password_hash,
+    };
+    host_room(room, trimmed_user, &app, &state).await
+}
+
+/// Rouvre un salon du carnet : en tant qu'hôte s'il est hébergé ici, sinon en le rejoignant.
+/// Un salon hébergé garde son nom, son ticket et son mot de passe, mais repart sans morceaux.
+#[tauri::command]
+pub async fn reopen_room(
+    channel_id: String,
+    username: String,
+    password: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<RoomSessionSnapshot, String> {
+    let trimmed_user = username.trim();
+    if trimmed_user.is_empty() {
+        return Err("Le nom du salon et le pseudo sont requis.".to_string());
+    }
+    let channel = state
+        .storage
+        .load_channels()
+        .into_iter()
+        .find(|c| c.id == channel_id)
+        .ok_or("Ce salon n'est plus dans votre carnet.")?;
+
+    if !channel.is_hosted_by(Some(load_identity(&state)?.public())) {
+        return enter_room(&channel.ticket, trimmed_user, password, &app, &state).await;
+    }
+
+    let ticket = RoomTicket::decode(&channel.ticket).map_err(|e| format!("{e:#}"))?;
+    let password_hash = match (&channel.password_hash, clean_password(password)) {
+        (Some(hash), _) => Some(hash.clone()),
+        // Mot de passe non retenu par une ancienne version : ne jamais rouvrir sans protection.
+        (None, None) if channel.needs_password() => {
+            return Err("Ce salon est protégé par un mot de passe.".to_string());
+        }
+        (None, Some(pw)) if !channel.is_public => Some(hash_password(pw).await?),
+        (None, _) => None,
+    };
+    let room = RoomToHost {
+        room_id: Some(ticket.topic_id()),
+        name: channel.name,
+        is_public: channel.is_public,
+        password_hash,
+    };
+    host_room(room, trimmed_user, &app, &state).await
+}
+
+async fn host_room(
+    room: RoomToHost,
+    username: &str,
+    app: &AppHandle,
+    state: &AppState,
+) -> Result<RoomSessionSnapshot, String> {
+    let RoomToHost {
+        room_id,
+        name,
+        is_public,
+        password_hash,
+    } = room;
+    let requires_password = password_hash.is_some();
 
     state.stop_playback().await;
     state.forget_session_tracks().await;
@@ -494,18 +590,16 @@ pub async fn create_room(
     state.play_request_limiter.lock().await.clear();
 
     let settings = state.storage.load_settings();
-    let secret_key = state.storage.load_or_create_secret_key().map_err(|e| {
-        tracing::error!("Impossible de charger l'identité locale: {e:#}");
-        "Impossible d'initialiser le profil local.".to_string()
-    })?;
+    let secret_key = load_identity(state)?;
     let sessions_dir = state.storage.blobs_sessions_dir();
 
     // État remis à chaque invité admis, lu au moment de son entrée.
     let snapshot_app = app.clone();
     let options = HostOptions {
-        room_name: trimmed_room.to_string(),
+        room_id,
+        room_name: name.clone(),
         is_public,
-        password_hash,
+        password_hash: password_hash.clone(),
         snapshot: Arc::new(move || {
             let app = snapshot_app.clone();
             Box::pin(async move { app.state::<AppState>().room.lock().await.state().clone() })
@@ -514,7 +608,7 @@ pub async fn create_room(
     // Un ancien salon ne doit pas être présenté pendant l'ouverture du nouveau.
     *state.room.lock().await = RoomManager::new();
 
-    let (host_id, room_id, ticket, gossip_rx) = state
+    let hosted = state
         .p2p
         .lock()
         .await
@@ -524,24 +618,31 @@ pub async fn create_room(
             options,
             &sessions_dir,
         )
-        .await
-        .map_err(|e| format!("{e:#}"))?;
+        .await;
+    let (host_id, room_id, ticket, gossip_rx) = match hosted {
+        Ok(hosted) => hosted,
+        Err(err) => {
+            show_no_room(app, state).await;
+            return Err(format!("{err:#}"));
+        }
+    };
 
     let _ = state.storage.upsert_channel(SavedChannel {
         id: room_id.to_string(),
-        name: trimmed_room.to_string(),
+        name: name.clone(),
         topic_id: room_id.to_string(),
         ticket: ticket.clone(),
         is_host: true,
         is_public,
         last_joined_at: now_unix_secs(),
         saved_queue: Vec::new(),
+        password_hash,
     });
 
     let manager = RoomManager::create_room_with_options(
-        trimmed_room.to_string(),
+        name.clone(),
         host_id.to_string(),
-        trimmed_user.to_string(),
+        username.to_string(),
         is_public,
         requires_password,
     );
@@ -563,7 +664,7 @@ pub async fn create_room(
     }
 
     let p2p_status = state.p2p.lock().await.status();
-    let snapshot_state = emit_room_state(&app, &snapshot_state).await;
+    let snapshot_state = emit_room_state(app, &snapshot_state).await;
     let _ = app.emit(EVENT_ROOM_TICKET, Some(ticket.clone()));
     let _ = app.emit(EVENT_P2P_STATUS, p2p_status);
     let visibility = if is_public {
@@ -574,9 +675,9 @@ pub async fn create_room(
         "Privé"
     };
     emit_system_chat(
-        &app,
+        app,
         ChatEntryKind::System,
-        format!("Salon « {trimmed_room} » ouvert — {visibility}."),
+        format!("Salon « {name} » ouvert — {visibility}."),
         Some("Copiez le ticket en haut à gauche pour inviter vos amis.".to_string()),
     );
 
@@ -600,6 +701,23 @@ pub async fn join_room(
     if trimmed_ticket.is_empty() || trimmed_user.is_empty() {
         return Err("Le ticket de salon et le pseudo sont requis.".to_string());
     }
+    enter_room(trimmed_ticket, trimmed_user, password, &app, &state).await
+}
+
+async fn enter_room(
+    ticket: &str,
+    username: &str,
+    password: Option<String>,
+    app: &AppHandle,
+    state: &AppState,
+) -> Result<RoomSessionSnapshot, String> {
+    let secret_key = load_identity(state)?;
+    let own_ticket = RoomTicket::decode(ticket)
+        .and_then(|t| t.host_endpoint_id())
+        .is_ok_and(|host_id| host_id == secret_key.public());
+    if own_ticket {
+        return Err("Ce salon est le vôtre : relancez-le depuis « Mes Salons ».".to_string());
+    }
 
     state.stop_playback().await;
     state.forget_session_tracks().await;
@@ -608,25 +726,17 @@ pub async fn join_room(
     state.play_request_limiter.lock().await.clear();
 
     let settings = state.storage.load_settings();
-    let secret_key = state.storage.load_or_create_secret_key().map_err(|e| {
-        tracing::error!("Impossible de charger l'identité locale: {e:#}");
-        "Impossible d'initialiser le profil local.".to_string()
-    })?;
     let sessions_dir = state.storage.blobs_sessions_dir();
-
-    let clean_password = password
-        .map(|p| p.trim().to_string())
-        .filter(|p| !p.is_empty());
 
     let joined = state
         .p2p
         .lock()
         .await
         .join_with_ticket(
-            trimmed_ticket,
+            ticket,
             secret_key,
             settings.privacy_relay_only,
-            clean_password,
+            clean_password(password),
             &sessions_dir,
         )
         .await;
@@ -638,12 +748,7 @@ pub async fn join_room(
     } = match joined {
         Ok(joined) => joined,
         Err(err) => {
-            // L'éventuel salon précédent est déjà fermé : l'interface doit le refléter.
-            *state.room.lock().await = RoomManager::new();
-            *state.ticket.lock().await = None;
-            let _ = app.emit(EVENT_ROOM_STATE, RoomState::default());
-            let _ = app.emit(EVENT_ROOM_TICKET, Option::<String>::None);
-            let _ = app.emit(EVENT_P2P_STATUS, P2pStatus::Disconnected);
+            show_no_room(app, state).await;
             return Err(format!("{err:#}"));
         }
     };
@@ -654,17 +759,18 @@ pub async fn join_room(
         id: topic_hex,
         name: parsed_ticket.room_name.clone(),
         topic_id: parsed_ticket.topic_id().to_string(),
-        ticket: trimmed_ticket.to_string(),
+        ticket: ticket.to_string(),
         is_host: false,
         is_public: parsed_ticket.is_public,
         last_joined_at: now_unix_secs(),
         saved_queue: Vec::new(),
+        password_hash: None,
     });
 
     let mut manager = RoomManager::join_room(local_id.to_string());
     let local_peer = PeerInfo {
         id: local_id.to_string(),
-        name: trimmed_user.to_string(),
+        name: username.to_string(),
         is_host: false,
     };
     manager.upsert_peer(local_peer);
@@ -672,7 +778,7 @@ pub async fn join_room(
 
     let snapshot_state = manager.state().clone();
     *state.room.lock().await = manager;
-    *state.ticket.lock().await = Some(trimmed_ticket.to_string());
+    *state.ticket.lock().await = Some(ticket.to_string());
 
     let gossip_task = spawn_gossip_loop(app.clone(), gossip_rx);
     let clock_task = spawn_guest_clock_sync_loop(app.clone());
@@ -683,14 +789,14 @@ pub async fn join_room(
     }
 
     // La présentation aux autres membres part de la boucle Gossip, une fois réellement connecté.
-    sync_local_playback(&app).await;
+    sync_local_playback(app).await;
 
     let p2p_status = state.p2p.lock().await.status();
-    let snapshot_state = emit_room_state(&app, &snapshot_state).await;
-    let _ = app.emit(EVENT_ROOM_TICKET, Some(trimmed_ticket.to_string()));
+    let snapshot_state = emit_room_state(app, &snapshot_state).await;
+    let _ = app.emit(EVENT_ROOM_TICKET, Some(ticket.to_string()));
     let _ = app.emit(EVENT_P2P_STATUS, p2p_status);
     emit_system_chat(
-        &app,
+        app,
         ChatEntryKind::System,
         format!("Connexion au salon « {} »…", parsed_ticket.room_name),
         None,
@@ -698,7 +804,7 @@ pub async fn join_room(
 
     Ok(RoomSessionSnapshot {
         state: snapshot_state,
-        ticket: Some(trimmed_ticket.to_string()),
+        ticket: Some(ticket.to_string()),
         p2p_status,
     })
 }
@@ -1225,20 +1331,50 @@ pub async fn seek_track(
     Ok(())
 }
 
+/// Salon du carnet tel que l'interface le voit, sans l'empreinte du mot de passe.
+#[derive(Debug, Clone, Serialize)]
+pub struct SavedChannelView {
+    id: String,
+    name: String,
+    ticket: String,
+    is_host: bool,
+    is_public: bool,
+    /// Le mot de passe doit être saisi avant de rouvrir ou de rejoindre le salon.
+    needs_password: bool,
+}
+
+fn view_channels(state: &AppState, channels: Vec<SavedChannel>) -> Vec<SavedChannelView> {
+    let local_id = load_identity(state).ok().map(|key| key.public());
+    channels
+        .into_iter()
+        .map(|channel| SavedChannelView {
+            is_host: channel.is_hosted_by(local_id),
+            needs_password: channel.needs_password(),
+            id: channel.id,
+            name: channel.name,
+            ticket: channel.ticket,
+            is_public: channel.is_public,
+        })
+        .collect()
+}
+
 #[tauri::command]
-pub async fn get_saved_channels(state: State<'_, AppState>) -> Result<Vec<SavedChannel>, String> {
-    Ok(state.storage.load_channels())
+pub async fn get_saved_channels(
+    state: State<'_, AppState>,
+) -> Result<Vec<SavedChannelView>, String> {
+    Ok(view_channels(&state, state.storage.load_channels()))
 }
 
 #[tauri::command]
 pub async fn delete_saved_channel(
     channel_id: String,
     state: State<'_, AppState>,
-) -> Result<Vec<SavedChannel>, String> {
-    state.storage.delete_channel(&channel_id).map_err(|e| {
+) -> Result<Vec<SavedChannelView>, String> {
+    let channels = state.storage.delete_channel(&channel_id).map_err(|e| {
         tracing::error!("Suppression du salon échouée: {e:#}");
         "Impossible de supprimer le salon.".to_string()
-    })
+    })?;
+    Ok(view_channels(&state, channels))
 }
 
 #[tauri::command]

@@ -62,6 +62,18 @@ export async function apiJoinRoom(
   });
 }
 
+export async function apiReopenRoom(
+  channelId: string,
+  username: string,
+  password?: string,
+): Promise<RoomSessionSnapshot> {
+  return invoke<RoomSessionSnapshot>("reopen_room", {
+    channelId,
+    username,
+    password: password?.trim() ? password.trim() : null,
+  });
+}
+
 export async function apiLeaveRoom(): Promise<void> {
   return invoke("leave_room");
 }

@@ -74,6 +74,7 @@ pub fn run() {
             commands::set_volume,
             commands::create_room,
             commands::join_room,
+            commands::reopen_room,
             commands::leave_room,
             commands::send_chat_message,
             commands::request_play,

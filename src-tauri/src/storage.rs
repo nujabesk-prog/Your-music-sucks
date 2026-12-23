@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, Context, Result};
-use iroh::SecretKey;
+use iroh::{EndpointId, SecretKey};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::p2p::sanitize_audio_ext;
+use crate::p2p_sync::RoomTicket;
 use crate::room::{Track, MAX_QUEUE_LEN};
 
 const SECRET_KEY_FILE: &str = "iroh_secret_key.bin";
@@ -179,6 +180,26 @@ pub struct SavedChannel {
     pub last_joined_at: u64,
     #[serde(default)]
     pub saved_queue: Vec<Track>,
+    /// Empreinte Argon2id du mot de passe d'un salon hébergé ici, pour le rouvrir à l'identique.
+    /// Ne quitte jamais cet ordinateur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_hash: Option<String>,
+}
+
+impl SavedChannel {
+    /// Vrai si cet ordinateur héberge le salon. Le ticket fait foi : une ancienne version
+    /// notait « invité » l'hôte qui rejoignait son propre salon.
+    pub fn is_hosted_by(&self, local_id: Option<EndpointId>) -> bool {
+        self.is_host
+            || RoomTicket::decode(&self.ticket)
+                .is_ok_and(|ticket| local_id.is_some() && ticket.host_endpoint_id().ok() == local_id)
+    }
+
+    /// Vrai si le salon est protégé et que son mot de passe n'est pas connu ici.
+    pub fn needs_password(&self) -> bool {
+        self.password_hash.is_none()
+            && RoomTicket::decode(&self.ticket).is_ok_and(|ticket| ticket.requires_password)
+    }
 }
 
 /// Morceau sauvegardé dans les favoris locaux (`favorites.json`).
@@ -604,6 +625,7 @@ mod tests {
             is_public: false,
             last_joined_at: 100,
             saved_queue: Vec::new(),
+            password_hash: None,
         };
         let c2 = SavedChannel {
             id: "ch-2".to_string(),
@@ -614,6 +636,7 @@ mod tests {
             is_public: true,
             last_joined_at: 200,
             saved_queue: Vec::new(),
+            password_hash: None,
         };
         storage.upsert_channel(c1).expect("upsert c1");
         let list = storage.upsert_channel(c2).expect("upsert c2");
@@ -624,6 +647,42 @@ mod tests {
         assert_eq!(after_delete.len(), 1);
         assert_eq!(after_delete[0].id, "ch-1");
         let _ = fs::remove_dir_all(storage.data_dir());
+    }
+
+    #[test]
+    fn saved_channel_recognizes_own_room_and_unknown_password() {
+        let owner = SecretKey::from_bytes(&[7; 32]).public();
+        let friend = SecretKey::from_bytes(&[8; 32]).public();
+        let channel = |requires_password: bool| SavedChannel {
+            id: "ch".to_string(),
+            name: "Studio".to_string(),
+            topic_id: "ch".to_string(),
+            ticket: RoomTicket::with_options(
+                iroh_gossip::TopicId::from_bytes([1; 32]),
+                owner,
+                "Studio".to_string(),
+                false,
+                requires_password,
+                None,
+            )
+            .encode()
+            .expect("ticket"),
+            is_host: false,
+            is_public: false,
+            last_joined_at: 1,
+            saved_queue: Vec::new(),
+            password_hash: None,
+        };
+
+        assert!(channel(false).is_hosted_by(Some(owner)));
+        assert!(!channel(false).is_hosted_by(Some(friend)));
+        assert!(!channel(false).is_hosted_by(None));
+
+        assert!(!channel(false).needs_password());
+        let mut protected = channel(true);
+        assert!(protected.needs_password());
+        protected.password_hash = Some("$argon2id$...".to_string());
+        assert!(!protected.needs_password());
     }
 
     #[test]
@@ -820,6 +879,7 @@ mod tests {
             is_public: false,
             last_joined_at: 1_000,
             saved_queue: queue,
+            password_hash: None,
         };
 
         fs::create_dir_all(storage.data_dir()).expect("create data dir");

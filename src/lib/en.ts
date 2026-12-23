@@ -80,6 +80,7 @@ export const interfaceEn = {
   "Rejoindre avec un ticket": "Join with a ticket",
   "Mot de passe du salon (si privé protégé)": "Room password (if it has one)",
   "Connexion...": "Connecting...",
+  "Mot de passe du salon": "Room password",
   Rejoindre: "Join",
   Relancer: "Reopen",
   "Salons Publics en direct": "Live public rooms",
@@ -236,6 +237,10 @@ export const backendEn: Record<string, string> = {
   "Salon fermé.": "The room is closed.",
   "Le salon n'est pas encore prêt, réessayez.":
     "The room isn't ready yet, try again.",
+  "Ce salon est le vôtre : relancez-le depuis « Mes Salons ».":
+    "This room is yours: reopen it from “My rooms”.",
+  "Ce salon n'est plus dans votre carnet.":
+    "This room is no longer in your list.",
   "Impossible de supprimer le salon.": "Couldn't remove the room.",
   "Impossible de mettre à jour les favoris.": "Couldn't update your favorites.",
   "Impossible d'enregistrer les réglages.": "Couldn't save the settings.",

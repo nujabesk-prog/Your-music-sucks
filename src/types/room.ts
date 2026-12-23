@@ -91,12 +91,11 @@ export interface UserSettings {
 export interface SavedChannel {
   id: string;
   name: string;
-  topic_id: string;
   ticket: string;
   is_host: boolean;
   is_public: boolean;
-  last_joined_at: number;
-  saved_queue: Track[];
+  /** Le mot de passe doit être saisi avant de rouvrir ou de rejoindre le salon. */
+  needs_password: boolean;
 }
 
 export interface FavoriteTrack {
