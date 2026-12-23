@@ -46,6 +46,30 @@ export const interfaceEn = {
   "Mode sobre activé": "Plain mode on",
   "Mode sobre désactivé": "Plain mode off",
 
+  // Choix de dossier
+  "Choisir un dossier": "Choose a folder",
+  "Annuler le choix": "Cancel",
+  Épinglés: "Pinned",
+  "Aucun dossier épinglé": "No pinned folders",
+  Emplacements: "Places",
+  "Dossier personnel": "Home",
+  Musique: "Music",
+  Téléchargements: "Downloads",
+  Documents: "Documents",
+  Bureau: "Desktop",
+  "Dossier parent": "Parent folder",
+  "Chemin du dossier": "Folder path",
+  "Épingler {folder}": "Pin {folder}",
+  "Détacher {folder}": "Unpin {folder}",
+  "Aucun sous-dossier": "No subfolders",
+  "Seuls les 1000 premiers dossiers sont affichés. Saisissez le chemin pour ouvrir les autres.":
+    "Only the first 1000 folders are shown. Type the path to open the others.",
+  "Nouveau dossier": "New folder",
+  "Nom du nouveau dossier": "New folder name",
+  Créer: "Create",
+  "Fenêtre du système": "System dialog",
+  "Choisir ce dossier": "Choose this folder",
+
   // Question du premier lancement
   "Garder les morceaux écoutés ?": "Keep the tracks you listen to?",
   "Oui, choisir un dossier": "Yes, choose a folder",
@@ -334,6 +358,15 @@ export const backendEn: Record<string, string> = {
   "Spotify (résolu via yt-dlp)": "Spotify (resolved via yt-dlp)",
   "Artiste inconnu": "Unknown artist",
   "Source Web": "Web source",
+
+  // Choix de dossier
+  "Dossier introuvable.": "Folder not found.",
+  "Accès à ce dossier refusé.": "Access to this folder was denied.",
+  "Impossible d'ouvrir ce dossier.": "Couldn't open this folder.",
+  "Indiquez le chemin complet du dossier.": "Enter the folder's full path.",
+  "Ce nom de dossier n'est pas valide.": "This folder name isn't valid.",
+  "Ce nom est déjà pris.": "This name is already taken.",
+  "Impossible de créer un dossier ici.": "Couldn't create a folder here.",
 
   // Votes
   "Morceau passé par son auteur : {title}":

@@ -127,6 +127,9 @@ pub struct UserSettings {
     /// Dossier d'enregistrement choisi par l'utilisateur.
     #[serde(default)]
     pub save_folder: Option<PathBuf>,
+    /// Dossiers épinglés dans la fenêtre de choix de dossier.
+    #[serde(default)]
+    pub pinned_folders: Vec<PathBuf>,
     /// Mode sobre : retire les effets décoratifs de l'interface pour ménager le processeur.
     #[serde(default)]
     pub plain_mode: bool,
@@ -162,6 +165,7 @@ impl Default for UserSettings {
             online_cover_lookup: false,
             keep_tracks: None,
             save_folder: None,
+            pinned_folders: Vec::new(),
             plain_mode: false,
             username: None,
             language: None,
@@ -591,6 +595,7 @@ mod tests {
             plain_mode: true,
             keep_tracks: Some(true),
             save_folder: Some(PathBuf::from("/home/nomaiden/Musique")),
+            pinned_folders: vec![PathBuf::from("/home/nomaiden/Soirées")],
             username: Some("nomaiden".to_string()),
             language: Some(Language::En),
             theme: Theme::Retro,

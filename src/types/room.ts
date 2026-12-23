@@ -89,6 +89,8 @@ export interface UserSettings {
   /** `null` tant que l'utilisateur n'a pas répondu à la question du premier lancement. */
   keep_tracks: boolean | null;
   save_folder: string | null;
+  /** Dossiers épinglés dans la fenêtre de choix de dossier. */
+  pinned_folders: string[];
   plain_mode: boolean;
   username: string | null;
   /** `null` : langue du système. */
@@ -97,6 +99,32 @@ export interface UserSettings {
   /** Dernier volume choisi, de 1 à 100 (le mode muet n'est pas retenu). */
   volume_percent: number;
   ytdlp_notice_hidden: boolean;
+}
+
+export interface Folder {
+  name: string;
+  path: string;
+}
+
+export interface FolderListing {
+  path: string;
+  parent: string | null;
+  folders: Folder[];
+  /** Vrai si le dossier en contient plus que la liste. */
+  truncated: boolean;
+}
+
+/** Raccourci de la fenêtre de choix de dossier. `name` ne sert qu'aux disques. */
+export interface Place {
+  kind: "home" | "music" | "downloads" | "documents" | "desktop" | "drive";
+  name: string;
+  path: string;
+}
+
+/** Choix de dossier en attente : `resolve` reçoit le chemin, ou `null` si annulé. */
+export interface FolderRequest {
+  start: string | null;
+  resolve: (folder: string | null) => void;
 }
 
 export interface SavedChannel {

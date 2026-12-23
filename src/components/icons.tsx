@@ -53,6 +53,11 @@ export function Users({ className }: { className?: string }) {
 }
 
 // Repères
+export const Folder = themed(Octicons.FileDirectoryFillIcon, "/");
+export const Pin = themed(Octicons.PinIcon, "pin");
+export const Unpin = themed(Octicons.PinSlashIcon, "[pin]");
+export const Drive = themed(Lucide.HardDrive, "");
+export const Home = themed(Octicons.HomeIcon, "");
 export const Check = themed(Octicons.CheckIcon, "ok");
 export const ChevronDown = themed(Octicons.ChevronDownIcon, "v");
 export const Globe = themed(Octicons.GlobeIcon, "*");

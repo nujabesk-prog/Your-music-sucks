@@ -7,7 +7,9 @@ import type {
   AudioDeviceInfo,
   ChatEntry,
   FavoriteTrack,
+  FolderListing,
   P2pStatus,
+  Place,
   PublicRoomAnnouncement,
   QueueEdit,
   QueueMode,
@@ -280,7 +282,27 @@ export async function openAudioFileDialog(): Promise<string[] | null> {
   return Array.isArray(selected) ? selected : [selected];
 }
 
-export async function openSaveFolderDialog(): Promise<string | null> {
+/** Sous-dossiers de `path`, ou du dossier de départ par défaut avec `null`. */
+export async function apiListFolders(
+  path: string | null,
+): Promise<FolderListing> {
+  return invoke<FolderListing>("list_folders", { path });
+}
+
+export async function apiListPlaces(): Promise<Place[]> {
+  return invoke<Place[]>("list_places");
+}
+
+/** Crée un dossier et retourne son chemin. */
+export async function apiCreateFolder(
+  parent: string,
+  name: string,
+): Promise<string> {
+  return invoke<string>("create_folder", { parent, name });
+}
+
+/** Fenêtre de choix de dossier du système, proposée depuis celle de l'application. */
+export async function openSystemFolderDialog(): Promise<string | null> {
   return open({
     directory: true,
     title: t("Choisir le dossier où enregistrer les morceaux"),

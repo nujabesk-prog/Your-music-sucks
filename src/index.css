@@ -340,3 +340,50 @@ button.w-7:has(> .ascii-icon) {
   border-left-width: 22px;
   color: var(--color-zinc-400);
 }
+
+/* Choix de dossier */
+.folder-picker[open] {
+  display: flex;
+}
+html[data-theme] .folder-picker:focus-visible {
+  outline: none;
+}
+.folder-row:hover {
+  background: rgb(255 255 255 / 0.06);
+}
+html[data-theme="retro"] .folder-row:has([aria-current]) {
+  background: #fcfcfc;
+}
+html[data-theme="retro"] .folder-row:has([aria-current]) * {
+  color: #232627;
+}
+html[data-theme="retro"] .folder-picker .btn-primary {
+  background: #fcfcfc;
+  color: #232627;
+}
+/* Fenêtre étroite : les raccourcis passent au-dessus de la liste. */
+@media (width < 600px) {
+  .folder-body {
+    flex-direction: column;
+  }
+  .folder-sidebar {
+    width: auto;
+    max-height: 35%;
+    border-right: 0;
+    border-bottom: 1px solid var(--line, var(--retro-line));
+  }
+}
+/* Fenêtre basse : tout défile ensemble. */
+@media (height < 400px) {
+  .folder-picker[open] {
+    display: block;
+    overflow-y: auto;
+  }
+  .folder-sidebar {
+    max-height: none;
+  }
+  .folder-actions {
+    position: sticky;
+    bottom: 0;
+  }
+}

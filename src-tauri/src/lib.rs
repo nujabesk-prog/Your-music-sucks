@@ -3,6 +3,7 @@ pub mod audio_decode;
 pub mod commands;
 pub mod cover_art;
 pub mod cover_lookup;
+pub mod folder_browser;
 pub mod join_gate;
 pub mod media_keys;
 pub mod media_tools;
@@ -110,6 +111,9 @@ pub fn run() {
             commands::start_public_directory,
             commands::stop_public_directory,
             commands::list_public_rooms,
+            folder_browser::list_folders,
+            folder_browser::list_places,
+            folder_browser::create_folder,
         ])
         .run(tauri::generate_context!());
 
