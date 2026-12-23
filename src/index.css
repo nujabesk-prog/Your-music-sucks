@@ -238,11 +238,10 @@ button.w-7:has(> .ascii-icon) {
   margin-left: 7ch;
   contain: strict;
 }
-/* Pochettes du thème rétro : en niveaux de gris, comme le reste. */
+/* Pochettes du thème rétro : la seule touche de couleur. */
 .retro-cover {
   flex-shrink: 0;
   object-fit: cover;
-  filter: grayscale(1);
 }
 /* Centrée sur l'étiquette du disque, qui occupe les 49 premières colonnes. */
 .ascii-vinyl-cover {
