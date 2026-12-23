@@ -13,7 +13,7 @@ import {
   Trash2,
   User,
   Users,
-} from "lucide-react";
+} from "./icons";
 import { errorText, t } from "../lib/i18n";
 import {
   apiCreateRoom,
@@ -24,10 +24,21 @@ import {
   apiStopPublicDirectory,
   apiUpdateUserSettings,
 } from "../lib/tauri";
+import { useIsRetro } from "../lib/theme";
 import { useRoomStore } from "../store/useRoomStore";
 import type { PublicRoomAnnouncement, SavedChannel } from "../types/room";
 
+/** Titre du thème rétro. */
+const BANNER = `
+#   #  ###  #   # ####     #   # #   #  #### ###  ####     #### #   #  #### #   #  ####
+ # #  #   # #   # #   #    ## ## #   # #      #  #        #     #   # #     #  #  #
+  #   #   # #   # ####     # # # #   #  ###   #  #         ###  #   # #     ###    ###
+  #   #   # #   # #  #     #   # #   #     #  #  #            # #   # #     #  #      #
+  #    ###   ###  #   #    #   #  ###  ####  ###  ####    ####   ###   #### #   # ####
+`.slice(1, -1);
+
 export function Lobby() {
+  const retro = useIsRetro();
   const ytdlpStatus = useRoomStore((s) => s.ytdlpStatus);
   const settings = useRoomStore((s) => s.settings);
   const setSettings = useRoomStore((s) => s.setSettings);
@@ -187,16 +198,26 @@ export function Lobby() {
             {settings.privacy_relay_only && (
               <Shield className="h-3.5 w-3.5 text-emerald-400" />
             )}
-            <Sliders className="h-3.5 w-3.5 text-zinc-400" />
+            <Sliders decor className="h-3.5 w-3.5 text-zinc-400" />
             <span>{t("Réglages")}</span>
           </button>
 
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-panel shadow-lg">
-            <Disc3 className="h-6 w-6 text-indigo-400" />
-          </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-white">
-            Your music sucks
-          </h1>
+          {retro ? (
+            <h1 aria-label="Your music sucks" className="mt-9">
+              <pre aria-hidden="true" className="ascii-banner">
+                {BANNER}
+              </pre>
+            </h1>
+          ) : (
+            <>
+              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-panel shadow-lg">
+                <Disc3 className="h-6 w-6 text-indigo-400" />
+              </div>
+              <h1 className="text-2xl font-semibold tracking-tight text-white">
+                Your music sucks
+              </h1>
+            </>
+          )}
         </div>
 
         {/* Alerte yt-dlp si absent */}
@@ -244,6 +265,7 @@ export function Lobby() {
                 <div className="flex rounded-lg border border-white/[0.08] bg-ground p-0.5 font-mono text-[10px]">
                   <button
                     type="button"
+                    aria-pressed={!isPublic}
                     onClick={() => setIsPublic(false)}
                     className={`flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 transition ${
                       !isPublic
@@ -256,6 +278,7 @@ export function Lobby() {
                   </button>
                   <button
                     type="button"
+                    aria-pressed={isPublic}
                     onClick={() => setIsPublic(true)}
                     className={`flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 transition ${
                       isPublic

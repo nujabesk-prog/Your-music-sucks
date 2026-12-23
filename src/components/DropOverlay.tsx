@@ -1,4 +1,4 @@
-import { UploadCloud } from "lucide-react";
+import { UploadCloud } from "./icons";
 import { t } from "../lib/i18n";
 
 export function DropOverlay() {

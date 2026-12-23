@@ -98,6 +98,15 @@ pub enum Language {
     En,
 }
 
+/// Thème de l'interface. Son apparence est décrite dans `src/index.css`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Modern,
+    Retro,
+}
+
 /// Réglages persistants de l'utilisateur.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserSettings {
@@ -126,6 +135,8 @@ pub struct UserSettings {
     /// `None` : langue du système.
     #[serde(default)]
     pub language: Option<Language>,
+    #[serde(default)]
+    pub theme: Theme,
 }
 
 const fn default_true() -> bool {
@@ -143,6 +154,7 @@ impl Default for UserSettings {
             plain_mode: false,
             username: None,
             language: None,
+            theme: Theme::default(),
         }
     }
 }
@@ -539,6 +551,7 @@ mod tests {
             save_folder: Some(PathBuf::from("/home/nomaiden/Musique")),
             username: Some("nomaiden".to_string()),
             language: Some(Language::En),
+            theme: Theme::Retro,
         };
         storage.save_settings(&updated).expect("save settings");
         assert_eq!(storage.load_settings(), updated);
@@ -564,6 +577,7 @@ mod tests {
         assert!(loaded.keep_tracks.is_none());
         assert!(loaded.save_folder.is_none());
         assert!(loaded.language.is_none());
+        assert_eq!(loaded.theme, Theme::Modern);
         assert_eq!(loaded.username.as_deref(), Some("nomaiden"));
         let _ = fs::remove_dir_all(storage.data_dir());
     }

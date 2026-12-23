@@ -70,6 +70,7 @@ export interface RoomState {
 }
 
 export type Language = "fr" | "en";
+export type Theme = "modern" | "retro";
 
 export interface UserSettings {
   privacy_relay_only: boolean;
@@ -82,6 +83,7 @@ export interface UserSettings {
   username: string | null;
   /** `null` : langue du système. */
   language: Language | null;
+  theme: Theme;
 }
 
 export interface SavedChannel {

@@ -9,7 +9,7 @@ import {
   Sliders,
   Speaker,
   Users,
-} from "lucide-react";
+} from "./icons";
 import { useState } from "react";
 import { errorText, t, tBackend } from "../lib/i18n";
 import { apiLeaveRoom, apiSelectAudioDevice } from "../lib/tauri";
@@ -112,16 +112,16 @@ export function TopBar() {
           className="flex cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 font-mono text-[11px] text-zinc-300 transition hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white"
         >
           {copied ? (
-            <Check className="h-3.5 w-3.5 text-emerald-400" />
+            <Check decor className="h-3.5 w-3.5 text-emerald-400" />
           ) : (
-            <Copy className="h-3.5 w-3.5 text-zinc-400" />
+            <Copy decor className="h-3.5 w-3.5 text-zinc-400" />
           )}
           <span>{copied ? t("Copié") : t("Copier le ticket")}</span>
         </button>
       </div>
 
       {/* Centre : pastilles des auditeurs connectés */}
-      <div className="hidden items-center gap-1.5 lg:flex">
+      <div className="peer-list hidden items-center gap-1.5 lg:flex">
         <Users className="mr-1 h-3.5 w-3.5 text-zinc-500" />
         {peers.slice(0, 5).map((peer) => (
           <span

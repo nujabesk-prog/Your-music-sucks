@@ -1,3 +1,5 @@
+import { useIsRetro } from "../lib/theme";
+
 interface SwitchProps {
   checked: boolean;
   label: string;
@@ -12,7 +14,24 @@ export function Switch({
   tone = "indigo",
   onToggle,
 }: SwitchProps) {
+  const retro = useIsRetro();
   const onClass = tone === "emerald" ? "bg-emerald-500" : "bg-indigo-500";
+
+  if (retro) {
+    return (
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        onClick={onToggle}
+        className="ascii-switch"
+      >
+        {checked ? "ON" : "OFF"}
+      </button>
+    );
+  }
+
   return (
     <button
       type="button"

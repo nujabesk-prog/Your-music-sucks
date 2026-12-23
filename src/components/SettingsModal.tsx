@@ -3,16 +3,18 @@ import {
   Image,
   Languages,
   Leaf,
+  Palette,
   Shield,
   Sliders,
   Volume2,
   X,
-} from "lucide-react";
+} from "./icons";
 import { currentLanguage, errorText, t } from "../lib/i18n";
 import { chooseSaveFolder } from "../lib/saveTrack";
 import { apiUpdateUserSettings } from "../lib/tauri";
 import { useRoomStore } from "../store/useRoomStore";
-import type { Language } from "../types/room";
+import { THEMES } from "../lib/theme";
+import type { Language, Theme } from "../types/room";
 import { Switch } from "./Switch";
 
 const LANGUAGES: [Language, string][] = [
@@ -89,6 +91,14 @@ export function SettingsModal() {
     }
   };
 
+  const changeTheme = async (theme: Theme) => {
+    try {
+      setSettings(await apiUpdateUserSettings({ ...settings, theme }));
+    } catch (err) {
+      showToast(errorText(err), "error");
+    }
+  };
+
   // Garder les morceaux demande un dossier : sans choix, le réglage reste désactivé.
   const pickFolder = async (keepTracks: boolean) => {
     try {
@@ -110,7 +120,7 @@ export function SettingsModal() {
       <div className="max-h-[calc(100vh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-white/[0.1] bg-panel p-5 shadow-2xl">
         <div className="mb-4 flex items-center justify-between border-b border-white/[0.08] pb-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
-            <Sliders className="h-4 w-4 text-indigo-400" />
+            <Sliders decor className="h-4 w-4 text-indigo-400" />
             <span>{t("Réglages — Your music sucks")}</span>
           </div>
           <button
@@ -150,11 +160,36 @@ export function SettingsModal() {
             </div>
           </div>
 
+          {/* Thème */}
+          <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-ground p-3.5">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-white">
+              <Palette className="h-4 w-4 text-indigo-400" />
+              <span>{t("Thème")}</span>
+            </div>
+            <div className="flex rounded-lg border border-white/[0.08] p-0.5 text-[11px]">
+              {THEMES.map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={settings.theme === id}
+                  onClick={() => void changeTheme(id)}
+                  className={`cursor-pointer rounded-md px-2.5 py-1 transition ${
+                    settings.theme === id
+                      ? "bg-white/[0.1] text-white"
+                      : "text-zinc-500 hover:text-zinc-300"
+                  }`}
+                >
+                  {t(label)}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Confidentialité IP */}
           <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-ground p-3.5">
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-medium text-white">
-                <Shield className="h-4 w-4 text-emerald-400" />
+                <Shield decor className="h-4 w-4 text-emerald-400" />
                 <span>{t("Connexion protégée")}</span>
               </div>
               <p className="text-[11px] leading-relaxed text-zinc-400">
@@ -175,7 +210,7 @@ export function SettingsModal() {
           <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-ground p-3.5">
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-medium text-white">
-                <Volume2 className="h-4 w-4 text-indigo-400" />
+                <Volume2 decor className="h-4 w-4 text-indigo-400" />
                 <span>{t("Normalisation audio")}</span>
               </div>
               <p className="text-[11px] leading-relaxed text-zinc-400">
@@ -215,7 +250,7 @@ export function SettingsModal() {
           <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-ground p-3.5">
             <div className="min-w-0 space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-medium text-white">
-                <Download className="h-4 w-4 text-indigo-400" />
+                <Download decor className="h-4 w-4 text-indigo-400" />
                 <span>{t("Garder les morceaux joués")}</span>
               </div>
               <p className="text-[11px] leading-relaxed text-zinc-400">

@@ -36,6 +36,10 @@ export const interfaceEn = {
   "Dossier : {folder}": "Folder: {folder}",
   "Choisir un dossier…": "Choose a folder…",
 
+  Thème: "Theme",
+  Moderne: "Modern",
+  Rétro: "Retro",
+
   "Mode sobre": "Plain mode",
   "Retire les animations et les effets décoratifs pour ménager le processeur. Le son ne change pas.":
     "Removes animations and decorative effects to go easy on the processor. The sound stays the same.",

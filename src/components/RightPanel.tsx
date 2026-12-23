@@ -3,6 +3,7 @@ import {
   Copy,
   Download,
   Heart,
+  HeartFilled,
   HelpCircle,
   History,
   ListMusic,
@@ -11,12 +12,13 @@ import {
   Send,
   SkipForward,
   Terminal,
-} from "lucide-react";
+} from "./icons";
 import { executeChatInput } from "../lib/commands";
 import { errorText, t, tBackend, tExact } from "../lib/i18n";
 import { saveTrack } from "../lib/saveTrack";
 import { useTrackCover } from "../lib/useTrackCover";
 import { apiToggleFavorite } from "../lib/tauri";
+import { useIsRetro } from "../lib/theme";
 import { useRoomStore } from "../store/useRoomStore";
 import {
   formatDuration,
@@ -112,10 +114,58 @@ function ChatItem({ entry }: { entry: ChatEntry }) {
   );
 }
 
+/** Ce qui précède une ligne du chat rétro, à la manière d'IRC. */
+const LINE_MARKS: Partial<Record<ChatEntry["kind"], string>> = {
+  track_added: "+",
+  vote_skip: ">>",
+  help_local: "?",
+};
+
+/** Message du thème rétro : une ligne de texte, sans bulle ni icône. */
+function RetroChatItem({ entry }: { entry: ChatEntry }) {
+  if (entry.kind === "user" || entry.kind === "command") {
+    return (
+      <p className="text-xs leading-relaxed text-white">
+        <span className="font-bold">&lt;{entry.sender_name}&gt;</span>{" "}
+        {entry.content}
+      </p>
+    );
+  }
+  return (
+    <div className="flex gap-2 text-xs leading-relaxed text-zinc-400">
+      <span aria-hidden="true">{LINE_MARKS[entry.kind] ?? "*"}</span>
+      <p className="min-w-0 whitespace-pre-wrap">
+        {tBackend(entry.content)}
+        {entry.meta && `\n${tBackend(entry.meta)}`}
+      </p>
+    </div>
+  );
+}
+
 function QueueTrackItem({ track, index }: { track: Track; index: number }) {
   const badge = formatQualityBadge(track.quality, track.source);
   const lossless = isTrackLossless(track.quality);
-  const safeCoverUrl = useTrackCover(track);
+  const retro = useIsRetro();
+  const safeCoverUrl = useTrackCover(retro ? null : track);
+
+  if (retro) {
+    return (
+      <div className="flex gap-2 text-xs leading-relaxed">
+        <span className="text-zinc-400">
+          {String(index + 1).padStart(2, "0")}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-white">{track.title}</div>
+          <div className="truncate text-zinc-400">
+            {tExact(track.artist)} · {track.added_by_name}
+          </div>
+          <div className="text-zinc-400">
+            {badge} · {formatDuration(track.duration_ms)}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-ground/70 p-2.5 transition hover:border-white/[0.12]">
@@ -162,6 +212,8 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
 }
 
 export function RightPanel() {
+  const retro = useIsRetro();
+  const ChatLine = retro ? RetroChatItem : ChatItem;
   const activeTab = useRoomStore((s) => s.activeTab);
   const setActiveTab = useRoomStore((s) => s.setActiveTab);
   const messages = useRoomStore((s) => s.messages);
@@ -179,9 +231,9 @@ export function RightPanel() {
 
   useEffect(() => {
     if (activeTab === "chat") {
-      endRef.current?.scrollIntoView({ behavior: "smooth" });
+      endRef.current?.scrollIntoView({ behavior: retro ? "auto" : "smooth" });
     }
-  }, [messages.length, activeTab]);
+  }, [messages.length, activeTab, retro]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -279,7 +331,7 @@ export function RightPanel() {
                 </p>
               </div>
             ) : (
-              messages.map((entry) => <ChatItem key={entry.id} entry={entry} />)
+              messages.map((entry) => <ChatLine key={entry.id} entry={entry} />)
             )}
             <div ref={endRef} />
           </div>
@@ -424,9 +476,11 @@ export function RightPanel() {
                               : "text-zinc-500 hover:bg-white/[0.06] hover:text-rose-300"
                           }`}
                         >
-                          <Heart
-                            className={`h-3.5 w-3.5 ${isFav ? "fill-current" : ""}`}
-                          />
+                          {isFav ? (
+                            <HeartFilled className="h-3.5 w-3.5 fill-current" />
+                          ) : (
+                            <Heart className="h-3.5 w-3.5" />
+                          )}
                         </button>
                       </div>
                     </div>
@@ -478,7 +532,7 @@ export function RightPanel() {
                       title={t("Retirer des favoris")}
                       className="cursor-pointer rounded-md p-1.5 text-rose-400 transition hover:bg-rose-500/15"
                     >
-                      <Heart className="h-3.5 w-3.5 fill-current" />
+                      <HeartFilled className="h-3.5 w-3.5 fill-current" />
                     </button>
                   </div>
                 </div>

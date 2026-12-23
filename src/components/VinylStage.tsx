@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { AsciiVinyl } from "./AsciiVinyl";
 import {
   Disc3,
   Download,
@@ -8,7 +9,7 @@ import {
   SkipForward,
   Volume2,
   VolumeX,
-} from "lucide-react";
+} from "./icons";
 import { errorText, t, tExact } from "../lib/i18n";
 import { saveTrack } from "../lib/saveTrack";
 import { useTrackCover } from "../lib/useTrackCover";
@@ -20,6 +21,7 @@ import {
   apiTogglePlayPause,
   openAudioFileDialog,
 } from "../lib/tauri";
+import { useIsRetro } from "../lib/theme";
 import { useRoomStore } from "../store/useRoomStore";
 import {
   formatDuration,
@@ -27,7 +29,12 @@ import {
   isTrackLossless,
 } from "../types/room";
 
+/** Traits de la barre rétro : assez pour la remplir, l'excédent est masqué. */
+const BAR_DONE = "=".repeat(120);
+const BAR_LEFT = "-".repeat(120);
+
 export function VinylStage() {
+  const retro = useIsRetro();
   const room = useRoomStore((s) => s.room);
   const volume = useRoomStore((s) => s.volume);
   const setVolume = useRoomStore((s) => s.setVolume);
@@ -67,8 +74,8 @@ export function VinylStage() {
       return;
     }
 
-    // Mode sobre : une mise à jour à chaque seconde affichée, au lieu d'une par image.
-    if (plainMode) {
+    // Mode sobre et thème rétro : une mise à jour à chaque seconde affichée, au lieu d'une par image.
+    if (plainMode || retro) {
       let timer = 0;
       const tickSecond = () => {
         const posMs = positionAnchorMs + performance.now() - positionSyncedAt;
@@ -87,7 +94,14 @@ export function VinylStage() {
     };
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isPlaying, durationMs, playback?.position_ms, track?.id, plainMode]);
+  }, [
+    isPlaying,
+    durationMs,
+    playback?.position_ms,
+    track?.id,
+    plainMode,
+    retro,
+  ]);
 
   const peerCount = room ? Object.keys(room.peers).length : 0;
   const skipRequired = peerCount > 0 ? Math.floor(peerCount / 2) + 1 : 1;
@@ -95,7 +109,7 @@ export function VinylStage() {
 
   const badge = track ? formatQualityBadge(track.quality, track.source) : null;
   const lossless = track ? isTrackLossless(track.quality) : false;
-  const safeCoverUrl = useTrackCover(track);
+  const safeCoverUrl = useTrackCover(retro ? null : track);
 
   const handleOpenFiles = async () => {
     try {
@@ -160,40 +174,44 @@ export function VinylStage() {
 
       {/* Centre : Disque Vinyle réaliste */}
       <div className="relative z-10 my-auto flex flex-col items-center">
-        <div className="relative flex h-64 w-64 items-center justify-center sm:h-72 sm:w-72">
-          {/* Ombre portée douce */}
-          <div className="decor absolute inset-2 rounded-full bg-black/70 blur-2xl" />
+        {retro ? (
+          <AsciiVinyl playing={isPlaying} still={plainMode} />
+        ) : (
+          <div className="relative flex h-64 w-64 items-center justify-center sm:h-72 sm:w-72">
+            {/* Ombre portée douce */}
+            <div className="decor absolute inset-2 rounded-full bg-black/70 blur-2xl" />
 
-          {/* Disque rotatif */}
-          <div
-            className="vinyl-disc relative flex h-full w-full items-center justify-center rounded-full border border-white/[0.08] shadow-2xl"
-            style={{
-              animationPlayState: isPlaying ? "running" : "paused",
-            }}
-          >
-            {/* Sillons concentriques subtils */}
-            <div className="vinyl-grooves absolute inset-1.5 rounded-full" />
+            {/* Disque rotatif */}
+            <div
+              className="vinyl-disc relative flex h-full w-full items-center justify-center rounded-full border border-white/[0.08] shadow-2xl"
+              style={{
+                animationPlayState: isPlaying ? "running" : "paused",
+              }}
+            >
+              {/* Sillons concentriques subtils */}
+              <div className="vinyl-grooves absolute inset-1.5 rounded-full" />
 
-            {/* Reflet lumineux spéculaire */}
-            <div className="vinyl-sheen pointer-events-none absolute inset-0 rounded-full" />
+              {/* Reflet lumineux spéculaire */}
+              <div className="vinyl-sheen pointer-events-none absolute inset-0 rounded-full" />
 
-            {/* Macaron central (pochette du morceau) */}
-            <div className="relative z-10 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 border-ground bg-raised shadow-inner sm:h-28 sm:w-28">
-              {safeCoverUrl ? (
-                <img
-                  src={safeCoverUrl}
-                  alt={track?.title ?? ""}
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <Disc3 className="h-10 w-10 text-zinc-600" />
-              )}
-              {/* Axe central (spindle) */}
-              <div className="absolute h-3.5 w-3.5 rounded-full border border-white/20 bg-ground shadow" />
+              {/* Macaron central (pochette du morceau) */}
+              <div className="relative z-10 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 border-ground bg-raised shadow-inner sm:h-28 sm:w-28">
+                {safeCoverUrl ? (
+                  <img
+                    src={safeCoverUrl}
+                    alt={track?.title ?? ""}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <Disc3 className="h-10 w-10 text-zinc-600" />
+                )}
+                {/* Axe central (spindle) */}
+                <div className="absolute h-3.5 w-3.5 rounded-full border border-white/20 bg-ground shadow" />
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* Métadonnées du morceau */}
         <div className="mt-6 flex max-w-lg flex-col items-center text-center">
@@ -229,7 +247,7 @@ export function VinylStage() {
                   title={t("Enregistrer ce morceau sur cet ordinateur")}
                   className="flex cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-zinc-300 transition hover:border-white/[0.2] hover:text-white"
                 >
-                  <Download className="h-3 w-3" />
+                  <Download decor className="h-3 w-3" />
                   <span>{t("Enregistrer")}</span>
                 </button>
               )}
@@ -243,13 +261,22 @@ export function VinylStage() {
         {/* Barre de progression fluide (DOM refs, 0 re-render/ms) */}
         <div className="space-y-1.5">
           <div className="relative flex h-4 items-center">
-            <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
-              <div
-                ref={fillRef}
-                className="h-full rounded-full bg-indigo-400 transition-[background-color]"
-                style={{ width: "0%" }}
-              />
-            </div>
+            {retro ? (
+              <div aria-hidden="true" className="ascii-bar">
+                <div ref={fillRef} className="ascii-bar-done">
+                  {BAR_DONE}
+                </div>
+                <div className="ascii-bar-left">{BAR_LEFT}</div>
+              </div>
+            ) : (
+              <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                <div
+                  ref={fillRef}
+                  className="h-full rounded-full bg-indigo-400 transition-[background-color]"
+                  style={{ width: "0%" }}
+                />
+              </div>
+            )}
             <input
               ref={scrubberRef}
               type="range"

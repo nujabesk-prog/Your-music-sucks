@@ -1,4 +1,4 @@
-import { Download, FolderOpen, Trash2 } from "lucide-react";
+import { Download, FolderOpen, Trash2 } from "./icons";
 import { errorText, t } from "../lib/i18n";
 import { chooseSaveFolder } from "../lib/saveTrack";
 import { apiUpdateUserSettings } from "../lib/tauri";
@@ -39,7 +39,7 @@ export function KeepTracksPrompt() {
           id="keep-tracks-title"
           className="flex items-center gap-2 text-sm font-semibold text-white"
         >
-          <Download className="h-4 w-4 text-indigo-400" />
+          <Download decor className="h-4 w-4 text-indigo-400" />
           {t("Garder les morceaux écoutés ?")}
         </h2>
         <div className="mt-4 space-y-2.5">
@@ -63,7 +63,7 @@ export function KeepTracksPrompt() {
             onClick={() => void answer(false)}
             className="flex w-full cursor-pointer items-start gap-3 rounded-xl border border-white/[0.08] bg-ground p-3.5 text-left transition hover:border-indigo-400/50"
           >
-            <Trash2 className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+            <Trash2 decor className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
             <span>
               <span className="block text-xs font-medium text-white">
                 {t("Non, les effacer")}

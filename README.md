@@ -105,6 +105,8 @@ Les morceaux reçus sont effacés à la sortie du salon, sauf si vous choisissez
 
 Sur un ordinateur modeste, activez **Mode sobre** dans les **Réglages** : il retire les animations et les effets décoratifs, sans toucher au son.
 
+Le réglage **Thème** change l'apparence : **Moderne**, ou **Rétro**, inspiré du terminal Konsole, sans image ni effet graphique.
+
 | Commande | Effet |
 | :--- | :--- |
 | `!play <lien ou recherche>` | Ajoute un morceau à la file |

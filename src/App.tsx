@@ -59,10 +59,15 @@ function App() {
   const isDraggingFile = useRoomStore((s) => s.isDraggingFile);
   const plainMode = useRoomStore((s) => s.settings.plain_mode);
 
-  // Les effets retirés par le mode sobre sont listés dans `index.css`.
+  const theme = useRoomStore((s) => s.settings.theme);
+
+  // Les effets retirés par le mode sobre et l'apparence des thèmes sont dans `index.css`.
+  // Le thème rétro n'a aucun de ces effets.
   useEffect(() => {
-    document.documentElement.toggleAttribute("data-plain", plainMode);
-  }, [plainMode]);
+    const root = document.documentElement;
+    root.toggleAttribute("data-plain", plainMode || theme === "retro");
+    root.dataset.theme = theme;
+  }, [plainMode, theme]);
 
   // Changer de langue réaffiche App et tous ses enfants : `t()` y lit la nouvelle langue.
   useRoomStore((s) => s.settings.language);

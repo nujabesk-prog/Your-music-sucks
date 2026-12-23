@@ -1,4 +1,4 @@
-import { Bookmark, Globe, Lock, Trash2 } from "lucide-react";
+import { Bookmark, Globe, Lock, Trash2 } from "./icons";
 import { errorText, t } from "../lib/i18n";
 import {
   apiCreateRoom,
