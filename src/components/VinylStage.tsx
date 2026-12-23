@@ -305,7 +305,7 @@ export function VinylStage() {
           <div className="flex w-36 items-center gap-2">
             <button
               type="button"
-              onClick={() => handleVolumeChange(volume > 0 ? 0 : 0.85)}
+              onClick={() => handleVolumeChange(volume > 0 ? 0 : 1)}
               className="cursor-pointer text-zinc-400 transition hover:text-white"
               aria-label={
                 volume === 0 ? t("Réactiver le son") : t("Couper le son")

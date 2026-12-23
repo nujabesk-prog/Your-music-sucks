@@ -77,7 +77,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   p2pStatus: "disconnected",
   devices: [],
   selectedDeviceId: "default",
-  volume: 0.85,
+  volume: 1,
   ytdlpStatus: null,
   settings: {
     privacy_relay_only: true,

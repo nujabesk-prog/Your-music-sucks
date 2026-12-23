@@ -70,7 +70,7 @@ impl SharedAudioAtomics {
     fn new() -> Self {
         Self {
             is_playing: AtomicBool::new(false),
-            volume_bits: AtomicU32::new(0.85_f32.to_bits()),
+            volume_bits: AtomicU32::new(1.0_f32.to_bits()),
             norm_gain_bits: AtomicU32::new(1.0_f32.to_bits()),
             played_frames: AtomicU64::new(0),
             sample_rate: AtomicU32::new(48_000),
