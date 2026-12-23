@@ -2,7 +2,7 @@
 
 [English version](README.en.md)
 
-Écoutez de la musique à plusieurs, en même temps et sans perte de qualité. Partagez vos fichiers ou un lien YouTube, et votez pour passer les morceaux des autres. Pas de serveur à héberger.
+Écoutez de la musique à plusieurs, en même temps et sans perte de qualité. Partagez vos fichiers ou un lien YouTube, SoundCloud... et votez pour passer les morceaux des autres. Pas de serveur à héberger.
 
 Application de bureau pour Linux, Windows et macOS. Version actuelle : 0.2.0, à compiler soi-même.
 
