@@ -215,7 +215,7 @@ export function SettingsModal() {
               </div>
               <p className="text-[11px] leading-relaxed text-zinc-400">
                 {t(
-                  "Égalise automatiquement le volume entre les fichiers locaux (FLAC/WAV) et les flux YouTube / SoundCloud sans altérer le signal.",
+                  "Baisse d'environ 3 dB le volume des fichiers locaux (FLAC/WAV), souvent plus forts que les flux YouTube / SoundCloud. Le signal est donc modifié.",
                 )}
               </p>
             </div>

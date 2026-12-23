@@ -17,8 +17,8 @@ export const interfaceEn = {
   "Connexion directe autorisée (effectif au prochain salon)":
     "Direct connection allowed (applies to the next room)",
   "Normalisation audio": "Audio normalization",
-  "Égalise automatiquement le volume entre les fichiers locaux (FLAC/WAV) et les flux YouTube / SoundCloud sans altérer le signal.":
-    "Automatically evens out the volume between local files (FLAC/WAV) and YouTube / SoundCloud streams without altering the signal.",
+  "Baisse d'environ 3 dB le volume des fichiers locaux (FLAC/WAV), souvent plus forts que les flux YouTube / SoundCloud. Le signal est donc modifié.":
+    "Lowers the volume of local files (FLAC/WAV) by about 3 dB, as they are often louder than YouTube / SoundCloud streams. The signal is therefore modified.",
   "Normalisation audio activée": "Audio normalization on",
   "Normalisation audio désactivée": "Audio normalization off",
   "Rechercher les pochettes manquantes": "Look up missing cover art",
