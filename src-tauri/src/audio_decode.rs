@@ -31,6 +31,7 @@ use symphonia::core::probe::Hint;
 use symphonia::core::units::{Time, TimeBase};
 
 use crate::room::{AudioFormat, AudioQuality};
+use crate::song_names::Song;
 
 /// Métadonnées réelles extraites d'un fichier audio via `symphonia`.
 #[derive(Debug, Clone)]
@@ -38,6 +39,8 @@ pub struct ProbedAudioMetadata {
     pub title: String,
     pub artist: String,
     pub album: Option<String>,
+    /// Vrai si le titre et l'artiste viennent des étiquettes du fichier.
+    pub tagged: bool,
     pub duration_ms: u64,
     pub quality: AudioQuality,
     pub file_ext: Option<String>,
@@ -201,16 +204,30 @@ pub fn probe_audio_metadata(path: &Path) -> Result<ProbedAudioMetadata> {
         .unwrap_or("Morceau sans titre")
         .to_string();
 
+    let title = title.filter(|s| !s.trim().is_empty());
+    let artist = artist.filter(|s| !s.trim().is_empty());
+
     Ok(ProbedAudioMetadata {
-        title: title.filter(|s| !s.trim().is_empty()).unwrap_or(fallback_title),
+        tagged: title.is_some() && artist.is_some(),
+        title: title.unwrap_or(fallback_title),
         artist: artist
-            .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "Artiste inconnu".to_string()),
         album: album.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
         duration_ms,
         quality,
         file_ext: ext,
     })
+}
+
+impl ProbedAudioMetadata {
+    /// Nom du morceau, seulement s'il vient des étiquettes du fichier et non de son nom.
+    pub fn tagged_song(&self) -> Option<Song> {
+        self.tagged.then(|| Song {
+            artist: self.artist.clone(),
+            title: self.title.clone(),
+            album: self.album.clone(),
+        })
+    }
 }
 
 /// Convertit un bloc entrelacé `src` (`src_ch` canaux) en `dst_ch` canaux vers `out`.

@@ -17,6 +17,7 @@ import type {
   RoomState,
   SavedChannel,
   Track,
+  LastfmStatus,
   UserSettings,
   YtDlpStatus,
 } from "../types/room";
@@ -240,6 +241,35 @@ export async function apiToggleFavorite(
   track: FavoriteTrack,
 ): Promise<[boolean, FavoriteTrack[]]> {
   return invoke<[boolean, FavoriteTrack[]]>("toggle_favorite", { track });
+}
+
+export async function apiGetLastfmStatus(): Promise<LastfmStatus> {
+  return invoke<LastfmStatus>("get_lastfm_status");
+}
+
+/** Ouvre la page d'autorisation de last.fm ; la suite arrive par `onLastfmStatus`. */
+export async function apiConnectLastfm(): Promise<LastfmStatus> {
+  return invoke<LastfmStatus>("connect_lastfm");
+}
+
+export async function apiCancelLastfmConnection(): Promise<LastfmStatus> {
+  return invoke<LastfmStatus>("cancel_lastfm_connection");
+}
+
+export async function apiDisconnectLastfm(): Promise<LastfmStatus> {
+  return invoke<LastfmStatus>("disconnect_lastfm");
+}
+
+/** Suit l'état de last.fm. Retourne la fonction de désabonnement. */
+export function onLastfmStatus(
+  handler: (status: LastfmStatus) => void,
+): () => void {
+  const listening = listen<LastfmStatus>("lastfm:status-updated", (event) =>
+    handler(event.payload),
+  );
+  return () => {
+    void listening.then((unlisten) => unlisten()).catch(() => {});
+  };
 }
 
 export async function apiGetUserSettings(): Promise<UserSettings> {

@@ -10,6 +10,7 @@ use iroh::{EndpointId, SecretKey};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::lastfm::LastfmAccount;
 use crate::p2p::sanitize_audio_ext;
 use crate::p2p_sync::RoomTicket;
 use crate::room::{Track, MAX_QUEUE_LEN};
@@ -18,6 +19,7 @@ const SECRET_KEY_FILE: &str = "iroh_secret_key.bin";
 const CHANNELS_FILE: &str = "channels.json";
 const FAVORITES_FILE: &str = "favorites.json";
 const SETTINGS_FILE: &str = "settings.json";
+const LASTFM_FILE: &str = "lastfm.json";
 /// Limite du cache disque LRU des pochettes validées : 100 Mo.
 pub const COVER_CACHE_MAX_BYTES: u64 = 100 * 1024 * 1024;
 
@@ -405,6 +407,19 @@ impl StorageManager {
         let path = self.data_dir.join(SETTINGS_FILE);
         let json = serde_json::to_vec_pretty(settings).context("Sérialisation settings.json")?;
         self.write_atomic(&path, &json)
+    }
+
+    /// Compte last.fm (`lastfm.json`), hors des réglages car il contient une clé de session.
+    pub fn load_lastfm(&self) -> LastfmAccount {
+        fs::read_to_string(self.data_dir.join(LASTFM_FILE))
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_lastfm(&self, account: &LastfmAccount) -> Result<()> {
+        let json = serde_json::to_vec_pretty(account).context("Sérialisation lastfm.json")?;
+        self.write_atomic(&self.data_dir.join(LASTFM_FILE), &json)
     }
 
     /// Charge le carnet des salons sauvegardés (`channels.json`), trié du plus récent au plus ancien.
@@ -854,6 +869,7 @@ mod tests {
             duration_ms: 180_000,
             source: TrackSource::LocalFile,
             quality: AudioQuality::new(AudioFormat::Flac, Some(44_100), Some(16), None),
+            song: None,
             source_url: None,
             cover_url: cover_url.map(|s| s.to_string()),
             cover_hash: None,

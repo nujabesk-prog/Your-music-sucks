@@ -13,6 +13,7 @@ fn sample_track(
         duration_ms: 210_000,
         source,
         quality: AudioQuality::new(format, Some(44_100), Some(16), Some(320)),
+        song: None,
         source_url: None,
         cover_url: None,
         cover_hash: None,

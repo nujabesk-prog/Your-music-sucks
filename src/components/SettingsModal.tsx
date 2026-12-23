@@ -15,6 +15,7 @@ import { apiUpdateUserSettings } from "../lib/tauri";
 import { useRoomStore } from "../store/useRoomStore";
 import { THEMES } from "../lib/theme";
 import type { Language, Theme } from "../types/room";
+import { LastfmSettings } from "./LastfmSettings";
 import { Switch } from "./Switch";
 
 const LANGUAGES: [Language, string][] = [
@@ -274,6 +275,8 @@ export function SettingsModal() {
               onToggle={() => void toggleKeepTracks()}
             />
           </div>
+
+          <LastfmSettings />
 
           {/* Mode sobre */}
           <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-ground p-3.5">

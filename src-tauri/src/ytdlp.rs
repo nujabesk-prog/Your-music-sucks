@@ -13,6 +13,7 @@ use crate::media_tools::MediaTools;
 use crate::p2p::{sanitize_audio_ext, validate_safe_cache_child};
 use crate::p2p_guards::sanitize_cover_url;
 use crate::room::{AudioFormat, AudioQuality, TrackSource};
+use crate::song_names::Song;
 
 /// Message court et sans détail interne renvoyé en cas d'entrée rejetée.
 pub const INVALID_QUERY_ERROR: &str = "Lien ou recherche non pris en charge.";
@@ -60,6 +61,7 @@ pub struct ResolvedMedia {
     pub duration_ms: u64,
     pub source: TrackSource,
     pub quality: AudioQuality,
+    pub song: Option<Song>,
     pub source_url: Option<String>,
     pub cover_url: Option<String>,
     pub file_ext: Option<String>,
@@ -83,6 +85,12 @@ struct YtDlpMetadata {
     #[serde(default)]
     artist: Option<String>,
     #[serde(default)]
+    artists: Option<Vec<String>>,
+    #[serde(default)]
+    track: Option<String>,
+    #[serde(default)]
+    album: Option<String>,
+    #[serde(default)]
     uploader: Option<String>,
     #[serde(default)]
     channel: Option<String>,
@@ -104,6 +112,20 @@ struct YtDlpMetadata {
     filename: Option<String>,
     #[serde(default, rename = "_filename")]
     underscore_filename: Option<String>,
+}
+
+impl YtDlpMetadata {
+    /// Nom du morceau donné par YouTube Music, quand la vidéo y est rattachée.
+    fn song(&self) -> Option<Song> {
+        let first = self.artists.as_ref().and_then(|artists| artists.first());
+        let artist = first.or(self.artist.as_ref())?.trim();
+        let title = self.track.as_ref()?.trim();
+        (!artist.is_empty() && !title.is_empty()).then(|| Song {
+            artist: artist.to_string(),
+            title: title.to_string(),
+            album: self.album.clone().filter(|album| !album.trim().is_empty()),
+        })
+    }
 }
 
 /// Classification d'une requête utilisateur (`!play <query>`).
@@ -364,6 +386,7 @@ impl MediaResolver {
             anyhow!("Impossible de lire les informations de ce titre.")
         })?;
 
+        let song = meta.song();
         let candidate_path = match meta.filename.or(meta.underscore_filename) {
             Some(path) => PathBuf::from(path),
             None => build_fallback_cache_path(
@@ -416,6 +439,7 @@ impl MediaResolver {
             duration_ms,
             source,
             quality,
+            song,
             source_url,
             cover_url,
             file_ext: Some(normalized_ext.to_string()),
@@ -786,5 +810,19 @@ mod tests {
         let resolver = MediaResolver::new(custom_dir.clone(), MediaTools::new(PathBuf::from("tools")));
         assert_eq!(resolver.cache_dir(), custom_dir.as_path());
         assert!(!resolver.cache_dir().starts_with(std::env::temp_dir()));
+    }
+
+    #[test]
+    fn song_names_come_from_youtube_music_only_when_complete() {
+        let song = |json: &str| serde_json::from_str::<YtDlpMetadata>(json).expect("json").song();
+        let found = song(
+            r#"{"title":"Get Lucky","track":"Get Lucky","artists":["Daft Punk","Pharrell Williams"],
+            "artist":"Daft Punk, Pharrell Williams","album":"Random Access Memories"}"#,
+        )
+        .expect("morceau reconnu");
+        assert_eq!((found.artist.as_str(), found.title.as_str()), ("Daft Punk", "Get Lucky"));
+        assert_eq!(found.album.as_deref(), Some("Random Access Memories"));
+        assert!(song(r#"{"title":"Vidéo","uploader":"Chaîne","track":null,"artist":null}"#).is_none());
+        assert!(song(r#"{"title":"Vidéo","artist":"Quelqu'un"}"#).is_none());
     }
 }

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::p2p_guards::sanitize_cover_url_option;
+use crate::song_names::Song;
 use crate::ytdlp::is_media_url;
 
 /// Identifiant de pair logique (adossé à l'`EndpointId` Iroh).
@@ -156,6 +157,9 @@ pub struct Track {
     pub duration_ms: u64,
     pub source: TrackSource,
     pub quality: AudioQuality,
+    /// Artiste, titre et album donnés par YouTube Music ou le fichier. Absent dans le doute.
+    #[serde(default)]
+    pub song: Option<Song>,
     /// Lien YouTube, SoundCloud ou Spotify d'origine, pour pouvoir remettre le morceau.
     #[serde(default)]
     pub source_url: Option<String>,
@@ -173,7 +177,11 @@ pub struct Track {
 impl Track {
     /// Borne les textes affichés, pour qu'une file pleine tienne toujours dans un message Gossip.
     pub fn clamp_text(&mut self) {
-        for text in [&mut self.title, &mut self.artist, &mut self.added_by_name] {
+        let song = self.song.as_mut();
+        let song = song.into_iter().flat_map(|song| {
+            [&mut song.artist, &mut song.title].into_iter().chain(&mut song.album)
+        });
+        for text in [&mut self.title, &mut self.artist, &mut self.added_by_name].into_iter().chain(song) {
             if text.chars().count() > MAX_TRACK_TEXT_CHARS || text.contains(char::is_control) {
                 *text = text
                     .chars()

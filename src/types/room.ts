@@ -30,6 +30,8 @@ export interface Track {
   duration_ms: number;
   source: TrackSource;
   quality: AudioQuality;
+  /** Nom exact pour last.fm, donné par le fichier ou YouTube Music. */
+  song?: { artist: string; title: string; album?: string | null } | null;
   /** Lien d'origine ; absent si l'hôte a une ancienne version. */
   source_url?: string | null;
   cover_url: string | null;
@@ -39,6 +41,19 @@ export interface Track {
   file_ext: string | null;
   added_by: string;
   added_by_name: string;
+}
+
+/** Compte last.fm de l'utilisateur, tel que montré dans les réglages. */
+export interface LastfmStatus {
+  /** Faux si l'app a été compilée sans clé last.fm. */
+  available: boolean;
+  username: string | null;
+  needs_reconnect: boolean;
+  /** Page d'autorisation, pendant une connexion. */
+  auth_url: string | null;
+  waiting: number;
+  /** Morceau en cours ; sans artiste s'il n'a pas été reconnu. */
+  current: { title: string; artist: string | null } | null;
 }
 
 export interface PeerInfo {

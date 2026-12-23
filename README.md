@@ -57,6 +57,8 @@ Sur un ordinateur modeste, activez **Mode sobre** dans les **Réglages** : il re
 
 Le réglage **Thème** change l'apparence : **Moderne**, ou **Rétro**, inspiré du terminal Konsole, sans effet graphique.
 
+Pour ajouter vos écoutes à votre profil last.fm, ouvrez les **Réglages** et cliquez sur **Se connecter** à côté de **last.fm**. Chacun relie son propre compte. Un morceau compte s'il dure plus de 30 secondes et que vous en avez écouté la moitié, ou 4 minutes.
+
 | Commande | Effet |
 | :--- | :--- |
 | `!play <lien ou recherche>` | Ajoute un morceau à la queue |
@@ -137,6 +139,10 @@ Windows :
 ```powershell
 .\src-tauri\target\release\your-music-sucks.exe
 ```
+
+### last.fm (facultatif)
+
+Une app compilée soi-même n'envoie rien à last.fm, sauf si vous lui donnez une [clé d'API](https://www.last.fm/api/account/create) avec les variables `LASTFM_API_KEY` et `LASTFM_API_SECRET` au moment de compiler. Dans GitHub Actions, ce sont deux secrets du dépôt, aux mêmes noms.
 
 ## Développer
 

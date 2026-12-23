@@ -15,6 +15,7 @@ use crate::audio::{compute_normalization_gain, probe_audio_metadata, AudioDevice
 use crate::audio_decode::verify_audio_content;
 use crate::cover_art::{extract_embedded_cover, read_validated_cover, store_validated_cover};
 use crate::cover_lookup::{build_lookup_query, CoverLookupService};
+use crate::lastfm::{open_in_browser, Lastfm, LastfmStatus};
 use crate::media_keys::MediaKeysManager;
 use crate::p2p::{sanitize_audio_ext, BlobTransfers, HostOptions, JoinedRoom, P2pManager, P2pStatus};
 use crate::p2p_directory::{PublicDirectoryListener, spawn_public_room_announcer};
@@ -31,6 +32,7 @@ use crate::room::{
     hash_room_password, GossipMessage, PeerInfo, PlaybackStatus, QueueEdit, QueueMode, RoomManager, RoomState,
     SkipOutcome, Track, TrackSource,
 };
+use crate::scrobbler::{emit_status, send_waiting};
 use crate::storage::{
     enforce_lru_cache_limit, now_unix_secs, FavoriteTrack, SavedChannel, StorageManager,
     UserSettings, COVER_CACHE_MAX_BYTES,
@@ -114,6 +116,7 @@ pub struct AppState {
     pub ytdlp_semaphore: Arc<tokio::sync::Semaphore>,
     /// Service de recherche en ligne asynchrone des pochettes manquantes.
     pub cover_lookup: CoverLookupService,
+    pub lastfm: Lastfm,
     /// Un seul enregistrement à la fois : deux copies du même morceau se gêneraient.
     save_lock: tokio::sync::Mutex<()>,
 }
@@ -135,6 +138,7 @@ impl AppState {
             play_epoch: AtomicU64::new(0),
             media,
             media_keys,
+            lastfm: Lastfm::new(storage.clone()),
             storage,
             ticket: tokio::sync::Mutex::default(),
             track_files: tokio::sync::Mutex::default(),
@@ -961,6 +965,7 @@ pub async fn request_play(
         duration_ms: resolved.duration_ms,
         source: resolved.source,
         quality: resolved.quality,
+        song: resolved.song,
         source_url: resolved.source_url,
         cover_url: sanitize_cover_url_option(resolved.cover_url),
         cover_hash: None,
@@ -1054,6 +1059,7 @@ pub async fn add_local_file(
     let lookup_artist = probed.artist.clone();
     let lookup_title = probed.title.clone();
     let lookup_album = probed.album.clone();
+    let song = probed.tagged_song();
 
     let track = Track {
         id: track_id,
@@ -1062,6 +1068,7 @@ pub async fn add_local_file(
         duration_ms: probed.duration_ms,
         source: TrackSource::LocalFile,
         quality: probed.quality,
+        song,
         source_url: None,
         cover_url: None,
         cover_hash,
@@ -1562,6 +1569,42 @@ pub async fn update_user_settings(
     }
 
     Ok(settings)
+}
+
+#[tauri::command]
+pub async fn get_lastfm_status(state: State<'_, AppState>) -> Result<LastfmStatus, String> {
+    Ok(state.lastfm.status())
+}
+
+/// Ouvre la page d'autorisation de last.fm, puis attend l'accord de l'utilisateur en tâche de fond.
+#[tauri::command]
+pub async fn connect_lastfm(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<LastfmStatus, String> {
+    let (page, token, attempt) = state.lastfm.start_connection().await?;
+    if let Err(err) = open_in_browser(&page) {
+        // Les réglages proposent aussi de copier le lien.
+        tracing::warn!("Ouverture du navigateur impossible: {err}");
+    }
+    tauri::async_runtime::spawn(async move {
+        app.state::<AppState>().lastfm.finish_connection(&token, attempt).await;
+        emit_status(&app);
+        send_waiting(&app);
+    });
+    Ok(state.lastfm.status())
+}
+
+#[tauri::command]
+pub async fn cancel_lastfm_connection(state: State<'_, AppState>) -> Result<LastfmStatus, String> {
+    state.lastfm.cancel_connection();
+    Ok(state.lastfm.status())
+}
+
+#[tauri::command]
+pub async fn disconnect_lastfm(state: State<'_, AppState>) -> Result<LastfmStatus, String> {
+    state.lastfm.disconnect();
+    Ok(state.lastfm.status())
 }
 
 #[tauri::command]

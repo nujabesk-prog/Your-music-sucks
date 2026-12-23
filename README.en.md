@@ -57,6 +57,8 @@ On a modest computer, turn on **Plain mode** in **Settings**: it removes animati
 
 The **Theme** setting changes the look: **Modern**, or **Retro**, inspired by the Konsole terminal, with no graphic effects.
 
+To add what you hear to your last.fm profile, open **Settings** and click **Connect** next to **last.fm**. Everyone links their own account. A track counts if it lasts more than 30 seconds and you listened to half of it, or 4 minutes.
+
 | Command | Effect |
 | :--- | :--- |
 | `!play <link or search>` | Adds a track to the queue |
@@ -137,6 +139,10 @@ Windows:
 ```powershell
 .\src-tauri\target\release\your-music-sucks.exe
 ```
+
+### last.fm (optional)
+
+An app you build yourself sends nothing to last.fm, unless you give it an [API key](https://www.last.fm/api/account/create) through the `LASTFM_API_KEY` and `LASTFM_API_SECRET` variables at build time. In GitHub Actions, these are two repository secrets with the same names.
 
 ## Develop
 

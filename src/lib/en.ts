@@ -5,6 +5,32 @@
 
 /** Textes écrits dans l'interface : `t()` refuse à la compilation une clé absente d'ici. */
 export const interfaceEn = {
+  // last.fm
+  "last.fm : {name}":
+    "last.fm: {name}",
+  "Se connecter":
+    "Connect",
+  "Déconnecter":
+    "Disconnect",
+  "Annuler":
+    "Cancel",
+  "Cette version de l'app a été compilée sans clé last.fm.":
+    "This version of the app was built without a last.fm key.",
+  "Autorisez l'app dans votre navigateur, puis revenez ici.":
+    "Allow the app in your browser, then come back here.",
+  "last.fm n'accepte plus la connexion de {name}. Reconnectez-vous pour envoyer vos écoutes.":
+    "last.fm no longer accepts {name}'s connection. Reconnect to send your listens.",
+  "Ajoute à votre profil les morceaux que vous écoutez ici. En cas de doute, l'artiste et le titre sont vérifiés auprès de MusicBrainz.":
+    "Adds the tracks you listen to here to your profile. When in doubt, the artist and title are checked with MusicBrainz.",
+  "Rien ne s'est ouvert ? Copier le lien":
+    "Nothing opened? Copy the link",
+  "En cours : {artist} — {title}":
+    "Now playing: {artist} — {title}",
+  "Non reconnu, donc pas envoyé : {title}":
+    "Not recognized, so not sent: {title}",
+  "Écoutes en attente d'envoi : {count}":
+    "Listens waiting to be sent: {count}",
+
   // Réglages
   Réglages: "Settings",
   "Réglages — Your music sucks": "Settings — Your music sucks",
@@ -261,6 +287,12 @@ export const interfaceEn = {
  * correspond l'emporte : ceux qui commencent par une valeur insérée vont à la fin.
  */
 export const backendEn: Record<string, string> = {
+  // last.fm
+  "Impossible de joindre last.fm. Réessayez dans un instant.":
+    "Couldn't reach last.fm. Try again in a moment.",
+  "last.fm n'est pas disponible dans cette version.":
+    "last.fm isn't available in this version.",
+
   // Salon
   "Le nom du salon et le pseudo sont requis.":
     "A room name and a nickname are required.",
