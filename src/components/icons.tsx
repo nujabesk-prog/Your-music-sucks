@@ -47,6 +47,7 @@ export const Users = Lucide.Users;
 // Repères
 export const AlertTriangle = themed(Lucide.AlertTriangle, "/!\\");
 export const Check = themed(Lucide.Check, "ok");
+export const ChevronDown = themed(Lucide.ChevronDown, "v");
 export const Globe = themed(Lucide.Globe, "*");
 export const Lock = themed(Lucide.Lock, "#");
 export const SkipForward = themed(Lucide.SkipForward, ">>");

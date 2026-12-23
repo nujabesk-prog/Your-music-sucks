@@ -192,9 +192,6 @@ html[data-theme="retro"] input[type="range"]::-webkit-slider-thumb {
   background: #fcfcfc;
 }
 
-html[data-theme="retro"] select {
-  appearance: none;
-}
 html[data-theme="retro"] button {
   white-space: nowrap;
 }

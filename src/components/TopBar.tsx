@@ -1,5 +1,6 @@
 import {
   Check,
+  ChevronDown,
   Copy,
   Disc3,
   Globe,
@@ -121,24 +122,27 @@ export function TopBar() {
       <div className="flex items-center gap-2">
         <div className="flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-ground px-2 py-1">
           <Speaker className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-          <select
-            aria-label={t("Périphérique de sortie audio")}
-            value={selectedDeviceId}
-            onChange={(e) => void handleDeviceChange(e.target.value)}
-            className="max-w-40 cursor-pointer bg-transparent font-mono text-[11px] text-zinc-200 outline-none"
-          >
-            {devices.length === 0 ? (
-              <option value="default" className="bg-panel">
-                {t("Sortie par défaut")}
-              </option>
-            ) : (
-              devices.map((dev) => (
-                <option key={dev.id} value={dev.id} className="bg-panel">
-                  {tBackend(dev.name)}
+          <div className="relative flex items-center">
+            <select
+              aria-label={t("Périphérique de sortie audio")}
+              value={selectedDeviceId}
+              onChange={(e) => void handleDeviceChange(e.target.value)}
+              className="max-w-40 cursor-pointer appearance-none truncate bg-transparent pr-5 font-mono text-[11px] text-zinc-200 outline-none"
+            >
+              {devices.length === 0 ? (
+                <option value="default" className="bg-panel">
+                  {t("Sortie par défaut")}
                 </option>
-              ))
-            )}
-          </select>
+              ) : (
+                devices.map((dev) => (
+                  <option key={dev.id} value={dev.id} className="bg-panel">
+                    {tBackend(dev.name)}
+                  </option>
+                ))
+              )}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-0 h-3.5 w-3.5 text-zinc-400" />
+          </div>
         </div>
 
         <div
