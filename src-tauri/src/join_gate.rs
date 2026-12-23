@@ -40,6 +40,9 @@ const JOIN_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Serialize, Deserialize)]
 struct JoinRequest {
+    /// Salon désigné par le ticket. La version 0.2.0 ne l'envoie pas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    room: Option<TopicId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     password: Option<String>,
 }
@@ -61,6 +64,8 @@ pub type SnapshotFuture = Pin<Box<dyn Future<Output = RoomState> + Send>>;
 pub type RoomSnapshot = Arc<dyn Fn() -> SnapshotFuture + Send + Sync>;
 
 struct GateInner {
+    room_id: TopicId,
+    is_public: bool,
     topic: TopicId,
     password_hash: Option<String>,
     snapshot: RoomSnapshot,
@@ -81,9 +86,17 @@ impl std::fmt::Debug for JoinGate {
 }
 
 impl JoinGate {
-    pub fn new(topic: TopicId, password_hash: Option<String>, snapshot: RoomSnapshot) -> Self {
+    pub fn new(
+        room_id: TopicId,
+        is_public: bool,
+        topic: TopicId,
+        password_hash: Option<String>,
+        snapshot: RoomSnapshot,
+    ) -> Self {
         Self {
             inner: Arc::new(GateInner {
+                room_id,
+                is_public,
                 topic,
                 password_hash,
                 snapshot,
@@ -111,6 +124,19 @@ impl JoinGate {
             if failures.len() < MAX_TRACKED_PEERS || failures.contains_key(&peer) {
                 failures.entry(peer).or_default().push(Instant::now());
             }
+        }
+    }
+
+    /// Un ticket n'ouvre que son salon, pas les autres salons du même hôte.
+    fn check_room(&self, requested: Option<TopicId>) -> Result<(), &'static str> {
+        match requested {
+            Some(room) if room == self.inner.room_id => Ok(()),
+            Some(_) => Err("Ce ticket est celui d'un autre salon de cet hôte."),
+            // Invité en 0.2.0 : rien d'autre ne protège un salon privé sans mot de passe.
+            None if !self.inner.is_public && self.inner.password_hash.is_none() => {
+                Err("Mettez l'app à jour pour entrer dans ce salon.")
+            }
+            None => Ok(()),
         }
     }
 
@@ -154,7 +180,11 @@ impl JoinGate {
         })
         .await??;
 
-        let response = match self.check_password(peer, request.password).await {
+        let checked = match self.check_room(request.room) {
+            Ok(()) => self.check_password(peer, request.password).await,
+            Err(reason) => Err(reason),
+        };
+        let response = match checked {
             Ok(()) => {
                 let state = (self.inner.snapshot)().await;
                 if state.is_host {
@@ -196,12 +226,13 @@ impl ProtocolHandler for JoinGate {
 pub async fn request_join(
     endpoint: &Endpoint,
     host_id: EndpointId,
+    room: Option<TopicId>,
     password: Option<String>,
 ) -> Result<(TopicId, RoomState)> {
     let exchange = async {
         let conn = endpoint.connect(host_id, JOIN_ALPN).await?;
         let (mut send, mut recv) = conn.open_bi().await?;
-        send.write_all(&serde_json::to_vec(&JoinRequest { password })?)
+        send.write_all(&serde_json::to_vec(&JoinRequest { room, password })?)
             .await?;
         send.finish()?;
         let raw = recv.read_to_end(MAX_RESPONSE_BYTES).await?;

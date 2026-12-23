@@ -244,6 +244,45 @@ async fn password_is_checked_before_entry_and_ticket_never_reveals_the_topic() {
     assert!(joined.state.playback.current_track.is_some());
 }
 
+/// Le ticket d'un salon n'ouvre pas le salon suivant du même hôte, même sans mot de passe.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ticket_only_opens_its_own_room() {
+    let net = TestNet::new();
+    let key = SecretKey::generate();
+    let mut old = net
+        .host_as(key.clone(), None, room_with_tracks(0), None)
+        .await;
+    let old_room = old.manager.room_id();
+    old.manager.shutdown().await;
+
+    let mut other = net
+        .host_as(key.clone(), None, room_with_tracks(0), None)
+        .await;
+    let err = net.join(&old.ticket, None).await.1.err().expect("refus");
+    assert_eq!(err.to_string(), "Ce ticket est celui d'un autre salon de cet hôte.");
+    net.join(&other.ticket, None).await.1.expect("bon ticket");
+
+    // Un invité en 0.2.0 ne dit pas quel salon il demande.
+    let guest = net.endpoint(SecretKey::generate()).await;
+    let host_id = key.public();
+    let err = request_join(&guest, host_id, None, None).await.err().expect("refus");
+    assert_eq!(err.to_string(), "Mettez l'app à jour pour entrer dans ce salon.");
+    other.manager.shutdown().await;
+
+    let hash = Some(hash_room_password("s3cret").expect("hash"));
+    let mut protected = net.host_as(key.clone(), None, room_with_tracks(0), hash).await;
+    request_join(&guest, host_id, None, Some("s3cret".into()))
+        .await
+        .expect("0.2.0 avec le mot de passe");
+    protected.manager.shutdown().await;
+
+    // Salon d'origine rouvert : les tickets déjà partagés marchent de nouveau.
+    let reopened = net.host_as(key, old_room, room_with_tracks(0), None).await;
+    assert_eq!(reopened.code, old.code);
+    net.join(&old.ticket, None).await.1.expect("ancien ticket");
+    net.join(&old.code, None).await.1.expect("ancien ticket court");
+}
+
 /// Le ticket court mène au même salon, et le mot de passe reste vérifié par l'hôte.
 #[tokio::test(flavor = "multi_thread")]
 async fn short_code_opens_the_room_and_keeps_the_password() {
@@ -387,13 +426,13 @@ async fn repeated_wrong_passwords_are_locked_out_for_that_peer() {
     let host_id = host.manager.local_endpoint_id().expect("id");
     let endpoint = net.endpoint(SecretKey::generate()).await;
     for _ in 0..5 {
-        let err = request_join(&endpoint, host_id, Some("non".into())).await;
+        let err = request_join(&endpoint, host_id, None, Some("non".into())).await;
         assert_eq!(
             err.expect_err("refus").to_string(),
             "Mot de passe incorrect."
         );
     }
-    let err = request_join(&endpoint, host_id, Some("s3cret".into())).await;
+    let err = request_join(&endpoint, host_id, None, Some("s3cret".into())).await;
     assert!(
         err.expect_err("bloqué")
             .to_string()
@@ -402,7 +441,7 @@ async fn repeated_wrong_passwords_are_locked_out_for_that_peer() {
     // Un autre invité n'est pas pénalisé.
     let other = net.endpoint(SecretKey::generate()).await;
     assert!(
-        request_join(&other, host_id, Some("s3cret".into()))
+        request_join(&other, host_id, None, Some("s3cret".into()))
             .await
             .is_ok()
     );

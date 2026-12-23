@@ -315,6 +315,10 @@ export const backendEn: Record<string, string> = {
     "Room not found: check the ticket, your connection, and that the room is open.",
   "Ce salon est protégé par un mot de passe.":
     "This room is password protected.",
+  "Ce ticket est celui d'un autre salon de cet hôte.":
+    "This ticket is for another of this host's rooms.",
+  "Mettez l'app à jour pour entrer dans ce salon.":
+    "Update the app to join this room.",
   "Mot de passe incorrect.": "Wrong password.",
   "Trop d'essais, réessayez dans une minute.":
     "Too many attempts, try again in a minute.",

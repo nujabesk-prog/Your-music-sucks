@@ -672,7 +672,13 @@ impl P2pManager {
         let code = RoomCode::for_room(host_id, room_id).await?;
         let publisher = code.publish(&endpoint, &self.directory, room_id).await?;
 
-        let gate = JoinGate::new(topic_id, options.password_hash, options.snapshot);
+        let gate = JoinGate::new(
+            room_id,
+            options.is_public,
+            topic_id,
+            options.password_hash,
+            options.snapshot,
+        );
         let receiver = self
             .open_session(
                 endpoint,
@@ -787,7 +793,7 @@ impl P2pManager {
         match invite {
             RoomInvite::Ticket(ticket) => {
                 let host_id = ticket.host_endpoint_id()?;
-                let (topic_id, state) = request_join(endpoint, host_id, password).await?;
+                let (topic_id, state) = request_join(endpoint, host_id, Some(ticket.topic_id()), password).await?;
                 Ok((ticket, topic_id, state))
             }
             RoomInvite::Code(code) => {
@@ -795,7 +801,7 @@ impl P2pManager {
                 if host_id == endpoint.id() {
                     return Err(anyhow!(OWN_ROOM_ERROR));
                 }
-                let (topic_id, state) = request_join(endpoint, host_id, password).await?;
+                let (topic_id, state) = request_join(endpoint, host_id, Some(room_id), password).await?;
                 let ticket = RoomTicket::with_options(
                     room_id,
                     host_id,
