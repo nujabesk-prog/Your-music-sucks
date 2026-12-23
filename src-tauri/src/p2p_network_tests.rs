@@ -114,6 +114,7 @@ fn room_with_tracks(count: usize) -> RoomManager {
             duration_ms: 240_000,
             source: TrackSource::LocalFile,
             quality: AudioQuality::new(AudioFormat::Flac, Some(44_100), Some(16), Some(900)),
+            source_url: Some(format!("https://youtu.be/{}", "d".repeat(500))),
             cover_url: None,
             cover_hash: Some("a".repeat(64)),
             cover_ext: Some("jpg".into()),

@@ -157,6 +157,9 @@ export const interfaceEn = {
   "Aucun morceau joué dans cette session.": "No tracks played in this session.",
   "Copier le titre": "Copy title",
   Copier: "Copy",
+  "Remettre dans la file": "Add to the queue again",
+  "Remettre {title} dans la file": "Add {title} to the queue again",
+  "Nouveau message": "New message",
   "Retirer des favoris": "Remove from favorites",
   "Sauvegarder en favoris": "Add to favorites",
   "Aucun favori enregistré.": "No favorites yet.",
@@ -285,6 +288,12 @@ export const backendEn: Record<string, string> = {
   "Impossible de récupérer le fichier audio.": "Couldn't get the audio file.",
   "Ce morceau n'est plus disponible : il a été effacé pour libérer de la place.":
     "This track is no longer available: it was deleted to free up space.",
+  "Ce morceau n'est plus dans vos favoris.":
+    "This track is no longer in your favorites.",
+  "Ce fichier a été déplacé ou supprimé de votre ordinateur.":
+    "This file was moved or deleted from your computer.",
+  "Ce favori n'a ni lien ni fichier sur votre ordinateur : ajoutez le morceau vous-même.":
+    "This favorite has no link and no file on your computer: add the track yourself.",
   "Ce morceau vient déjà de votre ordinateur.":
     "This track already comes from your computer.",
   "Choisissez d'abord un dossier d'enregistrement dans les réglages.":

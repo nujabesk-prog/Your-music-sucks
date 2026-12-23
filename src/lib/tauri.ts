@@ -12,6 +12,7 @@ import type {
   RoomSessionSnapshot,
   RoomState,
   SavedChannel,
+  Track,
   UserSettings,
   YtDlpStatus,
 } from "../types/room";
@@ -88,6 +89,14 @@ export async function apiRequestPlay(query: string): Promise<void> {
 
 export async function apiAddLocalFile(path: string): Promise<void> {
   return invoke("add_local_file", { path });
+}
+
+export async function apiReplayTrack(track: Track): Promise<void> {
+  return invoke("replay_track", { track });
+}
+
+export async function apiReplayFavorite(favoriteId: string): Promise<void> {
+  return invoke("replay_favorite", { favoriteId });
 }
 
 function detectImageMime(bytes: Uint8Array): string | null {

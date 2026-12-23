@@ -13,6 +13,7 @@ fn sample_track(
         duration_ms: 210_000,
         source,
         quality: AudioQuality::new(format, Some(44_100), Some(16), Some(320)),
+        source_url: None,
         cover_url: None,
         cover_hash: None,
         cover_ext: None,
@@ -433,6 +434,33 @@ fn enqueue_and_state_sync_sanitize_cover_urls_without_rejecting_tracks() {
             .map(|t| (t.title.as_str(), t.cover_url.as_deref())),
         Some(("Valid Cover", None))
     );
+}
+
+#[test]
+fn source_url_keeps_supported_links_and_accepts_peers_that_do_not_send_it() {
+    let link = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+    let mut room = setup_room_with_peers(&["guest"]);
+    for url in [link, "https://evil.com/a.exe"] {
+        let mut track = sample_track("Web", "guest", AudioFormat::Aac, TrackSource::YouTube);
+        track.source_url = Some(url.to_string());
+        room.enqueue_track(track).expect("enqueue");
+    }
+    let current = room.state().playback.current_track.clone().expect("actif");
+    assert_eq!(current.source_url.as_deref(), Some(link));
+    assert_eq!(room.state().queue[0].source_url, None);
+
+    // Un StateSync forgé est nettoyé de la même façon.
+    let mut forged = room.state().clone();
+    forged.queue[0].source_url = Some("file:///etc/passwd".to_string());
+    let mut guest = RoomManager::join_room("guest".to_string());
+    guest.apply_state_sync(forged);
+    assert_eq!(guest.state().queue[0].source_url, None);
+
+    // Version précédente de l'application : le champ n'existe pas.
+    let mut json = serde_json::to_value(&current).expect("json");
+    json.as_object_mut().expect("objet").remove("source_url");
+    let old: Track = serde_json::from_value(json).expect("ancien morceau");
+    assert_eq!(old.source_url, None);
 }
 
 #[test]

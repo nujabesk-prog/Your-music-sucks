@@ -1045,6 +1045,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                             duration_ms: resolved.duration_ms,
                             source: resolved.source,
                             quality: resolved.quality,
+                            source_url: resolved.source_url,
                             cover_url: sanitize_cover_url_option(resolved.cover_url),
                             cover_hash: None,
                             cover_ext: None,

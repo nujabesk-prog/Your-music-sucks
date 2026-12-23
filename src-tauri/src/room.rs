@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::p2p_guards::sanitize_cover_url_option;
+use crate::ytdlp::is_media_url;
 
 /// Identifiant de pair logique (adossé à l'`EndpointId` Iroh).
 pub type PeerId = String;
@@ -155,6 +156,9 @@ pub struct Track {
     pub duration_ms: u64,
     pub source: TrackSource,
     pub quality: AudioQuality,
+    /// Lien YouTube, SoundCloud ou Spotify d'origine, pour pouvoir remettre le morceau.
+    #[serde(default)]
+    pub source_url: Option<String>,
     pub cover_url: Option<String>,
     #[serde(default)]
     pub cover_hash: Option<String>,
@@ -178,6 +182,11 @@ impl Track {
                     .collect();
             }
         }
+    }
+
+    /// Écarte tout lien d'origine que `!play` n'accepterait pas.
+    pub fn sanitize_source_url(&mut self) {
+        self.source_url = self.source_url.take().filter(|url| is_media_url(url));
     }
 
     /// Sanitise `cover_url` selon la liste blanche CDN ; remplace toute URL invalide par `None`.
@@ -493,10 +502,12 @@ impl RoomManager {
         remote.local_peer_id = local_id;
         remote.queue.truncate(MAX_QUEUE_LEN);
         if let Some(track) = remote.playback.current_track.as_mut() {
+            track.sanitize_source_url();
             track.sanitize_cover_url();
             track.sanitize_cover_blob();
         }
         for track in &mut remote.queue {
+            track.sanitize_source_url();
             track.sanitize_cover_url();
             track.sanitize_cover_blob();
         }
@@ -530,6 +541,7 @@ impl RoomManager {
     /// Ajoute un morceau à la file d'attente (refuse au-delà de `MAX_QUEUE_LEN`).
     pub fn enqueue_track(&mut self, mut track: Track) -> Result<bool, &'static str> {
         track.clamp_text();
+        track.sanitize_source_url();
         track.sanitize_cover_url();
         track.sanitize_cover_blob();
         if self.state.playback.current_track.is_none() {

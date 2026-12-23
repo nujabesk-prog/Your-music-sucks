@@ -33,6 +33,7 @@ export const HeartFilled = themed(Lucide.Heart, "<3");
 export const LogOut = themed(Lucide.LogOut, "exit");
 export const Pause = themed(Lucide.Pause, "||");
 export const Play = themed(Lucide.Play, "|>");
+export const Replay = themed(Lucide.RotateCcw, "play");
 export const Send = themed(Lucide.Send, "<-'");
 export const Shield = themed(Lucide.Shield, "[#]");
 export const Sliders = themed(Lucide.Sliders, "conf");

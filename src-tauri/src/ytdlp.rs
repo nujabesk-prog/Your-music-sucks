@@ -60,6 +60,7 @@ pub struct ResolvedMedia {
     pub duration_ms: u64,
     pub source: TrackSource,
     pub quality: AudioQuality,
+    pub source_url: Option<String>,
     pub cover_url: Option<String>,
     pub file_ext: Option<String>,
 }
@@ -87,6 +88,8 @@ struct YtDlpMetadata {
     channel: Option<String>,
     #[serde(default)]
     duration: Option<f64>,
+    #[serde(default)]
+    webpage_url: Option<String>,
     #[serde(default)]
     thumbnail: Option<String>,
     #[serde(default)]
@@ -162,6 +165,11 @@ pub fn classify_query(raw: &str) -> std::result::Result<ClassifiedQuery, &'stati
     }
 
     Ok(ClassifiedQuery::Search(q.to_string()))
+}
+
+/// Vrai pour un lien direct accepté par `!play` (une recherche n'en est pas un).
+pub fn is_media_url(raw: &str) -> bool {
+    matches!(classify_query(raw), Ok(kind) if !matches!(kind, ClassifiedQuery::Search(_)))
 }
 
 fn detect_format_from_ytdlp(ext: Option<&str>, acodec: Option<&str>) -> AudioFormat {
@@ -272,6 +280,12 @@ impl MediaResolver {
             })?;
 
         let classified = classify_query(raw_query).map_err(|msg| anyhow!("{msg}"))?;
+        let given_url = match &classified {
+            ClassifiedQuery::Search(_) => None,
+            ClassifiedQuery::SpotifyUrl(url)
+            | ClassifiedQuery::YouTubeUrl(url)
+            | ClassifiedQuery::SoundCloudUrl(url) => Some(url.clone()),
+        };
         let (ytdlp_target, source, spotify_meta) = match classified {
             ClassifiedQuery::SpotifyUrl(url) => {
                 let oembed = self.resolve_spotify_oembed(&url).await?;
@@ -354,6 +368,12 @@ impl MediaResolver {
         let (file_path, normalized_ext) =
             resolve_and_confine_downloaded_file(&self.cache_dir, &candidate_path)?;
 
+        // La page trouvée par yt-dlp, sauf pour Spotify dont le lien donne le vrai titre.
+        let source_url = match source {
+            TrackSource::SpotifyResolved => given_url,
+            _ => meta.webpage_url.filter(|url| is_media_url(url)).or(given_url),
+        };
+
         let format = detect_format_from_ytdlp(Some(normalized_ext), meta.acodec.as_deref());
         let bitrate_kbps = meta.abr.map(|b| b.round().max(0.0) as u32);
         let quality = AudioQuality::new(format, meta.asr, None, bitrate_kbps);
@@ -388,6 +408,7 @@ impl MediaResolver {
             duration_ms,
             source,
             quality,
+            source_url,
             cover_url,
             file_ext: Some(normalized_ext.to_string()),
         })
@@ -573,6 +594,14 @@ mod tests {
             classify_query("www.youtube.com/watch?v=dQw4w9WgXcQ"),
             Err(INVALID_QUERY_ERROR)
         );
+    }
+
+    #[test]
+    fn only_supported_links_can_be_kept_to_replay_a_track() {
+        assert!(is_media_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+        assert!(is_media_url("https://soundcloud.com/artist/track"));
+        assert!(!is_media_url("Daft Punk Veridis Quo"));
+        assert!(!is_media_url("https://evil.com/watch?v=dQw4w9WgXcQ"));
     }
 
     #[test]

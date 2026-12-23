@@ -30,6 +30,8 @@ export interface Track {
   duration_ms: number;
   source: TrackSource;
   quality: AudioQuality;
+  /** Lien d'origine ; absent si l'hôte a une ancienne version. */
+  source_url?: string | null;
   cover_url: string | null;
   cover_hash?: string | null;
   cover_ext?: string | null;
@@ -127,6 +129,8 @@ export interface SessionHistoryItem {
   added_by_name: string;
   cover_url: string | null;
   played_at: number;
+  /** Morceau complet, pour pouvoir le remettre dans la file. */
+  track: Track;
 }
 
 export type P2pStatus =

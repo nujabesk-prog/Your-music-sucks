@@ -213,6 +213,10 @@ pub struct FavoriteTrack {
     pub quality_badge: String,
     pub added_by_name: String,
     pub saved_at: u64,
+    /// Emplacement d'un fichier personnel de l'utilisateur, pour pouvoir le remettre.
+    /// Ne quitte jamais cet ordinateur.
+    #[serde(default)]
+    pub file_path: Option<PathBuf>,
 }
 
 /// Horodatage UNIX (secondes) utilisé uniquement pour le tri local des salons et favoris
@@ -697,6 +701,7 @@ mod tests {
             quality_badge: "LOSSLESS FLAC 44.1kHz".to_string(),
             added_by_name: "nomaiden".to_string(),
             saved_at: 500,
+            file_path: None,
         };
 
         let (added, list1) = storage.toggle_favorite(fav.clone()).expect("add fav");
@@ -834,6 +839,7 @@ mod tests {
             duration_ms: 180_000,
             source: TrackSource::LocalFile,
             quality: AudioQuality::new(AudioFormat::Flac, Some(44_100), Some(16), None),
+            source_url: None,
             cover_url: cover_url.map(|s| s.to_string()),
             cover_hash: None,
             cover_ext: None,

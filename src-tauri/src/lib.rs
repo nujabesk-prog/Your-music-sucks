@@ -79,6 +79,8 @@ pub fn run() {
             commands::send_chat_message,
             commands::request_play,
             commands::add_local_file,
+            commands::replay_track,
+            commands::replay_favorite,
             commands::get_track_cover,
             commands::save_track,
             commands::toggle_play_pause,

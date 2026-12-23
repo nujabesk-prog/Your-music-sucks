@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import {
+  ChevronDown,
   Copy,
   Download,
   Heart,
@@ -9,6 +10,7 @@ import {
   ListMusic,
   MessageSquare,
   Music2,
+  Replay,
   Send,
   SkipForward,
   Terminal,
@@ -16,7 +18,9 @@ import {
 import { MembersButton, MembersList } from "./RoomMembers";
 import { executeChatInput } from "../lib/commands";
 import { errorText, t, tBackend, tExact } from "../lib/i18n";
+import { isSameTrack, replayFavorite, replayHistoryItem } from "../lib/replay";
 import { saveTrack } from "../lib/saveTrack";
+import { useChatScroll } from "../lib/useChatScroll";
 import { useTrackCover } from "../lib/useTrackCover";
 import { apiToggleFavorite } from "../lib/tauri";
 import { useIsRetro } from "../lib/theme";
@@ -220,6 +224,32 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
   );
 }
 
+/** Désactivé pendant la demande, pour qu'un double clic n'ajoute pas deux fois le morceau. */
+function ReplayButton({
+  title,
+  onReplay,
+}: {
+  title: string;
+  onReplay: () => Promise<void>;
+}) {
+  const [pending, setPending] = useState(false);
+  return (
+    <button
+      type="button"
+      disabled={pending}
+      onClick={() => {
+        setPending(true);
+        void onReplay().finally(() => setPending(false));
+      }}
+      title={t("Remettre dans la file")}
+      aria-label={t("Remettre {title} dans la file", { title })}
+      className="cursor-pointer rounded-md p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200 disabled:cursor-default disabled:opacity-40"
+    >
+      <Replay className="h-3.5 w-3.5" />
+    </button>
+  );
+}
+
 export function RightPanel() {
   const retro = useIsRetro();
   const ChatLine = retro ? RetroChatItem : ChatItem;
@@ -237,27 +267,20 @@ export function RightPanel() {
   const [historyFilter, setHistoryFilter] = useState<"session" | "favorites">(
     "session",
   );
-  const endRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (activeTab === "chat") {
-      endRef.current?.scrollIntoView({ behavior: retro ? "auto" : "smooth" });
-    }
-  }, [messages.length, activeTab, retro]);
+  const chat = useChatScroll(messages.at(-1)?.id, activeTab === "chat");
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const raw = input.trim();
     if (!raw) return;
     setInput("");
+    chat.scrollToEnd();
     try {
       await executeChatInput(raw);
     } catch (err) {
       showToast(errorText(err), "error");
     }
   };
-
-  const favoriteIds = new Set(favorites.map((f) => f.id));
 
   const handleToggleFav = async (track: FavoriteTrack) => {
     try {
@@ -341,7 +364,11 @@ export function RightPanel() {
       {activeTab === "chat" && (
         <>
           {membersOpen && <MembersList />}
-          <div className="flex-1 space-y-2.5 overflow-y-auto px-3.5 py-3">
+          <div
+            ref={chat.listRef}
+            onScroll={chat.onScroll}
+            className="relative flex-1 space-y-2.5 overflow-y-auto px-3.5 py-3 [overflow-anchor:none]"
+          >
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
                 <Terminal className="mb-2 h-5 w-5 text-zinc-600" />
@@ -353,8 +380,20 @@ export function RightPanel() {
             ) : (
               messages.map((entry) => <ChatLine key={entry.id} entry={entry} />)
             )}
-            <div ref={endRef} />
           </div>
+
+          {chat.hasNew && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={chat.scrollToEnd}
+                className="absolute bottom-2 left-1/2 flex -translate-x-1/2 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-indigo-400/40 bg-raised px-3 py-1.5 text-xs font-medium text-zinc-100 shadow-lg transition hover:border-indigo-400"
+              >
+                <span>{t("Nouveau message")}</span>
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
 
           <form
             onSubmit={(e) => void handleSubmit(e)}
@@ -434,13 +473,14 @@ export function RightPanel() {
                 </div>
               ) : (
                 sessionHistory.map((item) => {
-                  const isFav = favoriteIds.has(item.id);
+                  const favorite = favorites.find((f) => isSameTrack(f, item));
+                  const isFav = favorite !== undefined;
                   const favPayload: FavoriteTrack = {
                     id: item.id,
                     title: item.title,
                     artist: item.artist,
                     duration_ms: item.duration_ms,
-                    source_url: null,
+                    source_url: item.track.source_url ?? null,
                     quality_badge: item.quality_badge,
                     added_by_name: item.added_by_name,
                     saved_at: Math.floor(Date.now() / 1000),
@@ -463,6 +503,10 @@ export function RightPanel() {
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
+                        <ReplayButton
+                          title={item.title}
+                          onReplay={() => replayHistoryItem(item)}
+                        />
                         <button
                           type="button"
                           onClick={() => void saveTrack(item)}
@@ -484,7 +528,9 @@ export function RightPanel() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => void handleToggleFav(favPayload)}
+                          onClick={() =>
+                            void handleToggleFav(favorite ?? favPayload)
+                          }
                           title={
                             isFav
                               ? t("Retirer des favoris")
@@ -534,6 +580,10 @@ export function RightPanel() {
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
+                    <ReplayButton
+                      title={fav.title}
+                      onReplay={() => replayFavorite(fav)}
+                    />
                     <button
                       type="button"
                       onClick={() =>

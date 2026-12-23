@@ -119,6 +119,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
           added_by_name: cur.added_by_name,
           cover_url: cur.cover_url,
           played_at: Math.floor(Date.now() / 1000),
+          track: cur,
         };
         nextHistory = [
           item,
