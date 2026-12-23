@@ -67,7 +67,8 @@ interface RoomStoreState {
 }
 
 const MAX_CHAT_HISTORY = 200;
-const MAX_TRACK_HISTORY = 100;
+/** Assez pour une nuit entière : la liste exportée ne doit pas perdre son début. */
+const MAX_TRACK_HISTORY = 500;
 let toastCounter = 0;
 
 export const useRoomStore = create<RoomStoreState>((set) => ({

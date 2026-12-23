@@ -36,7 +36,7 @@ use crate::storage::{
     UserSettings, COVER_CACHE_MAX_BYTES,
 };
 use crate::track_budget::{take_tracks_over_budget, StoredTrack, ROOM_TRACKS_MAX_BYTES};
-use crate::track_export::save_track_file;
+use crate::track_export::{save_track_file, save_track_list, ListFormat};
 use crate::ytdlp::{classify_query, MediaResolver, YtDlpStatus};
 
 pub const EVENT_ROOM_STATE: &str = "room:state-updated";
@@ -251,6 +251,22 @@ impl AppState {
         (!self.is_app_copy(&path)).then_some(path)
     }
 
+    /// Dossier d'enregistrement choisi par l'utilisateur, s'il existe encore.
+    fn save_folder(&self) -> Result<PathBuf, String> {
+        let folder = self
+            .storage
+            .load_settings()
+            .save_folder
+            .ok_or("Choisissez d'abord un dossier d'enregistrement dans les réglages.")?;
+        if !folder.is_dir() {
+            return Err(
+                "Dossier d'enregistrement introuvable. Choisissez-en un autre dans les réglages."
+                    .to_string(),
+            );
+        }
+        Ok(folder)
+    }
+
     /// Copie un morceau du salon dans le dossier d'enregistrement de l'utilisateur.
     pub async fn save_track(
         &self,
@@ -265,17 +281,7 @@ impl AppState {
         if !self.is_app_copy(&source) {
             return Err("Ce morceau vient déjà de votre ordinateur.".to_string());
         }
-        let folder = self
-            .storage
-            .load_settings()
-            .save_folder
-            .ok_or("Choisissez d'abord un dossier d'enregistrement dans les réglages.")?;
-        if !folder.is_dir() {
-            return Err(
-                "Dossier d'enregistrement introuvable. Choisissez-en un autre dans les réglages."
-                    .to_string(),
-            );
-        }
+        let folder = self.save_folder()?;
         let _guard = self.save_lock.lock().await;
         tokio::task::spawn_blocking(move || save_track_file(&source, &folder, &artist, &title))
             .await
@@ -1184,6 +1190,33 @@ pub async fn save_track(
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     let path = state.save_track(track_id, artist, title).await?;
+    Ok(path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned())
+}
+
+/// Enregistre la liste des morceaux joués et retourne le nom du fichier créé.
+#[tauri::command]
+pub async fn save_history(
+    date: String,
+    room: String,
+    format: ListFormat,
+    text: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let folder = state.save_folder()?;
+    let _guard = state.save_lock.lock().await;
+    let path = tokio::task::spawn_blocking(move || {
+        save_track_list(&folder, &date, &room, format, &text)
+    })
+        .await
+        .unwrap_or_else(|err| Err(anyhow::anyhow!("Écriture interrompue: {err}")))
+        .map_err(|err| {
+            tracing::warn!("Enregistrement de la liste échoué: {err:#}");
+            "Impossible d'enregistrer la liste.".to_string()
+        })?;
     Ok(path
         .file_name()
         .unwrap_or_default()

@@ -160,6 +160,18 @@ export async function apiSaveTrack(
   return invoke<string>("save_track", { trackId, artist, title });
 }
 
+export type HistoryFormat = "txt" | "json";
+
+/** Enregistre la liste des morceaux joués dans le dossier choisi et retourne le nom du fichier. */
+export async function apiSaveHistory(
+  date: string,
+  room: string,
+  format: HistoryFormat,
+  text: string,
+): Promise<string> {
+  return invoke<string>("save_history", { date, room, format, text });
+}
+
 export async function apiTogglePlayPause(): Promise<void> {
   return invoke("toggle_play_pause");
 }

@@ -171,6 +171,14 @@ export const interfaceEn = {
   "Session ({count})": "Session ({count})",
   "Favoris ({count})": "Favorites ({count})",
   "Aucun morceau joué dans cette session.": "No tracks played in this session.",
+  "Copier la liste": "Copy list",
+  "Copier les morceaux joués, avec leurs liens":
+    "Copy the tracks played, with their links",
+  "Enregistrer la liste en .txt, lisible par yt-dlp":
+    "Save the list as .txt, readable by yt-dlp",
+  "Enregistrer la liste en .json": "Save the list as .json",
+  "ajouté par {name}": "added by {name}",
+  "Liste copiée ({count})": "List copied ({count})",
   "Copier le titre": "Copy title",
   Copier: "Copy",
   "Remettre dans la queue": "Add to the queue again",
@@ -319,6 +327,7 @@ export const backendEn: Record<string, string> = {
   "Dossier d'enregistrement introuvable. Choisissez-en un autre dans les réglages.":
     "Save folder not found. Choose another one in the settings.",
   "Impossible d'enregistrer ce morceau.": "Couldn't save this track.",
+  "Impossible d'enregistrer la liste.": "Couldn't save the list.",
   "Ajouté : {title} — {artist}": "Added: {title} — {artist}",
   "Fichier local": "Local file",
   "Spotify (résolu via yt-dlp)": "Spotify (resolved via yt-dlp)",

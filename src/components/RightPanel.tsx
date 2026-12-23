@@ -15,6 +15,7 @@ import {
   SkipForward,
   Terminal,
 } from "./icons";
+import { HistoryExport } from "./HistoryExport";
 import { QueueModePicker, QueueTrackActions } from "./QueueControls";
 import { MembersButton, MembersList } from "./RoomMembers";
 import { executeChatInput } from "../lib/commands";
@@ -467,6 +468,8 @@ export function RightPanel() {
               {t("Favoris ({count})", { count: favorites.length })}
             </button>
           </div>
+
+          {historyFilter === "session" && <HistoryExport />}
 
           <div className="flex-1 space-y-2 overflow-y-auto px-3.5 py-3">
             {historyFilter === "session" ? (

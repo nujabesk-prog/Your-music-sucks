@@ -1,7 +1,8 @@
-//! Enregistrement d'un morceau dans le dossier choisi par l'utilisateur, sous un nom lisible.
+//! Enregistrement d'un morceau, ou de la liste des morceaux joués, dans le dossier choisi
+//! par l'utilisateur, sous un nom lisible.
 
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
@@ -77,17 +78,15 @@ fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-/// Copie `source` dans `folder` sans jamais écraser un fichier existant.
-/// Si le même morceau y est déjà, retourne simplement son chemin.
-pub fn save_track_file(source: &Path, folder: &Path, artist: &str, title: &str) -> Result<PathBuf> {
-    let ext = source
-        .extension()
-        .and_then(|e| e.to_str())
-        .ok_or_else(|| anyhow!("Extension audio manquante."))
-        .and_then(sanitize_audio_ext)?;
-    let stem = safe_stem(artist, title);
-    let mut input = File::open(source).context("Morceau introuvable dans le cache")?;
-
+/// Crée « stem.ext » dans `folder`, ou « stem (2).ext » si le nom est pris, et le remplit avec
+/// `write`. Un fichier déjà là que `is_same` reconnaît est gardé, et son chemin retourné.
+fn create_without_overwriting(
+    folder: &Path,
+    stem: &str,
+    ext: &str,
+    is_same: impl Fn(&Path) -> io::Result<bool>,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> Result<PathBuf> {
     for n in 1..=MAX_NAME_VARIANTS {
         let name = if n == 1 {
             format!("{stem}.{ext}")
@@ -98,7 +97,7 @@ pub fn save_track_file(source: &Path, folder: &Path, artist: &str, title: &str) 
         let mut output = match File::create_new(&dest) {
             Ok(file) => file,
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-                if same_content(source, &dest).unwrap_or(false) {
+                if is_same(&dest).unwrap_or(false) {
                     return Ok(dest);
                 }
                 continue;
@@ -107,7 +106,7 @@ pub fn save_track_file(source: &Path, folder: &Path, artist: &str, title: &str) 
                 return Err(err).with_context(|| format!("Création de {} échouée", dest.display()));
             }
         };
-        if let Err(err) = io::copy(&mut input, &mut output) {
+        if let Err(err) = write(&mut output) {
             drop(output);
             let _ = fs::remove_file(&dest);
             return Err(err).with_context(|| format!("Copie vers {} échouée", dest.display()));
@@ -115,6 +114,54 @@ pub fn save_track_file(source: &Path, folder: &Path, artist: &str, title: &str) 
         return Ok(dest);
     }
     Err(anyhow!("Trop de fichiers portent déjà ce nom."))
+}
+
+/// Copie `source` dans `folder` sans jamais écraser un fichier existant.
+/// Si le même morceau y est déjà, retourne simplement son chemin.
+pub fn save_track_file(source: &Path, folder: &Path, artist: &str, title: &str) -> Result<PathBuf> {
+    let ext = source
+        .extension()
+        .and_then(|e| e.to_str())
+        .ok_or_else(|| anyhow!("Extension audio manquante."))
+        .and_then(sanitize_audio_ext)?;
+    let stem = safe_stem(artist, title);
+    let mut input = File::open(source).context("Morceau introuvable dans le cache")?;
+    create_without_overwriting(
+        folder,
+        &stem,
+        ext,
+        |existing| same_content(source, existing),
+        |output| io::copy(&mut input, output).map(|_| ()),
+    )
+}
+
+/// Formats de la liste des morceaux joués.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ListFormat {
+    Txt,
+    Json,
+}
+
+/// Enregistre la liste des morceaux joués dans « 2026-12-23 - Salon.txt » (ou `.json`).
+/// Le nom du salon vient de l'hôte : il ne doit jamais former un chemin.
+pub fn save_track_list(
+    folder: &Path,
+    date: &str,
+    room: &str,
+    format: ListFormat,
+    text: &str,
+) -> Result<PathBuf> {
+    create_without_overwriting(
+        folder,
+        &safe_stem(date, room),
+        match format {
+            ListFormat::Txt => "txt",
+            ListFormat::Json => "json",
+        },
+        |existing| Ok(fs::read(existing)? == text.as_bytes()),
+        |output| output.write_all(text.as_bytes()),
+    )
 }
 
 #[cfg(test)]
@@ -155,5 +202,24 @@ mod tests {
         assert!(save_track_file(&fake, &folder, "Air", "Alone").is_err());
         assert!(save_track_file(&first, &root.join("absent"), "Air", "Alone").is_err());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn track_list_stays_in_the_folder_and_keeps_earlier_exports() {
+        let folder = std::env::temp_dir().join(format!("rodillos-list-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&folder).expect("dossier");
+        let save_as = |format, text| {
+            save_track_list(&folder, "2026-12-23", "../Noël", format, text).expect("liste")
+        };
+        let save = |text| save_as(ListFormat::Txt, text);
+
+        let first = save("1. Alone");
+        assert_eq!(first, folder.join("2026-12-23 - .._Noël.txt"));
+        assert_eq!(save("1. Alone"), first);
+        assert_eq!(save("2. Suite"), folder.join("2026-12-23 - .._Noël (2).txt"));
+        assert_eq!(fs::read_to_string(&first).expect("lecture"), "1. Alone");
+        let json = save_as(ListFormat::Json, "{}");
+        assert_eq!(json, folder.join("2026-12-23 - .._Noël.json"));
+        let _ = fs::remove_dir_all(&folder);
     }
 }

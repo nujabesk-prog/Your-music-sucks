@@ -93,6 +93,7 @@ pub fn run() {
             commands::replay_favorite,
             commands::get_track_cover,
             commands::save_track,
+            commands::save_history,
             commands::toggle_play_pause,
             commands::pause_playback,
             commands::resume_playback,
