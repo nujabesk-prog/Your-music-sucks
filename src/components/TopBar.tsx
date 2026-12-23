@@ -8,7 +8,6 @@ import {
   Shield,
   Sliders,
   Speaker,
-  Users,
 } from "./icons";
 import { useState } from "react";
 import { errorText, t, tBackend } from "../lib/i18n";
@@ -30,8 +29,6 @@ export function TopBar() {
   const [copied, setCopied] = useState(false);
 
   if (!room) return null;
-
-  const peers = Object.values(room.peers);
 
   const isConnected =
     p2pStatus === "connected_direct" || p2pStatus === "connected_relay";
@@ -118,29 +115,6 @@ export function TopBar() {
           )}
           <span>{copied ? t("Copié") : t("Copier le ticket")}</span>
         </button>
-      </div>
-
-      {/* Centre : pastilles des auditeurs connectés */}
-      <div className="peer-list hidden items-center gap-1.5 lg:flex">
-        <Users className="mr-1 h-3.5 w-3.5 text-zinc-500" />
-        {peers.slice(0, 5).map((peer) => (
-          <span
-            key={peer.id}
-            className="flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-ground px-2.5 py-0.5 text-[11px] text-zinc-300"
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                peer.is_host ? "bg-indigo-400" : "bg-emerald-400"
-              }`}
-            />
-            <span className="max-w-24 truncate">{peer.name}</span>
-          </span>
-        ))}
-        {peers.length > 5 && (
-          <span className="font-mono text-[11px] text-zinc-400">
-            +{peers.length - 5}
-          </span>
-        )}
       </div>
 
       {/* Droite : sélecteur audio + statut + icône confidentialité + réglages + quitter */}

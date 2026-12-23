@@ -13,7 +13,7 @@ import {
   SkipForward,
   Terminal,
 } from "./icons";
-import { RoomMembers } from "./RoomMembers";
+import { MembersButton, MembersList } from "./RoomMembers";
 import { executeChatInput } from "../lib/commands";
 import { errorText, t, tBackend, tExact } from "../lib/i18n";
 import { saveTrack } from "../lib/saveTrack";
@@ -233,6 +233,7 @@ export function RightPanel() {
   const showToast = useRoomStore((s) => s.showToast);
 
   const [input, setInput] = useState("");
+  const [membersOpen, setMembersOpen] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<"session" | "favorites">(
     "session",
   );
@@ -325,12 +326,21 @@ export function RightPanel() {
           <History className="h-3.5 w-3.5" />
           <span>{t("Historique")}</span>
         </button>
+
+        <MembersButton
+          open={membersOpen && activeTab === "chat"}
+          onToggle={() => {
+            // La liste vit dans le chat : depuis un autre onglet, on y revient.
+            setMembersOpen(activeTab !== "chat" || !membersOpen);
+            setActiveTab("chat");
+          }}
+        />
       </div>
 
       {/* Contenu */}
       {activeTab === "chat" && (
         <>
-          <RoomMembers />
+          {membersOpen && <MembersList />}
           <div className="flex-1 space-y-2.5 overflow-y-auto px-3.5 py-3">
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">

@@ -201,12 +201,6 @@ html[data-theme="retro"] button {
 html[data-theme="retro"] [role="dialog"] button {
   white-space: normal;
 }
-/* Hack est plus large qu'Inter : la barre du haut manque de place plus tôt. */
-@media (max-width: 1200px) {
-  html[data-theme="retro"] .peer-list {
-    display: none;
-  }
-}
 
 .ascii-icon {
   width: auto;

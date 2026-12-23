@@ -41,6 +41,9 @@ export const Volume2 = themed(Lucide.Volume2, "vol");
 export const VolumeX = themed(Lucide.VolumeX, "off");
 export const X = themed(Lucide.X, "[x]");
 
+// Même dessin dans tous les thèmes : aucun texte court ne dit « membres » clairement.
+export const Users = Lucide.Users;
+
 // Repères
 export const AlertTriangle = themed(Lucide.AlertTriangle, "/!\\");
 export const Check = themed(Lucide.Check, "ok");
@@ -48,7 +51,6 @@ export const Globe = themed(Lucide.Globe, "*");
 export const Lock = themed(Lucide.Lock, "#");
 export const SkipForward = themed(Lucide.SkipForward, ">>");
 export const Speaker = themed(Lucide.Speaker, "out:");
-export const Users = themed(Lucide.Users, "\\o/");
 
 // Décor
 export const Bookmark = themed(Lucide.Bookmark, "");
