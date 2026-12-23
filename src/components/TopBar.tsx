@@ -84,7 +84,7 @@ export function TopBar() {
   return (
     <header
       data-tauri-drag-region
-      className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-panel/90 px-4 backdrop-blur-md max-[800px]:h-10 max-[800px]:px-2.5 [@media(height<240px)]:hidden"
+      className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-panel/90 px-4 max-[800px]:h-10 max-[800px]:px-2.5 [@media(height<240px)]:hidden"
     >
       {/* Gauche : identité du salon + visibilité + bouton ticket */}
       <div className="flex min-w-0 items-center gap-2.5">

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { AsciiVinyl } from "./AsciiVinyl";
+import { CoverHalo } from "./CoverHalo";
 import {
   Disc3,
   Download,
@@ -55,7 +56,7 @@ export function VinylStage() {
   const isBuffering = playback?.status === "buffering";
   const durationMs = track?.duration_ms ?? 0;
 
-  // Mise à jour fluide de la barre de progression sans re-render React par milliseconde.
+  // Mise à jour de la barre de progression sans re-render React.
   useEffect(() => {
     const syncDom = (posMs: number) => {
       const clamped = durationMs > 0 ? Math.min(posMs, durationMs) : 0;
@@ -78,34 +79,16 @@ export function VinylStage() {
       return;
     }
 
-    // Mode sobre et thème rétro : une mise à jour à chaque seconde affichée, au lieu d'une par image.
-    if (plainMode || retro) {
-      let timer = 0;
-      const tickSecond = () => {
-        const posMs = positionAnchorMs + performance.now() - positionSyncedAt;
-        syncDom(posMs);
-        timer = window.setTimeout(tickSecond, 1000 - (posMs % 1000));
-      };
-      tickSecond();
-      return () => window.clearTimeout(timer);
-    }
-
-    let rafId = 0;
+    // Une mise à jour à chaque seconde affichée : chaque retouche redessine la fenêtre.
+    let timer = 0;
     const tick = () => {
-      const elapsed = performance.now() - positionSyncedAt;
-      syncDom(positionAnchorMs + elapsed);
-      rafId = window.requestAnimationFrame(tick);
+      const posMs = positionAnchorMs + performance.now() - positionSyncedAt;
+      syncDom(posMs);
+      timer = window.setTimeout(tick, 1000 - (posMs % 1000));
     };
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [
-    isPlaying,
-    durationMs,
-    playback?.position_ms,
-    track?.id,
-    plainMode,
-    retro,
-  ]);
+    tick();
+    return () => window.clearTimeout(timer);
+  }, [isPlaying, durationMs, playback?.position_ms, track?.id, retro]);
 
   const peerCount = room ? Object.keys(room.peers).length : 0;
   const skipRequired = peerCount > 0 ? Math.floor(peerCount / 2) + 1 : 1;
@@ -159,17 +142,13 @@ export function VinylStage() {
   return (
     <section className="stage relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-ground px-8 py-7">
       {/* Ambiance dynamique subtile derrière le vinyle */}
-      <div className="decor pointer-events-none absolute inset-0 overflow-hidden">
+      <div
+        className={`decor pointer-events-none absolute inset-0 overflow-hidden ${safeCoverUrl ? "saturate-150" : ""}`}
+      >
         {safeCoverUrl ? (
-          <img
-            src={safeCoverUrl}
-            alt=""
-            aria-hidden="true"
-            referrerPolicy="no-referrer"
-            className="absolute left-1/2 top-1/2 h-[30rem] w-[30rem] -translate-x-1/2 -translate-y-1/2 scale-125 rounded-full object-cover opacity-20 blur-[110px] saturate-150 transition-opacity duration-700"
-          />
+          <CoverHalo coverUrl={safeCoverUrl} />
         ) : (
-          <div className="absolute left-1/2 top-1/2 h-96 w-96 -translate-x-1/2 -translate-y-1/2 rounded-full bg-indigo-500/12 blur-[120px]" />
+          <div className="default-halo absolute left-1/2 top-1/2 h-[960px] w-[960px] -translate-x-1/2 -translate-y-1/2" />
         )}
       </div>
 
@@ -188,7 +167,7 @@ export function VinylStage() {
         <button
           type="button"
           onClick={() => void handleOpenFiles()}
-          className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-panel/80 px-3 py-1.5 text-xs text-zinc-300 backdrop-blur-md transition hover:border-white/[0.16] hover:text-white"
+          className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-panel/80 px-3 py-1.5 text-xs text-zinc-300 transition hover:border-white/[0.16] hover:text-white"
         >
           <FolderPlus className="h-3.5 w-3.5 text-indigo-400" />
           <span>{t("Ajouter un fichier")}</span>
@@ -206,11 +185,11 @@ export function VinylStage() {
         ) : (
           <div className="stage-disc relative flex h-64 w-64 items-center justify-center sm:h-72 sm:w-72">
             {/* Ombre portée douce */}
-            <div className="decor absolute inset-2 rounded-full bg-black/70 blur-2xl" />
+            <div className="decor absolute inset-2 rounded-full shadow-[0_0_80px_rgb(0_0_0/0.7),0_25px_50px_-4px_rgb(0_0_0/0.25)]" />
 
             {/* Disque rotatif */}
             <div
-              className="vinyl-disc relative flex h-full w-full items-center justify-center rounded-full border border-white/[0.08] shadow-2xl"
+              className="vinyl-disc relative flex h-full w-full items-center justify-center rounded-full border border-white/[0.08]"
               style={{
                 animationPlayState: isPlaying ? "running" : "paused",
               }}
@@ -285,7 +264,7 @@ export function VinylStage() {
 
       {/* Bas : Barre de progression + Contrôles transport & volume */}
       <div className="stage-bottom relative z-10 w-full max-w-xl space-y-4">
-        {/* Barre de progression fluide (DOM refs, 0 re-render/ms) */}
+        {/* Barre de progression (DOM refs, sans re-render) */}
         <div className="space-y-1.5">
           <div className="relative flex h-4 items-center">
             {retro ? (

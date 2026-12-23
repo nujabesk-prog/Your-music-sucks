@@ -313,7 +313,7 @@ export function RightPanel({ shown }: { shown: boolean }) {
 
   return (
     <aside
-      className={`${shown ? "flex" : "hidden"} w-80 shrink-0 flex-col border-l border-white/[0.08] bg-panel/90 backdrop-blur-md max-[960px]:w-[22rem] max-[760px]:w-full max-[760px]:border-l-0 xl:w-96`}
+      className={`${shown ? "flex" : "hidden"} w-80 shrink-0 flex-col border-l border-white/[0.08] bg-panel/90 max-[960px]:w-[22rem] max-[760px]:w-full max-[760px]:border-l-0 xl:w-96`}
     >
       {/* Onglets Chat / Queue / Historique */}
       <div className="flex h-11 shrink-0 border-b border-white/[0.08] px-1.5">
