@@ -197,7 +197,14 @@ pub async fn bind_iroh_endpoint(
 }
 
 /// Durée sans aucun octet reçu au-delà de laquelle un téléchargement est abandonné.
-const TRANSFER_STALL_TIMEOUT: Duration = Duration::from_secs(30);
+const TRANSFER_STALL_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Attentes avant chaque nouvel essai d'un transfert coupé. Ce qui est déjà reçu est gardé.
+const TRANSFER_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_millis(500),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+];
 
 /// Prochain événement de téléchargement, ou une erreur si le transfert est bloqué.
 async fn next_progress<S>(progress: &mut S) -> Result<Option<DownloadProgressItem>>
@@ -243,6 +250,16 @@ async fn open_session_store(store_dir: &Path, ledger: SharedLedger) -> Result<Fs
     FsStore::load_with_opts(store_dir.join("blobs.db"), options)
         .await
         .map_err(|e| anyhow!("{e}"))
+}
+
+/// Suit la réception d'un fichier, pour l'annoncer aux autres membres.
+pub type ProgressSender = tokio::sync::watch::Sender<crate::room::DownloadProgress>;
+
+/// Échec d'un essai de transfert.
+enum FetchError {
+    /// Coupure : un nouvel essai peut réussir.
+    Interrupted(anyhow::Error),
+    TooLarge(anyhow::Error),
 }
 
 /// Partage et téléchargement de fichiers via `iroh-blobs`, indépendants du verrou `P2pManager`.
@@ -294,9 +311,58 @@ impl BlobTransfers {
         Ok(tag.hash().to_string())
     }
 
+    /// Reçoit `hash` dans le stockage de session, en reprenant ce qui s'y trouve déjà.
+    async fn fetch_blob(
+        &self,
+        hash: Hash,
+        providers: Vec<EndpointId>,
+        progress: Option<&ProgressSender>,
+    ) -> Result<(), FetchError> {
+        let interrupted = |reason: String| FetchError::Interrupted(anyhow!(reason));
+        // Un nouveau `downloader` à chaque essai : il ne réutilise pas une connexion morte.
+        let mut events = self
+            .store
+            .downloader(&self.endpoint)
+            .download(hash, providers)
+            .stream()
+            .await
+            .map_err(|e| interrupted(e.to_string()))?;
+
+        let mut total_bytes = 0;
+        while let Some(item) = next_progress(&mut events)
+            .await
+            .map_err(FetchError::Interrupted)?
+        {
+            match item {
+                DownloadProgressItem::Progress(received_bytes) => {
+                    ensure_blob_size_within_limit(received_bytes).map_err(FetchError::TooLarge)?;
+                    let Some(progress) = progress else {
+                        continue;
+                    };
+                    if total_bytes == 0 {
+                        // Taille annoncée par l'expéditeur, affichée mais jamais utilisée ailleurs.
+                        total_bytes = self.store.blobs().observe(hash).await.map_or(0, |b| b.size());
+                    }
+                    progress.send_replace(crate::room::DownloadProgress {
+                        received_bytes,
+                        total_bytes,
+                    });
+                }
+                DownloadProgressItem::Error(e) => return Err(interrupted(e.to_string())),
+                DownloadProgressItem::DownloadError => {
+                    return Err(interrupted("aucun membre n'a pu l'envoyer".to_string()));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Télécharge un blob bit-exact depuis les pairs fournisseurs et l'exporte dans `cache_dir`
     /// après validation stricte de `file_ext`, confinement dans le dossier de cache et vérification
     /// que le contenu est réellement de l'audio.
+    ///
+    /// `progress` suit la réception, pour l'annoncer aux autres membres.
     pub async fn download_blob_to_file(
         &self,
         hash_str: &str,
@@ -304,6 +370,7 @@ impl BlobTransfers {
         cache_dir: &Path,
         track_id: Uuid,
         file_ext: Option<&str>,
+        progress: Option<&ProgressSender>,
     ) -> Result<PathBuf> {
         let hash = Hash::from_str(hash_str).map_err(|e| {
             tracing::warn!("Hash BLAKE3 invalide ({hash_str}): {e}");
@@ -323,36 +390,17 @@ impl BlobTransfers {
         }
         self.keep(hash)?;
 
-        let downloader = self.store.downloader(&self.endpoint);
-        let mut progress = downloader
-            .download(hash, providers)
-            .stream()
-            .await
-            .map_err(|e| {
-                tracing::warn!("Téléchargement iroh-blobs échoué: {e}");
-                anyhow!("Impossible de télécharger le fichier audio.")
-            })?;
-
-        while let Some(item) = next_progress(&mut progress).await? {
-            match item {
-                DownloadProgressItem::Progress(bytes) => {
-                    if let Err(err) = ensure_blob_size_within_limit(bytes) {
-                        drop(progress);
-                        let _ = tokio::fs::remove_file(&verified_dest).await;
-                        return Err(err);
-                    }
+        let mut delays = TRANSFER_RETRY_DELAYS.iter();
+        while let Err(err) = self.fetch_blob(hash, providers.clone(), progress).await {
+            let _ = tokio::fs::remove_file(&verified_dest).await;
+            let delay = match err {
+                FetchError::TooLarge(err) => return Err(err),
+                FetchError::Interrupted(err) => {
+                    tracing::warn!("Transfert interrompu ({hash_str}) : {err:#}");
+                    delays.next().ok_or(err)?
                 }
-                DownloadProgressItem::Error(e) => {
-                    let _ = tokio::fs::remove_file(&verified_dest).await;
-                    tracing::warn!("Téléchargement iroh-blobs échoué: {e}");
-                    return Err(anyhow!("Impossible de télécharger le fichier audio."));
-                }
-                DownloadProgressItem::DownloadError => {
-                    let _ = tokio::fs::remove_file(&verified_dest).await;
-                    return Err(anyhow!("Téléchargement interrompu."));
-                }
-                _ => {}
-            }
+            };
+            tokio::time::sleep(*delay).await;
         }
 
         // Vérification stricte de la taille du blob complet avant tout export sur disque.

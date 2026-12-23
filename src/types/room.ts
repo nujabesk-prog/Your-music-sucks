@@ -70,6 +70,14 @@ export interface PlaybackState {
   position_ms: number;
   host_start_at_ms: number | null;
   ready_peers: string[];
+  /** Membres qui reçoivent encore le morceau actif. */
+  downloads: Record<string, DownloadProgress>;
+}
+
+export interface DownloadProgress {
+  received_bytes: number;
+  /** 0 tant que la taille du fichier n'est pas connue. */
+  total_bytes: number;
 }
 
 /** Ordre de passage des morceaux, choisi par l'hôte. */

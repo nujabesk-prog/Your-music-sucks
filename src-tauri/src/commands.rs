@@ -24,7 +24,7 @@ use crate::p2p_guards::{
     sanitize_cover_url_option, PlayRequestRateLimiter, MAX_CONCURRENT_YTDLP_DOWNLOADS,
 };
 use crate::p2p_runtime::{
-    self, broadcast_gossip, host_confirm_skip, host_now_ms, prefetch_next_queued_track, prepare_track_for_playback,
+    self, broadcast_gossip, host_confirm_skip, host_maybe_launch_track, host_now_ms, prefetch_next_queued_track, prepare_track_for_playback,
     schedule_local_play, spawn_gossip_loop, spawn_guest_clock_sync_loop, spawn_host_heartbeat_loop,
     spawn_host_track_end_loop, spawn_online_cover_lookup, sync_local_playback,
 };
@@ -388,6 +388,19 @@ pub fn emit_system_chat(
     let _ = app.emit(EVENT_CHAT_MESSAGE, entry);
 }
 
+/// Prévient dans le chat quand la sortie audio tombe en panne, puis quand elle revient.
+async fn watch_audio_output(app: &AppHandle, state: &AppState) {
+    let app = app.clone();
+    state.audio.lock().await.on_output_change(move |ok| {
+        let text = if ok {
+            "Sortie audio rétablie."
+        } else {
+            "Aucun son : la sortie audio ne répond pas. Vérifiez les réglages de son de l'ordinateur, l'application réessaie toute seule."
+        };
+        emit_system_chat(&app, ChatEntryKind::System, text.to_string(), None);
+    });
+}
+
 async fn local_peer_identity(state: &AppState) -> (String, String, bool) {
     let room = state.room.lock().await;
     let rs = room.state();
@@ -623,6 +636,7 @@ async fn host_room(
 
     state.stop_playback().await;
     state.forget_session_tracks().await;
+    watch_audio_output(app, state).await;
     state.track_covers.lock().await.clear();
     state.in_flight_covers.lock().await.clear();
     state.play_request_limiter.lock().await.clear();
@@ -781,6 +795,7 @@ async fn enter_room(
 
     state.stop_playback().await;
     state.forget_session_tracks().await;
+    watch_audio_output(app, state).await;
     state.track_covers.lock().await.clear();
     state.in_flight_covers.lock().await.clear();
     state.play_request_limiter.lock().await.clear();
@@ -1272,8 +1287,15 @@ pub async fn toggle_play_pause(app: AppHandle, state: State<'_, AppState>) -> Re
     match status {
         PlaybackStatus::Playing => pause_playback(app, state).await,
         PlaybackStatus::Paused => resume_playback(app, state).await,
-        // En préparation : le départ commun est déjà planifié.
-        PlaybackStatus::Buffering | PlaybackStatus::Idle => Ok(()),
+        // En préparation : l'hôte peut lancer sans attendre les membres qui reçoivent encore.
+        PlaybackStatus::Buffering => {
+            let current = state.room.lock().await.state().playback.current_track.clone();
+            if let Some(track) = current {
+                host_maybe_launch_track(&app, track.id, true).await;
+            }
+            Ok(())
+        }
+        PlaybackStatus::Idle => Ok(()),
     }
 }
 

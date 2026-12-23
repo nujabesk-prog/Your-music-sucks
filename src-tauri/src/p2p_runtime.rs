@@ -1,9 +1,10 @@
 //! Orchestration réseau P2P temps réel :
 //! - Boucle de réception `iroh-gossip` (chat, `StateSync`, votes, déconnexions)
 //! - Calibrage horloge monotone (`ClockPing`/`ClockPong` sur `Instant`)
-//! - Ready Check avec timeout de 5 secondes et démarrage planifié
+//! - Ready Check (attend les membres qui reçoivent encore le morceau) et démarrage planifié
 //! - Heartbeat Sync toutes les 5 secondes avec recalage silencieux (> 100 ms)
 
+use std::convert::Infallible;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,6 +13,7 @@ use futures_lite::StreamExt;
 use iroh::EndpointId;
 use iroh_gossip::{Event, GossipReceiver};
 use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::audio::compute_normalization_gain;
@@ -24,11 +26,11 @@ use crate::cover_lookup::CoverLookupQuery;
 use crate::p2p::{build_safe_cache_track_path, P2pStatus, NOT_AUDIO_ERROR};
 use crate::p2p_directory::spawn_public_room_announcer;
 use crate::p2p_guards::{
-    decode_gossip_payload, is_authorized_play_request, sanitize_cover_url_option,
+    decode_gossip_payload, is_authorized_play_request, ready_wait_is_over, sanitize_cover_url_option,
 };
 use crate::p2p_sync::{compute_heartbeat_correction, position_at_host_time};
 use crate::room::{
-    DisconnectOutcome, GossipMessage, PlaybackStatus, QueueEdit, QueueMode, RoomManager,
+    DisconnectOutcome, DownloadProgress, GossipMessage, PlaybackStatus, QueueEdit, QueueMode, RoomManager,
     SkipOutcome, Track,
 };
 use crate::storage::{COVER_CACHE_MAX_BYTES, enforce_lru_cache_limit};
@@ -40,6 +42,10 @@ const CATCH_UP_MARGIN_MS: u64 = 400;
 const CLOCK_WAIT_ATTEMPTS: u32 = 50;
 /// Délai maximal accepté pour un départ planifié.
 const MAX_START_DELAY_MS: u64 = 5_000;
+/// Rythme auquel un membre annonce l'avancement de sa réception.
+const DOWNLOAD_REPORT_INTERVAL: Duration = Duration::from_secs(1);
+/// Attente maximale de l'ouverture de la sortie audio avant de se dire prêt.
+const OUTPUT_OPEN_TIMEOUT: Duration = Duration::from_secs(3);
 /// Longueur maximale d'un pseudo reçu d'un pair.
 const MAX_PEER_NAME_CHARS: usize = 40;
 /// Aller-retour maximal pris en compte dans la marge de démarrage.
@@ -371,6 +377,7 @@ pub fn prefetch_next_queued_track(app: AppHandle) {
                 &cache_dir,
                 track.id,
                 track.file_ext.as_deref(),
+                None,
             )
             .await
         {
@@ -551,8 +558,64 @@ fn keep_played_track(app: AppHandle, track: &Track) {
     });
 }
 
+/// Lance le morceau dès que chaque membre l'a reçu, ou quand il ne faut plus attendre les
+/// retardataires : ils rejoignent alors la lecture en cours.
+fn spawn_ready_wait(app: AppHandle, track_id: Uuid) {
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let since = Instant::now();
+        loop {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let over = {
+                let room = state.room.lock().await;
+                let playback = &room.state().playback;
+                let still_waiting = playback.status == PlaybackStatus::Buffering
+                    && playback.current_track.as_ref().is_some_and(|t| t.id == track_id);
+                if !still_waiting {
+                    return;
+                }
+                ready_wait_is_over(playback, since.elapsed())
+            };
+            // Sans effet tant que l'hôte lui-même n'a pas le morceau.
+            host_maybe_launch_track(&app, track_id, over).await;
+        }
+    });
+}
+
+/// Annonce chaque seconde au salon l'avancement de la réception locale. Ne se termine jamais.
+async fn report_download(
+    app: &AppHandle,
+    track_id: Uuid,
+    received: watch::Receiver<DownloadProgress>,
+) -> Infallible {
+    let state = app.state::<AppState>();
+    loop {
+        tokio::time::sleep(DOWNLOAD_REPORT_INTERVAL).await;
+        let progress = *received.borrow();
+        let (peer_id, changed) = {
+            let mut room = state.room.lock().await;
+            let peer_id = room.state().local_peer_id.clone();
+            let changed = room.note_download(&peer_id, track_id, progress);
+            (peer_id, changed.then(|| room.state().clone()))
+        };
+        let Some(snapshot) = changed else {
+            continue;
+        };
+        emit_room_state(app, &snapshot).await;
+        broadcast_gossip(
+            &state,
+            &GossipMessage::TrackProgress {
+                peer_id,
+                track_id,
+                progress,
+            },
+        )
+        .await;
+    }
+}
+
 /// Prépare un morceau actif (téléchargement `iroh-blobs` si nécessaire, chargement en pause
-/// dans `AudioManager`, envoi de `ReadyForTrack`, et timeout 5s côté hôte).
+/// dans `AudioManager`, envoi de `ReadyForTrack`, puis attente des membres côté hôte).
 ///
 /// Sans effet si ce morceau est déjà en préparation ou chargé.
 pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
@@ -607,15 +670,19 @@ pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
 
                         let res = match state.transfers().await {
                             Ok(transfers) => {
-                                transfers
-                                    .download_blob_to_file(
-                                        hash_str,
-                                        providers,
-                                        &cache_dir,
-                                        track_id,
-                                        track.file_ext.as_deref(),
-                                    )
-                                    .await
+                                let (progress, received) = watch::channel(Default::default());
+                                let download = transfers.download_blob_to_file(
+                                    hash_str,
+                                    providers,
+                                    &cache_dir,
+                                    track_id,
+                                    track.file_ext.as_deref(),
+                                    Some(&progress),
+                                );
+                                tokio::select! {
+                                    res = download => res,
+                                    never = report_download(&app, track_id, received) => match never {},
+                                }
                             }
                             Err(err) => Err(err),
                         };
@@ -655,7 +722,7 @@ pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
         let norm_enabled = state.storage.load_settings().audio_normalization;
         let norm_gain = compute_normalization_gain(norm_enabled, &track.source);
         let loaded = file_path.is_some();
-        {
+        let opened = {
             let audio = state.audio.lock().await;
             if !state.tracker().is_wanted(track_id) {
                 return;
@@ -663,11 +730,24 @@ pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
             match file_path {
                 Some(path) => {
                     audio.set_normalization_gain(norm_gain);
-                    audio.load_file(path, false, 0);
-                    state.tracker().mark_loaded(track_id);
+                    Some(audio.load_file(path, false, 0))
                 }
-                None => state.tracker().abandon(track_id),
+                None => {
+                    state.tracker().abandon(track_id);
+                    None
+                }
             }
+        };
+        if let Some(opened) = opened {
+            // Ouvrir la sortie audio peut prendre une seconde : se dire prêt avant ferait
+            // démarrer ce poste en retard sur les autres.
+            let _ = tokio::time::timeout(OUTPUT_OPEN_TIMEOUT, opened).await;
+            let audio = state.audio.lock().await;
+            if !state.tracker().is_wanted(track_id) {
+                return;
+            }
+            state.tracker().mark_loaded(track_id);
+            drop(audio);
         }
 
         if loaded {
@@ -709,12 +789,7 @@ pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
             // Vérifie immédiatement (cas hôte seul ou tous déjà prêts)
             host_maybe_launch_track(&app, track_id, false).await;
 
-            // Timeout de sécurité de 5 secondes pour le Ready Check
-            let timeout_app = app.clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_secs(5)).await;
-                host_maybe_launch_track(&timeout_app, track_id, true).await;
-            });
+            spawn_ready_wait(app.clone(), track_id);
         } else if loaded {
             // Le salon a pu démarrer sans nous pendant le téléchargement.
             let paused_at = {
@@ -806,11 +881,7 @@ async fn take_over_playback(app: &AppHandle) {
         (status == PlaybackStatus::Buffering).then_some(track_id)
     };
     if let Some(track_id) = buffering {
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(5)).await;
-            host_maybe_launch_track(&app, track_id, true).await;
-        });
+        spawn_ready_wait(app.clone(), track_id);
     }
 }
 
@@ -1343,13 +1414,32 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
         }
 
         GossipMessage::ReadyForTrack { peer_id, track_id } => {
-            let is_host = {
+            let (is_host, changed) = {
                 let mut room = state.room.lock().await;
+                let was_receiving = room.state().playback.downloads.contains_key(&peer_id);
                 room.mark_peer_ready(&peer_id, track_id);
-                room.state().is_host
+                (room.state().is_host, was_receiving.then(|| room.state().clone()))
             };
+            if let Some(snapshot) = changed {
+                emit_room_state(app, &snapshot).await;
+            }
             if is_host {
                 host_maybe_launch_track(app, track_id, false).await;
+            }
+        }
+
+        GossipMessage::TrackProgress {
+            peer_id,
+            track_id,
+            progress,
+        } => {
+            let changed = {
+                let mut room = state.room.lock().await;
+                room.note_download(&peer_id, track_id, progress)
+                    .then(|| room.state().clone())
+            };
+            if let Some(snapshot) = changed {
+                emit_room_state(app, &snapshot).await;
             }
         }
 

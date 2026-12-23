@@ -492,7 +492,7 @@ async fn download_does_not_hold_the_network_lock() {
     let transfers = guest.lock().await.transfers().expect("session");
     let cache = net.root.join("cache");
     let download =
-        transfers.download_blob_to_file(&hash, vec![host_id], &cache, Uuid::new_v4(), Some("wav"));
+        transfers.download_blob_to_file(&hash, vec![host_id], &cache, Uuid::new_v4(), Some("wav"), None);
     let (path, sent) = tokio::join!(download, async {
         // Un verrou exclusif reste disponible pendant le transfert.
         timeout(Duration::from_millis(500), guest.lock())
@@ -502,6 +502,44 @@ async fn download_does_not_hold_the_network_lock() {
     assert!(sent);
     let copy = std::fs::read(path.expect("téléchargement")).expect("lecture");
     assert_eq!(copy, content);
+}
+
+/// Le fichier n'est pas disponible au premier essai : le transfert reprend tout seul.
+#[tokio::test(flavor = "multi_thread")]
+async fn interrupted_download_is_retried_and_reports_its_progress() {
+    let net = TestNet::new();
+    let host = net.host(room_with_tracks(0), None).await;
+    let (guest, joined) = net.join(&host.ticket, None).await;
+    joined.expect("entrée");
+    let source = net.root.join("source.wav");
+    let content = wav_bytes(3_000_000);
+    std::fs::write(&source, &content).expect("écriture");
+    let hash = Hash::new(&content).to_string();
+
+    let (progress, received) = tokio::sync::watch::channel(crate::room::DownloadProgress::default());
+    let provider = vec![guest.host_endpoint_id().expect("hôte")];
+    let transfers = guest.transfers().expect("session");
+    let cache = net.root.join("cache");
+    let sharer = host.manager.transfers().expect("session");
+    let (path, shared) = tokio::join!(
+        transfers.download_blob_to_file(
+            &hash,
+            provider,
+            &cache,
+            Uuid::new_v4(),
+            Some("wav"),
+            Some(&progress),
+        ),
+        async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            sharer.share_file(&source).await
+        }
+    );
+    assert_eq!(shared.expect("partage"), hash);
+    assert_eq!(std::fs::read(path.expect("reprise")).expect("lecture"), content);
+    let last = *received.borrow();
+    assert_eq!(last.total_bytes, content.len() as u64);
+    assert!(last.received_bytes > 0);
 }
 
 /// WAV PCM 16 bits stéréo de `data_len` octets.
@@ -556,13 +594,13 @@ async fn received_file_that_is_not_audio_is_refused_and_erased() {
     let fake_hash = sharer.share_file(&fake).await.expect("partage");
 
     let song_path = transfers
-        .download_blob_to_file(&song_hash, provider.clone(), &cache, Uuid::new_v4(), Some("wav"))
+        .download_blob_to_file(&song_hash, provider.clone(), &cache, Uuid::new_v4(), Some("wav"), None)
         .await
         .expect("vrai morceau accepté");
     // Refusé au premier essai, puis sans nouveau téléchargement.
     for _ in 0..2 {
         let err = transfers
-            .download_blob_to_file(&fake_hash, provider.clone(), &cache, Uuid::new_v4(), Some("mp3"))
+            .download_blob_to_file(&fake_hash, provider.clone(), &cache, Uuid::new_v4(), Some("mp3"), None)
             .await
             .expect_err("faux morceau refusé");
         assert_eq!(err.to_string(), NOT_AUDIO_ERROR);
@@ -609,6 +647,7 @@ async fn released_tracks_are_erased_from_both_session_stores() {
                 &net.root.join("cache"),
                 Uuid::new_v4(),
                 Some("wav"),
+                None,
             )
             .await
             .expect("téléchargement");

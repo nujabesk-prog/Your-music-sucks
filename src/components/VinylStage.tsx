@@ -24,6 +24,7 @@ import {
   openAudioFileDialog,
 } from "../lib/tauri";
 import { useIsRetro } from "../lib/theme";
+import { DownloadStatus } from "./DownloadStatus";
 import { useRoomStore } from "../store/useRoomStore";
 import {
   formatDuration,
@@ -150,6 +151,7 @@ export function VinylStage() {
               : track
                 ? t("En pause")
                 : t("Platine en attente")}
+          {room && <DownloadStatus room={room} />}
         </span>
 
         <button

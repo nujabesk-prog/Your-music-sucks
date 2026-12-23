@@ -167,6 +167,9 @@ export const interfaceEn = {
 
   // Platine
   "Synchronisation…": "Syncing…",
+  Vous: "You",
+  "Réception du morceau : {members}": "Receiving the track: {members}",
+  "Lancer sans attendre": "Start now",
   "Lecture synchronisée": "Playing in sync",
   "En pause": "Paused",
   "Platine en attente": "Turntable idle",
@@ -416,6 +419,9 @@ export const backendEn: Record<string, string> = {
     "You already voted to skip ({votes}).",
 
   // Sorties audio
+  "Aucun son : la sortie audio ne répond pas. Vérifiez les réglages de son de l'ordinateur, l'application réessaie toute seule.":
+    "No sound: the audio output isn't responding. Check this computer's sound settings; the app keeps retrying.",
+  "Sortie audio rétablie.": "Audio output is back.",
   "Par défaut ({device})": "Default ({device})",
   "Sortie système par défaut": "System default output",
 

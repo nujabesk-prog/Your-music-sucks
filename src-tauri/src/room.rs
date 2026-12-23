@@ -256,6 +256,17 @@ pub struct PlaybackState {
     pub position_ms: u64,
     pub host_start_at_ms: Option<u64>,
     pub ready_peers: HashSet<PeerId>,
+    /// Membres qui reçoivent encore le morceau actif.
+    #[serde(default)]
+    pub downloads: BTreeMap<PeerId, DownloadProgress>,
+}
+
+/// Avancement de la réception d'un morceau.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct DownloadProgress {
+    pub received_bytes: u64,
+    /// 0 tant que la taille du fichier n'est pas connue.
+    pub total_bytes: u64,
 }
 
 /// Ordre de passage des morceaux, choisi par l'hôte.
@@ -440,6 +451,12 @@ pub enum GossipMessage {
     ReadyForTrack {
         peer_id: PeerId,
         track_id: TrackId,
+    },
+    /// Envoyé chaque seconde par un membre qui reçoit le morceau actif : l'hôte l'attend.
+    TrackProgress {
+        peer_id: PeerId,
+        track_id: TrackId,
+        progress: DownloadProgress,
     },
     StartPlayback {
         track_id: TrackId,
@@ -758,7 +775,26 @@ impl RoomManager {
             return false;
         }
         self.state.playback.ready_peers.insert(peer_id.clone());
+        self.state.playback.downloads.remove(peer_id);
         true
+    }
+
+    /// Note l'avancement d'un membre qui reçoit le morceau actif. Retourne `true` s'il a changé.
+    pub fn note_download(
+        &mut self,
+        peer_id: &PeerId,
+        track_id: TrackId,
+        progress: DownloadProgress,
+    ) -> bool {
+        let playback = &mut self.state.playback;
+        let is_current = playback.current_track.as_ref().is_some_and(|t| t.id == track_id);
+        if !is_current
+            || !self.state.peers.contains_key(peer_id)
+            || playback.ready_peers.contains(peer_id)
+        {
+            return false;
+        }
+        playback.downloads.insert(peer_id.clone(), progress) != Some(progress)
     }
 
     /// Passe le morceau actif en lecture planifiée.
@@ -879,6 +915,7 @@ impl RoomManager {
 
         self.state.skip_votes.remove(peer_id);
         self.state.playback.ready_peers.remove(peer_id);
+        self.state.playback.downloads.remove(peer_id);
         self.arrange_queue();
 
         // Migration d'hôte déterministe si l'hôte vient de quitter
@@ -931,6 +968,7 @@ impl RoomManager {
             position_ms: 0,
             host_start_at_ms: None,
             ready_peers: HashSet::new(),
+            downloads: BTreeMap::new(),
         };
         self.state.skip_vote_track_id = Some(track_id);
         self.state.skip_votes.clear();

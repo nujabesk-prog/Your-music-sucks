@@ -713,3 +713,35 @@ fn queue_edit_survives_gossip_and_matches_the_interface_format() {
     let bytes = serde_json::to_vec(&message).expect("serialize");
     assert_eq!(serde_json::from_slice::<GossipMessage>(&bytes).expect("decode"), message);
 }
+
+#[test]
+fn download_progress_is_kept_until_the_member_is_ready_or_leaves() {
+    let mut room = setup_room_with_peers(&["a", "b"]);
+    let (a, b) = ("a".to_string(), "b".to_string());
+    let track = sample_track("T", "host", AudioFormat::Mp3, TrackSource::LocalFile);
+    let id = track.id;
+    room.enqueue_track(track).expect("enqueue");
+    let half = DownloadProgress {
+        received_bytes: 50,
+        total_bytes: 100,
+    };
+
+    assert!(room.note_download(&a, id, half));
+    assert!(!room.note_download(&a, id, half), "rien de nouveau");
+    assert!(!room.note_download(&a, Uuid::new_v4(), half), "autre morceau");
+    assert!(!room.note_download(&"inconnu".to_string(), id, half));
+    assert!(room.note_download(&b, id, half));
+
+    room.mark_peer_ready(&a, id);
+    assert!(!room.note_download(&a, id, half), "message arrivé en retard");
+    room.handle_peer_disconnect(&b);
+    assert!(room.state().playback.downloads.is_empty());
+}
+
+#[test]
+fn state_of_an_older_host_has_no_downloads() {
+    let mut json = serde_json::to_value(setup_room_with_peers(&["a"]).state()).expect("json");
+    json["playback"].as_object_mut().expect("objet").remove("downloads");
+    let state: RoomState = serde_json::from_value(json).expect("état 0.2.0");
+    assert!(state.playback.downloads.is_empty());
+}
