@@ -96,6 +96,7 @@ export interface UserSettings {
   theme: Theme;
   /** Dernier volume choisi, de 1 à 100 (le mode muet n'est pas retenu). */
   volume_percent: number;
+  ytdlp_notice_hidden: boolean;
 }
 
 export interface SavedChannel {

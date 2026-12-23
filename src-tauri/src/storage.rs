@@ -141,6 +141,9 @@ pub struct UserSettings {
     /// Dernier volume choisi, de 1 à 100 (le mode muet n'est pas retenu).
     #[serde(default = "default_volume_percent")]
     pub volume_percent: u8,
+    /// Message d'accueil sur le téléchargement de `yt-dlp`, fermé par l'utilisateur.
+    #[serde(default)]
+    pub ytdlp_notice_hidden: bool,
 }
 
 const fn default_volume_percent() -> u8 {
@@ -164,6 +167,7 @@ impl Default for UserSettings {
             language: None,
             theme: Theme::default(),
             volume_percent: default_volume_percent(),
+            ytdlp_notice_hidden: false,
         }
     }
 }
@@ -591,6 +595,7 @@ mod tests {
             language: Some(Language::En),
             theme: Theme::Retro,
             volume_percent: 40,
+            ytdlp_notice_hidden: true,
         };
         storage.save_settings(&updated).expect("save settings");
         assert_eq!(storage.load_settings(), updated);

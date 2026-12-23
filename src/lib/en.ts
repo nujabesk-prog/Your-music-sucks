@@ -67,6 +67,7 @@ export const interfaceEn = {
   "Salon retiré du carnet": "Room removed from your list",
   "Au premier lien YouTube, SoundCloud ou Spotify, l'app téléchargera yt-dlp (environ 40 Mo), une seule fois.":
     "The first YouTube, SoundCloud or Spotify link makes the app download yt-dlp (about 40 MB), once.",
+  "Fermer ce message": "Close this message",
   "Votre pseudo": "Your nickname",
   "Ex: nomaiden": "E.g. nomaiden",
   "Créer un salon": "Create a room",
@@ -78,6 +79,7 @@ export const interfaceEn = {
   "Ouvrir en Public": "Open as public",
   "Ouvrir en Privé": "Open as private",
   "Rejoindre avec un ticket": "Join with a ticket",
+  "Collez le ticket reçu": "Paste the ticket you received",
   "Mot de passe du salon (si privé protégé)": "Room password (if it has one)",
   "Connexion...": "Connecting...",
   "Mot de passe du salon": "Room password",

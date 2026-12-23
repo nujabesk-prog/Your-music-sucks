@@ -13,6 +13,7 @@ import {
   Trash2,
   User,
   Users,
+  X,
 } from "./icons";
 import { errorText, t } from "../lib/i18n";
 import { reopenRoom } from "../lib/reopenRoom";
@@ -85,6 +86,12 @@ export function Lobby() {
       void apiStopPublicDirectory().catch(() => {});
     };
   }, [setPublicRooms]);
+
+  const hideYtDlpNotice = () => {
+    const next = { ...settings, ytdlp_notice_hidden: true };
+    setSettings(next);
+    void apiUpdateUserSettings(next).catch((err) => showToast(errorText(err), "error"));
+  };
 
   const persistUsername = async (name: string) => {
     if (settings.username === name) return;
@@ -233,12 +240,21 @@ export function Lobby() {
         </div>
 
         {/* yt-dlp sera téléchargé au premier lien */}
-        {ytdlpStatus && !ytdlpStatus.available && (
+        {ytdlpStatus && !ytdlpStatus.available && !settings.ytdlp_notice_hidden && (
           <div className="flex items-center gap-3 rounded-xl border border-white/[0.08] bg-panel/90 px-4 py-2.5 text-xs text-zinc-400">
             <Download decor className="h-4 w-4 shrink-0 text-zinc-500" />
             <span>
               {t("Au premier lien YouTube, SoundCloud ou Spotify, l'app téléchargera yt-dlp (environ 40 Mo), une seule fois.")}
             </span>
+            <button
+              type="button"
+              onClick={hideYtDlpNotice}
+              aria-label={t("Fermer ce message")}
+              title={t("Fermer ce message")}
+              className="ml-auto shrink-0 cursor-pointer rounded-lg p-1 text-zinc-500 transition hover:bg-white/[0.06] hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
         )}
 
@@ -350,7 +366,7 @@ export function Lobby() {
                 type="text"
                 value={ticketInput}
                 onChange={(e) => setTicketInput(e.target.value)}
-                placeholder="vinyl1:..."
+                placeholder={t("Collez le ticket reçu")}
                 className="w-full rounded-lg border border-white/[0.08] bg-ground px-3 py-2 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-emerald-500/60"
               />
               <input
