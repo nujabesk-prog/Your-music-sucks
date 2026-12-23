@@ -13,6 +13,7 @@ import { chooseSaveFolder } from "../lib/saveTrack";
 import { apiUpdateUserSettings } from "../lib/tauri";
 import { useRoomStore } from "../store/useRoomStore";
 import type { Language } from "../types/room";
+import { Switch } from "./Switch";
 
 const LANGUAGES: [Language, string][] = [
   ["fr", "Français"],
@@ -106,7 +107,7 @@ export function SettingsModal() {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 backdrop-blur-sm">
-      <div className="max-h-[calc(100vh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-white/[0.1] bg-[#12141A] p-5 shadow-2xl">
+      <div className="max-h-[calc(100vh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-white/[0.1] bg-panel p-5 shadow-2xl">
         <div className="mb-4 flex items-center justify-between border-b border-white/[0.08] pb-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
             <Sliders className="h-4 w-4 text-indigo-400" />
@@ -124,7 +125,7 @@ export function SettingsModal() {
 
         <div className="space-y-4">
           {/* Langue : libellé dans les deux langues pour rester trouvable */}
-          <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0B0C10] p-3.5">
+          <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-ground p-3.5">
             <div className="flex items-center gap-1.5 text-xs font-medium text-white">
               <Languages className="h-4 w-4 text-indigo-400" />
               <span>Langue / Language</span>
@@ -150,7 +151,7 @@ export function SettingsModal() {
           </div>
 
           {/* Confidentialité IP */}
-          <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0B0C10] p-3.5">
+          <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-ground p-3.5">
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-medium text-white">
                 <Shield className="h-4 w-4 text-emerald-400" />
@@ -162,27 +163,16 @@ export function SettingsModal() {
                 )}
               </p>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={settings.privacy_relay_only}
-              onClick={() => void toggleSetting("privacy_relay_only")}
-              className={`relative mt-0.5 h-5 w-9 shrink-0 cursor-pointer rounded-full transition ${
-                settings.privacy_relay_only ? "bg-emerald-500" : "bg-zinc-700"
-              }`}
-            >
-              <span
-                className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
-                  settings.privacy_relay_only
-                    ? "translate-x-4.5"
-                    : "translate-x-1"
-                }`}
-              />
-            </button>
+            <Switch
+              checked={settings.privacy_relay_only}
+              label={t("Connexion protégée")}
+              tone="emerald"
+              onToggle={() => void toggleSetting("privacy_relay_only")}
+            />
           </div>
 
           {/* Normalisation audio */}
-          <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0B0C10] p-3.5">
+          <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-ground p-3.5">
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-medium text-white">
                 <Volume2 className="h-4 w-4 text-indigo-400" />
@@ -194,27 +184,15 @@ export function SettingsModal() {
                 )}
               </p>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={settings.audio_normalization}
-              onClick={() => void toggleSetting("audio_normalization")}
-              className={`relative mt-0.5 h-5 w-9 shrink-0 cursor-pointer rounded-full transition ${
-                settings.audio_normalization ? "bg-indigo-500" : "bg-zinc-700"
-              }`}
-            >
-              <span
-                className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
-                  settings.audio_normalization
-                    ? "translate-x-4.5"
-                    : "translate-x-1"
-                }`}
-              />
-            </button>
+            <Switch
+              checked={settings.audio_normalization}
+              label={t("Normalisation audio")}
+              onToggle={() => void toggleSetting("audio_normalization")}
+            />
           </div>
 
           {/* Recherche de pochettes manquantes */}
-          <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0B0C10] p-3.5">
+          <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-ground p-3.5">
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-medium text-white">
                 <Image className="h-4 w-4 text-indigo-400" />
@@ -226,27 +204,15 @@ export function SettingsModal() {
                 )}
               </p>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={settings.online_cover_lookup}
-              onClick={() => void toggleSetting("online_cover_lookup")}
-              className={`relative mt-0.5 h-5 w-9 shrink-0 cursor-pointer rounded-full transition ${
-                settings.online_cover_lookup ? "bg-indigo-500" : "bg-zinc-700"
-              }`}
-            >
-              <span
-                className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
-                  settings.online_cover_lookup
-                    ? "translate-x-4.5"
-                    : "translate-x-1"
-                }`}
-              />
-            </button>
+            <Switch
+              checked={settings.online_cover_lookup}
+              label={t("Rechercher les pochettes manquantes")}
+              onToggle={() => void toggleSetting("online_cover_lookup")}
+            />
           </div>
 
           {/* Garder ou effacer les morceaux joués */}
-          <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0B0C10] p-3.5">
+          <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-ground p-3.5">
             <div className="min-w-0 space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-medium text-white">
                 <Download className="h-4 w-4 text-indigo-400" />
@@ -268,26 +234,15 @@ export function SettingsModal() {
                   : t("Choisir un dossier…")}
               </button>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={settings.keep_tracks === true}
-              aria-label={t("Garder les morceaux joués")}
-              onClick={() => void toggleKeepTracks()}
-              className={`relative mt-0.5 h-5 w-9 shrink-0 cursor-pointer rounded-full transition ${
-                settings.keep_tracks ? "bg-indigo-500" : "bg-zinc-700"
-              }`}
-            >
-              <span
-                className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
-                  settings.keep_tracks ? "translate-x-4.5" : "translate-x-1"
-                }`}
-              />
-            </button>
+            <Switch
+              checked={settings.keep_tracks === true}
+              label={t("Garder les morceaux joués")}
+              onToggle={() => void toggleKeepTracks()}
+            />
           </div>
 
           {/* Mode sobre */}
-          <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0B0C10] p-3.5">
+          <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-ground p-3.5">
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-medium text-white">
                 <Leaf className="h-4 w-4 text-indigo-400" />
@@ -299,22 +254,11 @@ export function SettingsModal() {
                 )}
               </p>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={settings.plain_mode}
-              aria-label={t("Mode sobre")}
-              onClick={() => void toggleSetting("plain_mode")}
-              className={`relative mt-0.5 h-5 w-9 shrink-0 cursor-pointer rounded-full transition ${
-                settings.plain_mode ? "bg-indigo-500" : "bg-zinc-700"
-              }`}
-            >
-              <span
-                className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
-                  settings.plain_mode ? "translate-x-4.5" : "translate-x-1"
-                }`}
-              />
-            </button>
+            <Switch
+              checked={settings.plain_mode}
+              label={t("Mode sobre")}
+              onToggle={() => void toggleSetting("plain_mode")}
+            />
           </div>
         </div>
       </div>

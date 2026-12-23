@@ -3,8 +3,8 @@ import { t } from "../lib/i18n";
 
 export function DropOverlay() {
   return (
-    <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[#0B0C10]/85 backdrop-blur-md">
-      <div className="flex flex-col items-center rounded-2xl border border-dashed border-indigo-400/60 bg-[#12141A]/90 px-12 py-10 text-center shadow-2xl">
+    <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-ground/85 backdrop-blur-md">
+      <div className="flex flex-col items-center rounded-2xl border border-dashed border-indigo-400/60 bg-panel/90 px-12 py-10 text-center shadow-2xl">
         <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-300">
           <UploadCloud className="h-7 w-7" />
         </div>

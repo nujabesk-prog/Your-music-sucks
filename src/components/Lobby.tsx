@@ -173,7 +173,7 @@ export function Lobby() {
   };
 
   return (
-    <div className="relative flex h-screen w-screen flex-col items-center overflow-y-auto bg-[#0B0C10] px-6 py-8 text-zinc-100">
+    <div className="relative flex h-screen w-screen flex-col items-center overflow-y-auto bg-ground px-6 py-8 text-zinc-100">
       <div className="decor pointer-events-none fixed -top-40 left-1/2 h-96 w-[38rem] -translate-x-1/2 rounded-full bg-indigo-500/10 blur-[120px]" />
 
       <div className="relative z-10 w-full max-w-3xl space-y-5">
@@ -182,7 +182,7 @@ export function Lobby() {
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="absolute right-0 top-0 flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#12141A] px-2.5 py-1.5 font-mono text-[11px] text-zinc-300 transition hover:border-white/[0.16] hover:text-white"
+            className="absolute right-0 top-0 flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-panel px-2.5 py-1.5 font-mono text-[11px] text-zinc-300 transition hover:border-white/[0.16] hover:text-white"
           >
             {settings.privacy_relay_only && (
               <Shield className="h-3.5 w-3.5 text-emerald-400" />
@@ -191,7 +191,7 @@ export function Lobby() {
             <span>{t("Réglages")}</span>
           </button>
 
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#12141A] shadow-lg">
+          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-panel shadow-lg">
             <Disc3 className="h-6 w-6 text-indigo-400" />
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-white">
@@ -210,7 +210,7 @@ export function Lobby() {
         )}
 
         {/* Champ Pseudo */}
-        <div className="rounded-xl border border-white/[0.08] bg-[#12141A]/90 p-3.5 backdrop-blur-md">
+        <div className="rounded-xl border border-white/[0.08] bg-panel/90 p-3.5 backdrop-blur-md">
           <label
             htmlFor="lobby-username"
             className="mb-1.5 flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-zinc-400"
@@ -225,7 +225,7 @@ export function Lobby() {
             onChange={(e) => setUsername(e.target.value)}
             maxLength={32}
             placeholder={t("Ex: nomaiden")}
-            className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3.5 py-2 text-sm text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
+            className="w-full rounded-lg border border-white/[0.08] bg-ground px-3.5 py-2 text-sm text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
           />
         </div>
 
@@ -233,7 +233,7 @@ export function Lobby() {
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <form
             onSubmit={handleCreate}
-            className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#12141A]/90 p-4 backdrop-blur-md transition hover:border-white/[0.14]"
+            className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-panel/90 p-4 backdrop-blur-md transition hover:border-white/[0.14]"
           >
             <div className="space-y-3">
               <div className="flex items-center justify-between">
@@ -241,7 +241,7 @@ export function Lobby() {
                   <Plus className="h-4 w-4 text-indigo-400" />
                   {t("Créer un salon")}
                 </div>
-                <div className="flex rounded-lg border border-white/[0.08] bg-[#0B0C10] p-0.5 font-mono text-[10px]">
+                <div className="flex rounded-lg border border-white/[0.08] bg-ground p-0.5 font-mono text-[10px]">
                   <button
                     type="button"
                     onClick={() => setIsPublic(false)}
@@ -275,7 +275,7 @@ export function Lobby() {
                 onChange={(e) => setRoomName(e.target.value)}
                 maxLength={48}
                 placeholder={t("Nom du salon")}
-                className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
+                className="w-full rounded-lg border border-white/[0.08] bg-ground px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
               />
 
               {!isPublic && (
@@ -284,7 +284,7 @@ export function Lobby() {
                   value={createPassword}
                   onChange={(e) => setCreatePassword(e.target.value)}
                   placeholder={t("Mot de passe (optionnel)")}
-                  className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3 py-1.5 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
+                  className="w-full rounded-lg border border-white/[0.08] bg-ground px-3 py-1.5 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
                 />
               )}
             </div>
@@ -304,7 +304,7 @@ export function Lobby() {
 
           <form
             onSubmit={handleJoinSubmit}
-            className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#12141A]/90 p-4 backdrop-blur-md transition hover:border-white/[0.14]"
+            className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-panel/90 p-4 backdrop-blur-md transition hover:border-white/[0.14]"
           >
             <div className="space-y-3">
               <div className="flex items-center gap-2 text-sm font-medium text-white">
@@ -316,14 +316,14 @@ export function Lobby() {
                 value={ticketInput}
                 onChange={(e) => setTicketInput(e.target.value)}
                 placeholder="vinyl1:..."
-                className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3 py-2 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-emerald-500/60"
+                className="w-full rounded-lg border border-white/[0.08] bg-ground px-3 py-2 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-emerald-500/60"
               />
               <input
                 type="password"
                 value={joinPassword}
                 onChange={(e) => setJoinPassword(e.target.value)}
                 placeholder={t("Mot de passe du salon (si privé protégé)")}
-                className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3 py-1.5 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-emerald-500/60"
+                className="w-full rounded-lg border border-white/[0.08] bg-ground px-3 py-1.5 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-emerald-500/60"
               />
             </div>
 
@@ -344,7 +344,7 @@ export function Lobby() {
         )}
 
         {/* Salons Publics en direct & Mes Salons */}
-        <div className="rounded-xl border border-white/[0.08] bg-[#12141A]/90 backdrop-blur-md">
+        <div className="rounded-xl border border-white/[0.08] bg-panel/90 backdrop-blur-md">
           <div className="flex border-b border-white/[0.08] px-3">
             <button
               type="button"
@@ -390,7 +390,7 @@ export function Lobby() {
                   {publicRooms.map((r) => (
                     <div
                       key={r.room_id}
-                      className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-[#0B0C10] px-3.5 py-2.5"
+                      className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-ground px-3.5 py-2.5"
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
@@ -427,7 +427,7 @@ export function Lobby() {
                 {savedChannels.map((ch) => (
                   <div
                     key={ch.id}
-                    className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-[#0B0C10] px-3.5 py-2.5"
+                    className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-ground px-3.5 py-2.5"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">

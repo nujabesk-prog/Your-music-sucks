@@ -118,8 +118,8 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
   const safeCoverUrl = useTrackCover(track);
 
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-[#0B0C10]/70 p-2.5 transition hover:border-white/[0.12]">
-      <div className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#171A22]">
+    <div className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-ground/70 p-2.5 transition hover:border-white/[0.12]">
+      <div className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-raised">
         {safeCoverUrl ? (
           <img
             src={safeCoverUrl}
@@ -220,7 +220,7 @@ export function RightPanel() {
   };
 
   return (
-    <aside className="flex w-80 shrink-0 flex-col border-l border-white/[0.08] bg-[#12141A]/90 backdrop-blur-md xl:w-96">
+    <aside className="flex w-80 shrink-0 flex-col border-l border-white/[0.08] bg-panel/90 backdrop-blur-md xl:w-96">
       {/* Onglets Chat / File / Historique */}
       <div className="flex h-11 shrink-0 border-b border-white/[0.08] px-1.5">
         <button
@@ -288,7 +288,7 @@ export function RightPanel() {
             onSubmit={(e) => void handleSubmit(e)}
             className="shrink-0 border-t border-white/[0.08] p-3"
           >
-            <div className="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-[#0B0C10] px-3 py-1.5 focus-within:border-indigo-500/60">
+            <div className="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-ground px-3 py-1.5 focus-within:border-indigo-500/60">
               <input
                 type="text"
                 value={input}
@@ -376,7 +376,7 @@ export function RightPanel() {
                   return (
                     <div
                       key={item.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#0B0C10]/70 p-2.5"
+                      className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-ground/70 p-2.5"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-xs font-medium text-zinc-100">
@@ -445,7 +445,7 @@ export function RightPanel() {
               favorites.map((fav) => (
                 <div
                   key={fav.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#0B0C10]/70 p-2.5"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-ground/70 p-2.5"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-xs font-medium text-zinc-100">

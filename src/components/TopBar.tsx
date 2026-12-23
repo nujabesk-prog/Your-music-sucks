@@ -84,7 +84,7 @@ export function TopBar() {
   return (
     <header
       data-tauri-drag-region
-      className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#12141A]/90 px-4 backdrop-blur-md"
+      className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.08] bg-panel/90 px-4 backdrop-blur-md"
     >
       {/* Gauche : identité du salon + visibilité + bouton ticket */}
       <div className="flex min-w-0 items-center gap-2.5">
@@ -94,7 +94,7 @@ export function TopBar() {
             {room.room_name}
           </span>
           <span
-            className="hidden items-center gap-1 rounded border border-white/[0.08] bg-[#0B0C10] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 sm:inline-flex"
+            className="hidden items-center gap-1 rounded border border-white/[0.08] bg-ground px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 sm:inline-flex"
             title={room.is_public ? t("Salon public") : t("Salon privé")}
           >
             {room.is_public ? (
@@ -126,7 +126,7 @@ export function TopBar() {
         {peers.slice(0, 5).map((peer) => (
           <span
             key={peer.id}
-            className="flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#0B0C10] px-2.5 py-0.5 text-[11px] text-zinc-300"
+            className="flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-ground px-2.5 py-0.5 text-[11px] text-zinc-300"
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
@@ -145,7 +145,7 @@ export function TopBar() {
 
       {/* Droite : sélecteur audio + statut + icône confidentialité + réglages + quitter */}
       <div className="flex items-center gap-2">
-        <div className="flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#0B0C10] px-2 py-1">
+        <div className="flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-ground px-2 py-1">
           <Speaker className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
           <select
             aria-label={t("Périphérique de sortie audio")}
@@ -154,12 +154,12 @@ export function TopBar() {
             className="max-w-40 cursor-pointer bg-transparent font-mono text-[11px] text-zinc-200 outline-none"
           >
             {devices.length === 0 ? (
-              <option value="default" className="bg-[#12141A]">
+              <option value="default" className="bg-panel">
                 {t("Sortie par défaut")}
               </option>
             ) : (
               devices.map((dev) => (
-                <option key={dev.id} value={dev.id} className="bg-[#12141A]">
+                <option key={dev.id} value={dev.id} className="bg-panel">
                   {tBackend(dev.name)}
                 </option>
               ))
@@ -168,7 +168,7 @@ export function TopBar() {
         </div>
 
         <div
-          className="flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#0B0C10] px-2.5 py-1"
+          className="flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-ground px-2.5 py-1"
           title={statusLabel}
         >
           <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />

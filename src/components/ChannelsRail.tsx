@@ -54,7 +54,7 @@ export function ChannelsRail() {
   };
 
   return (
-    <aside className="hidden w-52 shrink-0 flex-col border-r border-white/[0.08] bg-[#101218] xl:flex">
+    <aside className="hidden w-52 shrink-0 flex-col border-r border-white/[0.08] bg-sidebar xl:flex">
       <div className="flex h-11 items-center gap-2 border-b border-white/[0.08] px-3.5">
         <Bookmark className="h-3.5 w-3.5 text-indigo-400" />
         <span className="font-mono text-[11px] uppercase tracking-wider text-zinc-400">

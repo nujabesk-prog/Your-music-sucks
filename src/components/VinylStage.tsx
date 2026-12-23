@@ -120,7 +120,7 @@ export function VinylStage() {
   };
 
   return (
-    <section className="relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-[#0B0C10] px-8 py-7">
+    <section className="relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-ground px-8 py-7">
       {/* Ambiance dynamique subtile derrière le vinyle */}
       <div className="decor pointer-events-none absolute inset-0 overflow-hidden">
         {safeCoverUrl ? (
@@ -151,7 +151,7 @@ export function VinylStage() {
         <button
           type="button"
           onClick={() => void handleOpenFiles()}
-          className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#12141A]/80 px-3 py-1.5 text-xs text-zinc-300 backdrop-blur-md transition hover:border-white/[0.16] hover:text-white"
+          className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-panel/80 px-3 py-1.5 text-xs text-zinc-300 backdrop-blur-md transition hover:border-white/[0.16] hover:text-white"
         >
           <FolderPlus className="h-3.5 w-3.5 text-indigo-400" />
           <span>{t("Ajouter un fichier")}</span>
@@ -178,7 +178,7 @@ export function VinylStage() {
             <div className="vinyl-sheen pointer-events-none absolute inset-0 rounded-full" />
 
             {/* Macaron central (pochette du morceau) */}
-            <div className="relative z-10 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 border-[#0B0C10] bg-[#171A22] shadow-inner sm:h-28 sm:w-28">
+            <div className="relative z-10 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 border-ground bg-raised shadow-inner sm:h-28 sm:w-28">
               {safeCoverUrl ? (
                 <img
                   src={safeCoverUrl}
@@ -190,7 +190,7 @@ export function VinylStage() {
                 <Disc3 className="h-10 w-10 text-zinc-600" />
               )}
               {/* Axe central (spindle) */}
-              <div className="absolute h-3.5 w-3.5 rounded-full border border-white/20 bg-[#0B0C10] shadow" />
+              <div className="absolute h-3.5 w-3.5 rounded-full border border-white/20 bg-ground shadow" />
             </div>
           </div>
         </div>
@@ -304,7 +304,7 @@ export function VinylStage() {
               type="button"
               disabled={!track}
               onClick={() => void apiTogglePlayPause()}
-              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-white text-[#0B0C10] shadow-lg transition hover:scale-105 disabled:cursor-not-allowed disabled:opacity-35"
+              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-white text-ground shadow-lg transition hover:scale-105 disabled:cursor-not-allowed disabled:opacity-35"
               aria-label={isPlaying ? t("Mettre en pause") : t("Lire")}
             >
               {isPlaying ? (
@@ -318,7 +318,7 @@ export function VinylStage() {
               type="button"
               disabled={!track}
               onClick={() => void apiRequestSkip()}
-              className="flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#12141A] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-white/[0.2] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+              className="flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.1] bg-panel px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-white/[0.2] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
               title={t("Voter pour passer (!skip)")}
             >
               <SkipForward className="h-4 w-4" />

@@ -33,7 +33,7 @@ export function KeepTracksPrompt() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="keep-tracks-title"
-        className="w-full max-w-md rounded-2xl border border-white/[0.1] bg-[#12141A] p-5 shadow-2xl"
+        className="w-full max-w-md rounded-2xl border border-white/[0.1] bg-panel p-5 shadow-2xl"
       >
         <h2
           id="keep-tracks-title"
@@ -46,7 +46,7 @@ export function KeepTracksPrompt() {
           <button
             type="button"
             onClick={() => void answer(true)}
-            className="flex w-full cursor-pointer items-start gap-3 rounded-xl border border-white/[0.08] bg-[#0B0C10] p-3.5 text-left transition hover:border-indigo-400/50"
+            className="flex w-full cursor-pointer items-start gap-3 rounded-xl border border-white/[0.08] bg-ground p-3.5 text-left transition hover:border-indigo-400/50"
           >
             <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-indigo-400" />
             <span>
@@ -61,7 +61,7 @@ export function KeepTracksPrompt() {
           <button
             type="button"
             onClick={() => void answer(false)}
-            className="flex w-full cursor-pointer items-start gap-3 rounded-xl border border-white/[0.08] bg-[#0B0C10] p-3.5 text-left transition hover:border-indigo-400/50"
+            className="flex w-full cursor-pointer items-start gap-3 rounded-xl border border-white/[0.08] bg-ground p-3.5 text-left transition hover:border-indigo-400/50"
           >
             <Trash2 className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
             <span>

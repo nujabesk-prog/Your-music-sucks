@@ -41,7 +41,7 @@ function ToastBanner() {
       ? "border-emerald-500/35 bg-emerald-950/90 text-emerald-100"
       : toast.tone === "error"
         ? "border-rose-500/35 bg-rose-950/90 text-rose-100"
-        : "border-white/[0.12] bg-[#171A22]/95 text-zinc-100";
+        : "border-white/[0.12] bg-raised/95 text-zinc-100";
 
   return (
     <div className="pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2">
@@ -142,7 +142,7 @@ function App() {
   return (
     <>
       {inRoom ? (
-        <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0B0C10] text-zinc-100">
+        <div className="flex h-screen w-screen flex-col overflow-hidden bg-ground text-zinc-100">
           <TopBar />
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <ChannelsRail />
