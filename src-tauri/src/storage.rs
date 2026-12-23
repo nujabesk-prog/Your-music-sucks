@@ -141,6 +141,9 @@ pub struct UserSettings {
     /// Dernier volume choisi, de 1 à 100 (le mode muet n'est pas retenu).
     #[serde(default = "default_volume_percent")]
     pub volume_percent: u8,
+    /// Message d'accueil sur le téléchargement de `yt-dlp`, fermé par l'utilisateur.
+    #[serde(default)]
+    pub ytdlp_notice_hidden: bool,
 }
 
 const fn default_volume_percent() -> u8 {
@@ -164,6 +167,7 @@ impl Default for UserSettings {
             language: None,
             theme: Theme::default(),
             volume_percent: default_volume_percent(),
+            ytdlp_notice_hidden: false,
         }
     }
 }
@@ -213,6 +217,10 @@ pub struct FavoriteTrack {
     pub quality_badge: String,
     pub added_by_name: String,
     pub saved_at: u64,
+    /// Emplacement d'un fichier personnel de l'utilisateur, pour pouvoir le remettre.
+    /// Ne quitte jamais cet ordinateur.
+    #[serde(default)]
+    pub file_path: Option<PathBuf>,
 }
 
 /// Horodatage UNIX (secondes) utilisé uniquement pour le tri local des salons et favoris
@@ -259,6 +267,11 @@ impl StorageManager {
     /// Dossier dédié au cache temporaire de téléchargement média sous `app_data_dir`.
     pub fn ytdlp_cache_dir(&self) -> PathBuf {
         self.data_dir.join("ytdlp-cache")
+    }
+
+    /// Dossier des outils téléchargés par l'application (`yt-dlp`, moteur JavaScript).
+    pub fn tools_dir(&self) -> PathBuf {
+        self.data_dir.join("tools")
     }
 
     /// Dossier dédié au cache confiné des pochettes validées sous `app_data_dir`.
@@ -582,6 +595,7 @@ mod tests {
             language: Some(Language::En),
             theme: Theme::Retro,
             volume_percent: 40,
+            ytdlp_notice_hidden: true,
         };
         storage.save_settings(&updated).expect("save settings");
         assert_eq!(storage.load_settings(), updated);
@@ -697,6 +711,7 @@ mod tests {
             quality_badge: "LOSSLESS FLAC 44.1kHz".to_string(),
             added_by_name: "nomaiden".to_string(),
             saved_at: 500,
+            file_path: None,
         };
 
         let (added, list1) = storage.toggle_favorite(fav.clone()).expect("add fav");
@@ -834,6 +849,7 @@ mod tests {
             duration_ms: 180_000,
             source: TrackSource::LocalFile,
             quality: AudioQuality::new(AudioFormat::Flac, Some(44_100), Some(16), None),
+            source_url: None,
             cover_url: cover_url.map(|s| s.to_string()),
             cover_hash: None,
             cover_ext: None,

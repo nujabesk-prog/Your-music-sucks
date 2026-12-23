@@ -1,0 +1,144 @@
+/*
+ * Petit lecteur : la platine s'adapte à sa propre taille, pas à celle de la fenêtre.
+ * Au-delà des seuils ci-dessous (fenêtre de 960 × 640), aucune de ces règles ne s'applique.
+ */
+.stage-frame {
+  container: stage / size;
+}
+
+/* Étroite : le disque rétro rétrécit avec la largeur (63 caractères, bras et marge compris). */
+@container stage (width < 639px) {
+  .stage {
+    padding: 16px;
+  }
+  .stage .ascii-vinyl {
+    height: 27em;
+    font-size: min(11px, calc((100cqw - 32px) / 38));
+    line-height: 1;
+  }
+}
+@container stage (width < 420px) {
+  .stage-skip-label,
+  .stage-volume input {
+    display: none;
+  }
+  .stage-controls {
+    gap: 8px;
+  }
+  .stage-meta h2 {
+    font-size: 16px;
+  }
+  .stage-volume,
+  .stage-side {
+    width: auto;
+  }
+}
+
+/* Basse : pochette à gauche, titre à droite, commandes dessous. */
+@container stage (height < 591px) {
+  .stage {
+    --disc: clamp(56px, min(100cqh - 136px, 40cqw), 288px);
+    display: grid;
+    grid-template: "disc status" auto "disc meta" 1fr "bottom bottom" auto / auto minmax(0, 1fr);
+    gap: 8px 20px;
+    padding: 12px 16px;
+  }
+  .stage-status {
+    grid-area: status;
+    max-width: none;
+    white-space: nowrap;
+  }
+  .stage-status > button {
+    margin-left: auto;
+  }
+  .stage-center {
+    display: contents;
+  }
+  .stage-disc,
+  .stage .ascii-vinyl {
+    grid-area: disc;
+    align-self: center;
+  }
+  .stage-disc {
+    width: var(--disc);
+    height: var(--disc);
+  }
+  .stage-label {
+    width: 39%;
+    height: 39%;
+  }
+  .stage .ascii-vinyl {
+    height: 27em;
+    margin-left: 0;
+    /* Le bras élargit le dessin d'un quart : on limite sa largeur en conséquence. */
+    font-size: min(11px, calc(var(--disc) / 27), calc(32cqw / 27));
+    line-height: 1;
+  }
+  .stage-meta {
+    grid-area: meta;
+    position: relative;
+    align-self: center;
+    align-items: flex-start;
+    max-width: none;
+    margin-top: 0;
+    text-align: left;
+  }
+  .stage-meta h2 {
+    word-break: break-all;
+  }
+  .stage-badge {
+    flex-wrap: wrap;
+    white-space: nowrap;
+  }
+  .stage-bottom {
+    grid-area: bottom;
+    max-width: none;
+  }
+  .stage-bottom > * + * {
+    margin-top: 4px;
+  }
+}
+
+@container stage (height < 591px) and (width < 639px) {
+  .stage-status-label {
+    display: none;
+  }
+}
+/* Une seule ligne sous le titre : « Enregistrer » disparaît s'il ne tient pas à côté du format. */
+@container stage (height < 330px) {
+  .stage-badge {
+    max-height: 22px;
+    overflow: hidden;
+  }
+}
+
+/* Très basse : le titre et les commandes d'abord. */
+@container stage (height < 250px) {
+  .stage {
+    --disc: clamp(48px, min(100cqh - 88px, 40cqw), 288px);
+    grid-template: "disc meta" 1fr "bottom bottom" auto / auto minmax(0, 1fr);
+    gap: 6px 14px;
+    padding: 8px 12px;
+  }
+  .stage-status,
+  .stage-times {
+    display: none;
+  }
+  .stage-play {
+    width: 36px;
+    height: 36px;
+  }
+}
+@container stage (height < 210px) {
+  .stage-badge {
+    display: none;
+  }
+}
+
+/* Accueil : le titre en caractères suit la largeur (86 colonnes, marges de la page comprises). */
+@media (width < 600px) {
+  .ascii-banner {
+    font-size: calc((100vw - 48px) / 52);
+    line-height: 1;
+  }
+}

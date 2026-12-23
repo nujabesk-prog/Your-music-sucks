@@ -85,7 +85,7 @@ export async function executeChatInput(rawInput: string): Promise<void> {
           ),
           t("!skip — Passe votre morceau ou lance un vote de majorité stricte"),
           t("!pause / !resume — Met en pause ou reprend pour tout le salon"),
-          t("!queue — Affiche la file d'attente (local)"),
+          t("!queue — Affiche la queue (local)"),
           t("!np — Affiche le morceau en cours et son format réel (local)"),
           t("!help — Affiche cette aide (local uniquement)"),
           t("Glisser-déposer — Partage un fichier audio dans le salon"),
@@ -107,7 +107,7 @@ export async function executeChatInput(rawInput: string): Promise<void> {
         );
       }
       if (room.queue.length === 0) {
-        lines.push(t("Aucun morceau en attente dans la file."));
+        lines.push(t("Aucun morceau en attente dans la queue."));
       } else {
         room.queue.forEach((track, idx) => {
           lines.push(
@@ -117,7 +117,7 @@ export async function executeChatInput(rawInput: string): Promise<void> {
       }
       pushLocalCard(
         "queue_local",
-        t("File d'attente ({count} à venir)", { count: room.queue.length }),
+        t("Queue ({count} à venir)", { count: room.queue.length }),
         lines.join("\n"),
       );
       return;

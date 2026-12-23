@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::audio::compute_normalization_gain;
 use crate::commands::{
     AppState, ChatEntry, ChatEntryKind, EVENT_CHAT_MESSAGE, EVENT_COVER_READY, EVENT_P2P_STATUS,
-    emit_room_state, emit_system_chat,
+    announce_tools_download, emit_room_state, emit_system_chat,
 };
 use crate::cover_art::store_validated_cover;
 use crate::cover_lookup::CoverLookupQuery;
@@ -27,7 +27,10 @@ use crate::p2p_guards::{
     decode_gossip_payload, is_authorized_play_request, sanitize_cover_url_option,
 };
 use crate::p2p_sync::{compute_heartbeat_correction, position_at_host_time};
-use crate::room::{DisconnectOutcome, GossipMessage, PlaybackStatus, SkipOutcome, Track};
+use crate::room::{
+    DisconnectOutcome, GossipMessage, PlaybackStatus, QueueEdit, QueueMode, RoomManager,
+    SkipOutcome, Track,
+};
 use crate::storage::{COVER_CACHE_MAX_BYTES, enforce_lru_cache_limit};
 use crate::ytdlp::classify_query;
 
@@ -191,6 +194,59 @@ async fn host_advance_from(app: &AppHandle, finished_id: Uuid) {
     emit_room_state(app, &snapshot).await;
     broadcast_gossip(&state, &GossipMessage::StateSync { state: snapshot }).await;
     sync_local_playback(app).await;
+}
+
+/// Côté hôte : applique un changement à la file et l'annonce au salon s'il est accepté.
+async fn host_change_queue(app: &AppHandle, change: impl FnOnce(&mut RoomManager) -> bool) {
+    let state = app.state::<AppState>();
+    let snapshot = {
+        let mut room = state.room.lock().await;
+        if !room.state().is_host || !change(&mut room) {
+            return;
+        }
+        room.state().clone()
+    };
+    emit_room_state(app, &snapshot).await;
+    broadcast_gossip(&state, &GossipMessage::StateSync { state: snapshot }).await;
+    prefetch_next_queued_track(app.clone());
+}
+
+/// Change l'ordre de passage. Sans effet ailleurs que chez l'hôte.
+pub async fn set_queue_mode(app: &AppHandle, mode: QueueMode) {
+    host_change_queue(app, |room| {
+        room.set_queue_mode(mode);
+        true
+    })
+    .await;
+}
+
+/// Modifie la file au nom de l'utilisateur local : l'hôte l'applique, un invité la lui demande.
+pub async fn edit_queue(app: &AppHandle, edit: QueueEdit) {
+    let state = app.state::<AppState>();
+    let (requester_id, is_host) = {
+        let room = state.room.lock().await;
+        (room.state().local_peer_id.clone(), room.state().is_host)
+    };
+    if is_host {
+        host_change_queue(app, |room| room.edit_queue(&requester_id, edit)).await;
+    } else {
+        broadcast_gossip(&state, &GossipMessage::QueueEdit { requester_id, edit }).await;
+    }
+}
+
+/// Côté hôte : confirme le morceau suivant après un vote. Un invité a pu avancer avec une file
+/// que l'hôte venait de modifier.
+pub async fn host_confirm_skip(state: &AppState, outcome: &SkipOutcome) {
+    if !matches!(
+        outcome,
+        SkipOutcome::OwnerSkip { .. } | SkipOutcome::VotePassed { .. }
+    ) {
+        return;
+    }
+    let snapshot = state.room.lock().await.state().clone();
+    if snapshot.is_host {
+        broadcast_gossip(state, &GossipMessage::StateSync { state: snapshot }).await;
+    }
 }
 
 /// Boucle côté hôte enchaînant automatiquement le morceau suivant à la fin du morceau en cours.
@@ -906,7 +962,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
         }
 
         GossipMessage::StateSync { state: remote } => {
-            let (newcomers, known_by_host, snapshot) = {
+            let (newcomers, known_by_host, next_changed, snapshot) = {
                 let mut room = state.room.lock().await;
                 if room.state().is_host {
                     return;
@@ -919,8 +975,17 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                     .filter(|p| p.id != local_id && !room.state().peers.contains_key(&p.id))
                     .map(|p| p.name.clone())
                     .collect();
+                let upcoming = |room: &RoomManager| {
+                    let rs = room.state();
+                    let current = rs.playback.current_track.as_ref().map(|t| t.id);
+                    (current, rs.queue.front().map(|t| t.id))
+                };
+                let before = upcoming(&room);
                 room.apply_state_sync(remote);
-                (newcomers, known_by_host, room.state().clone())
+                let after = upcoming(&room);
+                // Un nouveau morceau actif précharge déjà lui-même le suivant.
+                let next_changed = before.0 == after.0 && before.1 != after.1;
+                (newcomers, known_by_host, next_changed, room.state().clone())
             };
             emit_room_state(app, &snapshot).await;
             for name in newcomers {
@@ -930,6 +995,9 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                 announce_local_peer(&state).await;
             }
             sync_local_playback(app).await;
+            if next_changed {
+                prefetch_next_queued_track(app.clone());
+            }
 
             // Rattrape une pause manquée : le salon est en pause, ce poste joue encore.
             let playback = &snapshot.playback;
@@ -992,7 +1060,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                 emit_system_chat(
                     app,
                     ChatEntryKind::System,
-                    "La file d'attente est pleine.".to_string(),
+                    "La queue est pleine.".to_string(),
                     None,
                 );
                 return;
@@ -1035,6 +1103,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
             tauri::async_runtime::spawn(async move {
                 let _permit = download_permit;
                 let st = app_clone.state::<AppState>();
+                announce_tools_download(&app_clone, &st);
                 match st.media.resolve_and_download(&query).await {
                     Ok(resolved) => {
                         let blob_hash = st.share_file(&resolved.file_path).await;
@@ -1045,6 +1114,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                             duration_ms: resolved.duration_ms,
                             source: resolved.source,
                             quality: resolved.quality,
+                            source_url: resolved.source_url,
                             cover_url: sanitize_cover_url_option(resolved.cover_url),
                             cover_hash: None,
                             cover_ext: None,
@@ -1173,6 +1243,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                 (outcome, room.state().clone())
             };
             emit_room_state(app, &snapshot).await;
+            host_confirm_skip(&state, &outcome).await;
             match outcome {
                 SkipOutcome::OwnerSkip {
                     skipped_track,
@@ -1223,6 +1294,18 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                 }
                 _ => {}
             }
+        }
+
+        GossipMessage::QueueEdit { requester_id, edit } => {
+            let delivered_from_id = delivered_from.to_string();
+            host_change_queue(app, |room| {
+                let rs = room.state();
+                // L'hôte modifie sa file sans passer par le réseau : personne ne parle en son nom.
+                let allowed = requester_id != rs.local_peer_id
+                    && is_authorized_play_request(&rs.peers, &requester_id, &delivered_from_id);
+                allowed && room.edit_queue(&requester_id, edit)
+            })
+            .await;
         }
 
         GossipMessage::Pause { position_ms, .. } => {

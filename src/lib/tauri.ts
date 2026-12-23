@@ -9,9 +9,12 @@ import type {
   FavoriteTrack,
   P2pStatus,
   PublicRoomAnnouncement,
+  QueueEdit,
+  QueueMode,
   RoomSessionSnapshot,
   RoomState,
   SavedChannel,
+  Track,
   UserSettings,
   YtDlpStatus,
 } from "../types/room";
@@ -90,6 +93,14 @@ export async function apiAddLocalFile(path: string): Promise<void> {
   return invoke("add_local_file", { path });
 }
 
+export async function apiReplayTrack(track: Track): Promise<void> {
+  return invoke("replay_track", { track });
+}
+
+export async function apiReplayFavorite(favoriteId: string): Promise<void> {
+  return invoke("replay_favorite", { favoriteId });
+}
+
 function detectImageMime(bytes: Uint8Array): string | null {
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
     return "image/jpeg";
@@ -149,6 +160,18 @@ export async function apiSaveTrack(
   return invoke<string>("save_track", { trackId, artist, title });
 }
 
+export type HistoryFormat = "txt" | "json";
+
+/** Enregistre la liste des morceaux joués dans le dossier choisi et retourne le nom du fichier. */
+export async function apiSaveHistory(
+  date: string,
+  room: string,
+  format: HistoryFormat,
+  text: string,
+): Promise<string> {
+  return invoke<string>("save_history", { date, room, format, text });
+}
+
 export async function apiTogglePlayPause(): Promise<void> {
   return invoke("toggle_play_pause");
 }
@@ -163,6 +186,16 @@ export async function apiResumePlayback(): Promise<void> {
 
 export async function apiRequestSkip(): Promise<void> {
   return invoke("request_skip");
+}
+
+/** Sans effet si l'utilisateur n'est pas l'hôte. */
+export async function apiSetQueueMode(mode: QueueMode): Promise<void> {
+  return invoke("set_queue_mode", { mode });
+}
+
+/** Un invité envoie sa demande à l'hôte : la file change quand celui-ci l'a acceptée. */
+export async function apiEditQueue(edit: QueueEdit): Promise<void> {
+  return invoke("edit_queue", { edit });
 }
 
 export async function apiSeekTrack(positionMs: number): Promise<void> {

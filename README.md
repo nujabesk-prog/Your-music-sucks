@@ -1,14 +1,74 @@
 # Your music sucks
 
-[English version](README.en.md)
+**Français** · [English](README.en.md)
 
-Écoutez de la musique à plusieurs, en même temps et sans perte de qualité. Partagez vos fichiers ou un lien YouTube, SoundCloud... et votez pour passer les morceaux des autres. Pas de serveur à héberger.
+Écoutez de la musique à plusieurs, en même temps. Partagez vos fichiers, sans perte de qualité, ou un lien YouTube, SoundCloud... et votez pour passer les morceaux des autres. Pas de serveur à héberger : par défaut, le chat et les morceaux partagés passent, chiffrés, par les relais publics d'[Iroh](https://www.iroh.computer).
 
-Application de bureau pour Linux, Windows et macOS. Version actuelle : 0.2.0, à compiler soi-même.
+Application de bureau pour Linux, Windows et macOS. Version actuelle : 0.2.0.
 
 > Tous les membres d'un salon doivent utiliser la même version. La 0.1.0 ne peut pas rejoindre un salon ouvert avec la 0.2.0.
 
 ## Installer
+
+Téléchargez le fichier de votre système et ouvrez-le. Rien d'autre à installer.
+
+| Système | Fichier |
+| :--- | :--- |
+| Windows 10 et 11 | [`.exe`](https://github.com/nujabesk-prog/Your-music-sucks/releases/latest/download/Your-music-sucks-windows.exe) |
+| macOS, puce Apple (M1 et suivantes) | [`.dmg`](https://github.com/nujabesk-prog/Your-music-sucks/releases/latest/download/Your-music-sucks-macos.dmg) |
+| Fedora | [`.rpm`](https://github.com/nujabesk-prog/Your-music-sucks/releases/latest/download/Your-music-sucks-linux.rpm) |
+| Debian, Ubuntu, Mint | [`.deb`](https://github.com/nujabesk-prog/Your-music-sucks/releases/latest/download/Your-music-sucks-linux.deb) |
+| Arch et autres Linux | [`.AppImage`](https://github.com/nujabesk-prog/Your-music-sucks/releases/latest/download/Your-music-sucks-linux.AppImage) |
+
+### Si votre ordinateur affiche une alerte
+
+L'app n'a pas de signature payante : Windows et macOS préviennent donc qu'ils n'en connaissent pas l'auteur. Ne passez outre que si vous l'avez téléchargée ici.
+
+- **Windows**, « Windows a protégé votre ordinateur » : cliquez sur **Informations complémentaires**, puis sur **Exécuter quand même**.
+- **macOS**, l'app refuse de s'ouvrir : fermez l'alerte sans mettre l'app à la corbeille. Dans l'heure qui suit, ouvrez **Réglages Système**, puis **Confidentialité et sécurité**, et cliquez sur **Ouvrir quand même** en bas de la page. C'est à faire une seule fois.
+- **AppImage**, rien ne se lance : autorisez son exécution, dans les propriétés du fichier ou avec cette commande.
+
+```bash
+chmod +x Your-music-sucks-linux.AppImage
+```
+
+### YouTube, SoundCloud et Spotify
+
+Au premier lien, l'app de l'hôte télécharge [yt-dlp](https://github.com/yt-dlp/yt-dlp) (environ 40 Mo) et le garde ensuite à jour. Si yt-dlp est déjà installé sur votre ordinateur, elle peut utiliser celui-là. Les fichiers locaux n'en ont pas besoin.
+
+### Mettre à jour
+
+Téléchargez le nouveau fichier et installez-le par-dessus l'ancien.
+
+## Utiliser
+
+L'interface existe en français et en anglais. Elle suit la langue de votre système ; pour en changer, ouvrez les **Réglages**, puis **Langue / Language**.
+
+1. **Créer un salon** : choisissez un pseudo et un nom de salon, laissez **Privé**, puis cliquez sur **Ouvrir en Privé**.
+2. **Inviter** : cliquez sur **Copier le ticket** et envoyez-le à vos amis.
+3. **Rejoindre** : collez le ticket dans **Rejoindre avec un ticket**, puis cliquez sur **Rejoindre**.
+4. **Ajouter de la musique** : glissez un fichier dans la fenêtre (FLAC, WAV, AIFF, ALAC, MP3, OGG, AAC) ou tapez `!play` dans le chat.
+
+Dans l'onglet **Queue**, l'hôte choisit l'ordre de passage : **Chacun son tour** (un morceau par personne, par défaut) ou **Libre** (ordre d'ajout, que l'hôte peut changer). Chacun peut retirer ses morceaux, et l'hôte tous.
+
+Les morceaux reçus sont effacés à la sortie du salon, sauf si vous choisissez de les garder.
+
+Sur un ordinateur modeste, activez **Mode sobre** dans les **Réglages** : il retire les animations et les effets décoratifs, sans toucher au son.
+
+Le réglage **Thème** change l'apparence : **Moderne**, ou **Rétro**, inspiré du terminal Konsole, sans effet graphique.
+
+| Commande | Effet |
+| :--- | :--- |
+| `!play <lien ou recherche>` | Ajoute un morceau à la queue |
+| `!skip` | Passe votre morceau, ou vote pour passer celui d'un autre |
+| `!pause` / `!resume` | Met en pause ou reprend pour tout le salon |
+| `!queue` | Affiche la queue |
+| `!np` | Affiche le morceau en cours et son format |
+| `!help` | Affiche l'aide |
+
+## Compiler soi-même
+
+Inutile pour écouter de la musique : ces étapes servent à modifier l'app.
 
 ### 1. Installer les outils
 
@@ -17,7 +77,7 @@ Il faut Git, Node.js 20 ou plus et Rust 1.95 ou plus.
 **Arch Linux**
 
 ```bash
-sudo pacman -S --needed base-devel git webkit2gtk-4.1 gtk3 alsa-lib nodejs npm yt-dlp deno
+sudo pacman -S --needed base-devel git webkit2gtk-4.1 gtk3 alsa-lib nodejs npm
 ```
 
 **Debian / Ubuntu**
@@ -77,44 +137,6 @@ Windows :
 ```powershell
 .\src-tauri\target\release\your-music-sucks.exe
 ```
-
-### YouTube, SoundCloud et Spotify (facultatif)
-
-`!play` a besoin de [yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Installation), et de [Deno](https://docs.deno.com/runtime/getting_started/installation/) pour bien fonctionner avec YouTube. Les fichiers locaux marchent sans.
-
-## Mettre à jour
-
-Dans le dossier du projet :
-
-```bash
-git pull
-```
-
-Puis reprenez à l'étape 3.
-
-## Utiliser
-
-L'interface existe en français et en anglais. Elle suit la langue de votre système ; pour en changer, ouvrez les **Réglages**, puis **Langue / Language**.
-
-1. **Créer un salon** : choisissez un pseudo et un nom de salon, laissez **Privé**, puis cliquez sur **Ouvrir en Privé**.
-2. **Inviter** : cliquez sur **Copier le ticket** et envoyez-le à vos amis.
-3. **Rejoindre** : collez le ticket dans **Rejoindre avec un ticket**, puis cliquez sur **Rejoindre**.
-4. **Ajouter de la musique** : glissez un fichier dans la fenêtre (FLAC, WAV, AIFF, ALAC, MP3, OGG, AAC) ou tapez `!play` dans le chat.
-
-Les morceaux reçus sont effacés à la sortie du salon, sauf si vous choisissez de les garder.
-
-Sur un ordinateur modeste, activez **Mode sobre** dans les **Réglages** : il retire les animations et les effets décoratifs, sans toucher au son.
-
-Le réglage **Thème** change l'apparence : **Moderne**, ou **Rétro**, inspiré du terminal Konsole, sans effet graphique.
-
-| Commande | Effet |
-| :--- | :--- |
-| `!play <lien ou recherche>` | Ajoute un morceau à la file |
-| `!skip` | Passe votre morceau, ou vote pour passer celui d'un autre |
-| `!pause` / `!resume` | Met en pause ou reprend pour tout le salon |
-| `!queue` | Affiche la file d'attente |
-| `!np` | Affiche le morceau en cours et son format |
-| `!help` | Affiche l'aide |
 
 ## Développer
 

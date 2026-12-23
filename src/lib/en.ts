@@ -65,8 +65,9 @@ export const interfaceEn = {
   "Veuillez renseigner votre pseudo.": "Please enter your nickname.",
   "Salon « {room} » ouvert": "Room “{room}” is open",
   "Salon retiré du carnet": "Room removed from your list",
-  "yt-dlp non détecté dans le PATH : le partage de fichiers locaux FLAC/WAV/MP3 reste pleinement disponible.":
-    "yt-dlp was not found in the PATH: you can still share local FLAC/WAV/MP3 files.",
+  "Au premier lien YouTube, SoundCloud ou Spotify, l'app téléchargera yt-dlp (environ 40 Mo), une seule fois.":
+    "The first YouTube, SoundCloud or Spotify link makes the app download yt-dlp (about 40 MB), once.",
+  "Fermer ce message": "Close this message",
   "Votre pseudo": "Your nickname",
   "Ex: nomaiden": "E.g. nomaiden",
   "Créer un salon": "Create a room",
@@ -78,6 +79,7 @@ export const interfaceEn = {
   "Ouvrir en Public": "Open as public",
   "Ouvrir en Privé": "Open as private",
   "Rejoindre avec un ticket": "Join with a ticket",
+  "Collez le ticket reçu": "Paste the ticket you received",
   "Mot de passe du salon (si privé protégé)": "Room password (if it has one)",
   "Connexion...": "Connecting...",
   "Mot de passe du salon": "Room password",
@@ -138,8 +140,9 @@ export const interfaceEn = {
 
   // Panneau de droite
   Chat: "Chat",
-  File: "Queue",
+  Queue: "Queue",
   Historique: "History",
+  "Fermer le panneau": "Close panel",
   "Tapez un message ou une commande.": "Type a message or a command.",
   "Message ou !play, !skip, !help...": "Message or !play, !skip, !help...",
   Envoyer: "Send",
@@ -149,14 +152,39 @@ export const interfaceEn = {
   "Masquer les membres": "Hide members",
   "(vous)": "(you)",
   hôte: "host",
-  "La file d'attente est vide.": "The queue is empty.",
+  "La queue est vide.": "The queue is empty.",
+  "Ordre de passage": "Playing order",
+  "Chacun son tour": "Take turns",
+  "Un morceau par personne, dans l'ordre d'arrivée dans le salon.":
+    "One track per person, in the order they joined the room.",
+  Libre: "Free",
+  "Les morceaux passent dans l'ordre d'ajout. L'hôte peut tous les déplacer.":
+    "Tracks play in the order they were added. The host can move any of them.",
+  "Mode choisi par l'hôte : {mode}": "Mode chosen by the host: {mode}",
+  "Faire passer plus tôt": "Play earlier",
+  "Faire passer {title} plus tôt": "Play {title} earlier",
+  "Faire passer plus tard": "Play later",
+  "Faire passer {title} plus tard": "Play {title} later",
+  "Retirer de la queue": "Remove from the queue",
+  "Retirer {title} de la queue": "Remove {title} from the queue",
   "Glissez un fichier audio ou utilisez !play":
     "Drop an audio file or use !play",
   "Session ({count})": "Session ({count})",
   "Favoris ({count})": "Favorites ({count})",
   "Aucun morceau joué dans cette session.": "No tracks played in this session.",
+  "Copier la liste": "Copy list",
+  "Copier les morceaux joués, avec leurs liens":
+    "Copy the tracks played, with their links",
+  "Enregistrer la liste en .txt, lisible par yt-dlp":
+    "Save the list as .txt, readable by yt-dlp",
+  "Enregistrer la liste en .json": "Save the list as .json",
+  "ajouté par {name}": "added by {name}",
+  "Liste copiée ({count})": "List copied ({count})",
   "Copier le titre": "Copy title",
   Copier: "Copy",
+  "Remettre dans la queue": "Add to the queue again",
+  "Remettre {title} dans la queue": "Add {title} to the queue again",
+  "Nouveau message": "New message",
   "Retirer des favoris": "Remove from favorites",
   "Sauvegarder en favoris": "Add to favorites",
   "Aucun favori enregistré.": "No favorites yet.",
@@ -183,7 +211,7 @@ export const interfaceEn = {
     "!skip — Skips your own track or starts a majority vote",
   "!pause / !resume — Met en pause ou reprend pour tout le salon":
     "!pause / !resume — Pauses or resumes for the whole room",
-  "!queue — Affiche la file d'attente (local)":
+  "!queue — Affiche la queue (local)":
     "!queue — Shows the queue (only to you)",
   "!np — Affiche le morceau en cours et son format réel (local)":
     "!np — Shows the current track and its actual format (only to you)",
@@ -192,8 +220,8 @@ export const interfaceEn = {
   "Glisser-déposer — Partage un fichier audio dans le salon":
     "Drag and drop — Shares an audio file in the room",
   "▶ En cours : {track}": "▶ Now playing: {track}",
-  "Aucun morceau en attente dans la file.": "No tracks waiting in the queue.",
-  "File d'attente ({count} à venir)": "Queue ({count} up next)",
+  "Aucun morceau en attente dans la queue.": "No tracks waiting in the queue.",
+  "Queue ({count} à venir)": "Queue ({count} up next)",
   "Aucun morceau en cours de lecture.": "Nothing is playing.",
   "Format : {format} · Source : {source} · Ajouté par {name}":
     "Format: {format} · Source: {source} · Added by {name}",
@@ -259,7 +287,7 @@ export const backendEn: Record<string, string> = {
   "Indiquez une URL ou un titre à rechercher.":
     "Enter a URL or a title to search for.",
   "Lien ou recherche non pris en charge.": "Unsupported link or search.",
-  "La file d'attente est pleine.": "The queue is full.",
+  "La queue est pleine.": "The queue is full.",
   "Patiente un instant avant d'ajouter un autre titre.":
     "Wait a moment before adding another track.",
   "Demande envoyée à l'hôte : {query}…": "Request sent to the host: {query}…",
@@ -271,6 +299,8 @@ export const backendEn: Record<string, string> = {
     "Couldn't read this track's details.",
   "L'outil de téléchargement audio est indisponible.":
     "The audio download tool is unavailable.",
+  "Premier lien : téléchargement de yt-dlp (environ 40 Mo), une seule fois…":
+    "First link: downloading yt-dlp (about 40 MB), only once…",
   "Impossible de télécharger ce titre.": "Couldn't download this track.",
   "Fichier audio téléchargé invalide.": "The downloaded audio file is invalid.",
   "Format audio non pris en charge.": "Unsupported audio format.",
@@ -285,6 +315,12 @@ export const backendEn: Record<string, string> = {
   "Impossible de récupérer le fichier audio.": "Couldn't get the audio file.",
   "Ce morceau n'est plus disponible : il a été effacé pour libérer de la place.":
     "This track is no longer available: it was deleted to free up space.",
+  "Ce morceau n'est plus dans vos favoris.":
+    "This track is no longer in your favorites.",
+  "Ce fichier a été déplacé ou supprimé de votre ordinateur.":
+    "This file was moved or deleted from your computer.",
+  "Ce favori n'a ni lien ni fichier sur votre ordinateur : ajoutez le morceau vous-même.":
+    "This favorite has no link and no file on your computer: add the track yourself.",
   "Ce morceau vient déjà de votre ordinateur.":
     "This track already comes from your computer.",
   "Choisissez d'abord un dossier d'enregistrement dans les réglages.":
@@ -292,6 +328,7 @@ export const backendEn: Record<string, string> = {
   "Dossier d'enregistrement introuvable. Choisissez-en un autre dans les réglages.":
     "Save folder not found. Choose another one in the settings.",
   "Impossible d'enregistrer ce morceau.": "Couldn't save this track.",
+  "Impossible d'enregistrer la liste.": "Couldn't save the list.",
   "Ajouté : {title} — {artist}": "Added: {title} — {artist}",
   "Fichier local": "Local file",
   "Spotify (résolu via yt-dlp)": "Spotify (resolved via yt-dlp)",

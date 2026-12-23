@@ -7,13 +7,13 @@ import { RightPanel } from "./components/RightPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { TopBar } from "./components/TopBar";
 import { VinylStage } from "./components/VinylStage";
+import { useNarrowWindow } from "./lib/useNarrowWindow";
 import { currentLanguage, errorText, t } from "./lib/i18n";
 import {
   apiAddLocalFile,
   apiGetFavorites,
   apiGetSavedChannels,
   apiGetUserSettings,
-  apiGetYtDlpStatus,
   apiListAudioDevices,
   apiPausePlayback,
   apiRequestSkip,
@@ -44,7 +44,7 @@ function ToastBanner() {
         : "border-white/[0.12] bg-raised/95 text-zinc-100";
 
   return (
-    <div className="pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2">
+    <div className="pointer-events-none fixed bottom-5 left-1/2 z-50 w-max max-w-[calc(100vw-1rem)] -translate-x-1/2">
       <div
         className={`rounded-lg border px-4 py-2 font-mono text-xs shadow-2xl backdrop-blur-md ${toneClass}`}
       >
@@ -58,6 +58,9 @@ function App() {
   const inRoom = useRoomStore((s) => s.inRoom);
   const isDraggingFile = useRoomStore((s) => s.isDraggingFile);
   const plainMode = useRoomStore((s) => s.settings.plain_mode);
+
+  const panelOpen = useRoomStore((s) => s.panelOpen);
+  const panelShown = !useNarrowWindow() || panelOpen;
 
   const theme = useRoomStore((s) => s.settings.theme);
 
@@ -118,13 +121,9 @@ function App() {
       },
     });
 
-    // Chargement initial : sorties cpal, statut yt-dlp, réglages, carnet de salons & favoris
+    // Chargement initial : sorties cpal, réglages, carnet de salons & favoris
     void apiListAudioDevices()
       .then((devices) => store.setDevices(devices))
-      .catch(() => {});
-
-    void apiGetYtDlpStatus()
-      .then((status) => store.setYtDlpStatus(status))
       .catch(() => {});
 
     void apiGetUserSettings()
@@ -154,8 +153,13 @@ function App() {
           <TopBar />
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <ChannelsRail />
-            <VinylStage />
-            <RightPanel />
+            {/* Sous 760 px de large, le panneau ouvert prend la place de la platine. */}
+            <div
+              className={`stage-frame flex min-w-0 flex-1 ${panelShown ? "max-[760px]:hidden" : ""}`}
+            >
+              <VinylStage />
+            </div>
+            <RightPanel shown={panelShown} />
           </div>
         </div>
       ) : (

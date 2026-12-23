@@ -1,14 +1,74 @@
 # Your music sucks
 
-[Version française](README.md)
+[Français](README.md) · **English**
 
-Listen to music with friends, in sync and with no loss of quality. Share your own files or a YouTube link, and vote to skip other people's tracks. No server to host.
+Listen to music with friends, in sync. Share your own files, with no loss of quality, or a YouTube or SoundCloud link, and vote to skip other people's tracks. No server to host: by default, chat and shared tracks go, encrypted, through [Iroh](https://www.iroh.computer)'s public relays.
 
-Desktop app for Linux, Windows and macOS. Current version: 0.2.0, which you build yourself.
+Desktop app for Linux, Windows and macOS. Current version: 0.2.0.
 
 > Everyone in a room must use the same version. 0.1.0 cannot join a room opened with 0.2.0.
 
 ## Install
+
+Download the file for your system and open it. Nothing else to install.
+
+| System | File |
+| :--- | :--- |
+| Windows 10 and 11 | [`.exe`](https://github.com/nujabesk-prog/Your-music-sucks/releases/latest/download/Your-music-sucks-windows.exe) |
+| macOS, Apple silicon (M1 and later) | [`.dmg`](https://github.com/nujabesk-prog/Your-music-sucks/releases/latest/download/Your-music-sucks-macos.dmg) |
+| Fedora | [`.rpm`](https://github.com/nujabesk-prog/Your-music-sucks/releases/latest/download/Your-music-sucks-linux.rpm) |
+| Debian, Ubuntu, Mint | [`.deb`](https://github.com/nujabesk-prog/Your-music-sucks/releases/latest/download/Your-music-sucks-linux.deb) |
+| Arch and other Linux | [`.AppImage`](https://github.com/nujabesk-prog/Your-music-sucks/releases/latest/download/Your-music-sucks-linux.AppImage) |
+
+### If your computer shows a warning
+
+The app has no paid signature, so Windows and macOS warn that they don't know its author. Only go ahead if you downloaded it from here.
+
+- **Windows**, “Windows protected your PC”: click **More info**, then **Run anyway**.
+- **macOS**, the app won't open: close the warning without moving the app to the Trash. Within an hour, open **System Settings**, then **Privacy & Security**, and click **Open Anyway** at the bottom of the page. You only do this once.
+- **AppImage**, nothing starts: allow it to run, in the file's properties or with this command.
+
+```bash
+chmod +x Your-music-sucks-linux.AppImage
+```
+
+### YouTube, SoundCloud and Spotify
+
+On the first link, the host's app downloads [yt-dlp](https://github.com/yt-dlp/yt-dlp) (about 40 MB), then keeps it up to date. If yt-dlp is already installed on your computer, the app can use that one. Local files don't need it.
+
+### Update
+
+Download the new file and install it over the old one.
+
+## Use
+
+The interface comes in English and French. It follows your system language; to change it, open **Settings**, then **Langue / Language**.
+
+1. **Create a room**: pick a nickname and a room name, leave **Private** selected, then click **Open as private**.
+2. **Invite**: click **Copy ticket** and send it to your friends.
+3. **Join**: paste the ticket under **Join with a ticket**, then click **Join**.
+4. **Add music**: drop a file into the window (FLAC, WAV, AIFF, ALAC, MP3, OGG, AAC) or type `!play` in the chat.
+
+In the **Queue** tab, the host picks the playing order: **Take turns** (one track per person, the default) or **Free** (order of addition, which the host can change). You can remove your own tracks, and the host can remove any.
+
+Received tracks are deleted when you leave the room, unless you choose to keep them.
+
+On a modest computer, turn on **Plain mode** in **Settings**: it removes animations and decorative effects without touching the sound.
+
+The **Theme** setting changes the look: **Modern**, or **Retro**, inspired by the Konsole terminal, with no graphic effects.
+
+| Command | Effect |
+| :--- | :--- |
+| `!play <link or search>` | Adds a track to the queue |
+| `!skip` | Skips your own track, or votes to skip someone else's |
+| `!pause` / `!resume` | Pauses or resumes for the whole room |
+| `!queue` | Shows the queue |
+| `!np` | Shows the current track and its format |
+| `!help` | Shows the help |
+
+## Build it yourself
+
+Not needed to listen to music: these steps are for changing the app.
 
 ### 1. Install the tools
 
@@ -17,7 +77,7 @@ You need Git, Node.js 20 or later and Rust 1.95 or later.
 **Arch Linux**
 
 ```bash
-sudo pacman -S --needed base-devel git webkit2gtk-4.1 gtk3 alsa-lib nodejs npm yt-dlp deno
+sudo pacman -S --needed base-devel git webkit2gtk-4.1 gtk3 alsa-lib nodejs npm
 ```
 
 **Debian / Ubuntu**
@@ -77,44 +137,6 @@ Windows:
 ```powershell
 .\src-tauri\target\release\your-music-sucks.exe
 ```
-
-### YouTube, SoundCloud and Spotify (optional)
-
-`!play` needs [yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Installation), and [Deno](https://docs.deno.com/runtime/getting_started/installation/) to work well with YouTube. Local files work without them.
-
-## Update
-
-In the project folder:
-
-```bash
-git pull
-```
-
-Then start again from step 3.
-
-## Use
-
-The interface comes in English and French. It follows your system language; to change it, open **Settings**, then **Langue / Language**.
-
-1. **Create a room**: pick a nickname and a room name, leave **Private** selected, then click **Open as private**.
-2. **Invite**: click **Copy ticket** and send it to your friends.
-3. **Join**: paste the ticket under **Join with a ticket**, then click **Join**.
-4. **Add music**: drop a file into the window (FLAC, WAV, AIFF, ALAC, MP3, OGG, AAC) or type `!play` in the chat.
-
-Received tracks are deleted when you leave the room, unless you choose to keep them.
-
-On a modest computer, turn on **Plain mode** in **Settings**: it removes animations and decorative effects without touching the sound.
-
-The **Theme** setting changes the look: **Modern**, or **Retro**, inspired by the Konsole terminal, with no graphic effects.
-
-| Command | Effect |
-| :--- | :--- |
-| `!play <link or search>` | Adds a track to the queue |
-| `!skip` | Skips your own track, or votes to skip someone else's |
-| `!pause` / `!resume` | Pauses or resumes for the whole room |
-| `!queue` | Shows the queue |
-| `!np` | Shows the current track and its format |
-| `!help` | Shows the help |
 
 ## Develop
 

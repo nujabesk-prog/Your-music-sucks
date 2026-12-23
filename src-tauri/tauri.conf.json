@@ -16,8 +16,8 @@
         "title": "Your music sucks",
         "width": 1280,
         "height": 800,
-        "minWidth": 960,
-        "minHeight": 640,
+        "minWidth": 320,
+        "minHeight": 180,
         "resizable": true,
         "dragDropEnabled": true
       }
@@ -41,6 +41,13 @@
         "installMode": "currentUser",
         "languages": ["French", "English"]
       }
+    },
+    "linux": {
+      "deb": { "depends": ["libasound2 | libasound2t64"] },
+      "rpm": { "depends": ["alsa-lib"] }
+    },
+    "macOS": {
+      "signingIdentity": "-"
     }
   }
 }

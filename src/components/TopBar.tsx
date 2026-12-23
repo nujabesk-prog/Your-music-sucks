@@ -13,9 +13,11 @@ import {
 import { useState } from "react";
 import { errorText, t, tBackend } from "../lib/i18n";
 import { apiLeaveRoom, apiSelectAudioDevice } from "../lib/tauri";
+import { useIsRetro } from "../lib/theme";
 import { useRoomStore } from "../store/useRoomStore";
 
 export function TopBar() {
+  const retro = useIsRetro();
   const room = useRoomStore((s) => s.room);
   const ticket = useRoomStore((s) => s.ticket);
   const p2pStatus = useRoomStore((s) => s.p2pStatus);
@@ -82,17 +84,17 @@ export function TopBar() {
   return (
     <header
       data-tauri-drag-region
-      className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.08] bg-panel/90 px-4 backdrop-blur-md"
+      className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-panel/90 px-4 max-[800px]:h-10 max-[800px]:px-2.5 [@media(height<240px)]:hidden"
     >
       {/* Gauche : identité du salon + visibilité + bouton ticket */}
       <div className="flex min-w-0 items-center gap-2.5">
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <Disc3 className="h-4 w-4 shrink-0 text-indigo-400" />
           <span className="truncate text-sm font-medium text-white">
             {room.room_name}
           </span>
           <span
-            className="hidden items-center gap-1 rounded border border-white/[0.08] bg-ground px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 sm:inline-flex"
+            className="hidden items-center gap-1 rounded border border-white/[0.08] bg-ground px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 min-[800px]:inline-flex"
             title={room.is_public ? t("Salon public") : t("Salon privé")}
           >
             {room.is_public ? (
@@ -107,27 +109,34 @@ export function TopBar() {
         <button
           type="button"
           onClick={handleCopyTicket}
-          className="flex cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 font-mono text-[11px] text-zinc-300 transition hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white"
+          title={t("Copier le ticket")}
+          aria-label={t("Copier le ticket")}
+          className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 font-mono text-[11px] text-zinc-300 transition hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white"
         >
           {copied ? (
             <Check decor className="h-3.5 w-3.5 text-emerald-400" />
           ) : (
             <Copy decor className="h-3.5 w-3.5 text-zinc-400" />
           )}
-          <span>{copied ? t("Copié") : t("Copier le ticket")}</span>
+          {/* Le thème rétro n'a pas d'icône ici : une abréviation remplace le libellé. */}
+          {retro && <span className="min-[800px]:hidden">{copied ? "ok" : "cp"}</span>}
+          <span className="max-[800px]:hidden">
+            {copied ? t("Copié") : t("Copier le ticket")}
+          </span>
         </button>
       </div>
 
       {/* Droite : sélecteur audio + statut + icône confidentialité + réglages + quitter */}
-      <div className="flex items-center gap-2">
-        <div className="flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-ground px-2 py-1">
+      <div className="flex shrink-0 items-center gap-2 max-[800px]:gap-1.5">
+        {/* Étroit : il ne reste que l'icône, et la liste, invisible, la recouvre. */}
+        <div className="relative flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-ground px-2 py-1 focus-within:border-white/[0.3] max-[800px]:h-7">
           <Speaker className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-          <div className="relative flex items-center">
+          <div className="relative flex items-center max-[800px]:absolute max-[800px]:inset-0 max-[800px]:opacity-0">
             <select
               aria-label={t("Périphérique de sortie audio")}
               value={selectedDeviceId}
               onChange={(e) => void handleDeviceChange(e.target.value)}
-              className="max-w-40 cursor-pointer appearance-none truncate bg-transparent pr-5 font-mono text-[11px] text-zinc-200 outline-none"
+              className="max-w-40 max-[800px]:h-full max-[800px]:w-full cursor-pointer appearance-none truncate bg-transparent pr-5 font-mono text-[11px] text-zinc-200 outline-none"
             >
               {devices.length === 0 ? (
                 <option value="default" className="bg-panel">
@@ -146,11 +155,11 @@ export function TopBar() {
         </div>
 
         <div
-          className="flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-ground px-2.5 py-1"
+          className="flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-ground px-2.5 py-1 max-[800px]:h-7"
           title={statusLabel}
         >
           <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
-          <span className="font-mono text-[11px] text-zinc-200">
+          <span className="font-mono text-[11px] text-zinc-200 max-[800px]:sr-only">
             {statusLabel}
           </span>
         </div>
@@ -161,7 +170,7 @@ export function TopBar() {
             onClick={() => setSettingsOpen(true)}
             title={t("Connexion protégée")}
             aria-label={t("Connexion protégée")}
-            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/[0.08] text-emerald-400 transition hover:border-white/[0.16] hover:text-emerald-300"
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/[0.08] text-emerald-400 max-[440px]:hidden transition hover:border-white/[0.16] hover:text-emerald-300"
           >
             <Shield className="h-3.5 w-3.5" />
           </button>

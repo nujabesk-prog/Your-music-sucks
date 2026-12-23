@@ -22,13 +22,13 @@ use crate::p2p_guards::{
     sanitize_cover_url_option, PlayRequestRateLimiter, MAX_CONCURRENT_YTDLP_DOWNLOADS,
 };
 use crate::p2p_runtime::{
-    broadcast_gossip, host_now_ms, prefetch_next_queued_track, prepare_track_for_playback,
+    self, broadcast_gossip, host_confirm_skip, host_now_ms, prefetch_next_queued_track, prepare_track_for_playback,
     schedule_local_play, spawn_gossip_loop, spawn_guest_clock_sync_loop, spawn_host_heartbeat_loop,
     spawn_host_track_end_loop, spawn_online_cover_lookup, sync_local_playback,
 };
 use crate::p2p_sync::{displayed_position_ms, PublicRoomAnnouncement, RoomTicket};
 use crate::room::{
-    hash_room_password, GossipMessage, PeerInfo, PlaybackStatus, RoomManager, RoomState,
+    hash_room_password, GossipMessage, PeerInfo, PlaybackStatus, QueueEdit, QueueMode, RoomManager, RoomState,
     SkipOutcome, Track, TrackSource,
 };
 use crate::storage::{
@@ -36,7 +36,7 @@ use crate::storage::{
     UserSettings, COVER_CACHE_MAX_BYTES,
 };
 use crate::track_budget::{take_tracks_over_budget, StoredTrack, ROOM_TRACKS_MAX_BYTES};
-use crate::track_export::save_track_file;
+use crate::track_export::{save_track_file, save_track_list, ListFormat};
 use crate::ytdlp::{classify_query, MediaResolver, YtDlpStatus};
 
 pub const EVENT_ROOM_STATE: &str = "room:state-updated";
@@ -245,6 +245,28 @@ impl AppState {
         path.is_some_and(|path| self.is_app_copy(&path))
     }
 
+    /// Fichier personnel de l'utilisateur derrière un morceau du salon, s'il en vient.
+    async fn own_file(&self, track_id: Uuid) -> Option<PathBuf> {
+        let path = self.track_files.lock().await.get(&track_id).cloned()?;
+        (!self.is_app_copy(&path)).then_some(path)
+    }
+
+    /// Dossier d'enregistrement choisi par l'utilisateur, s'il existe encore.
+    fn save_folder(&self) -> Result<PathBuf, String> {
+        let folder = self
+            .storage
+            .load_settings()
+            .save_folder
+            .ok_or("Choisissez d'abord un dossier d'enregistrement dans les réglages.")?;
+        if !folder.is_dir() {
+            return Err(
+                "Dossier d'enregistrement introuvable. Choisissez-en un autre dans les réglages."
+                    .to_string(),
+            );
+        }
+        Ok(folder)
+    }
+
     /// Copie un morceau du salon dans le dossier d'enregistrement de l'utilisateur.
     pub async fn save_track(
         &self,
@@ -259,17 +281,7 @@ impl AppState {
         if !self.is_app_copy(&source) {
             return Err("Ce morceau vient déjà de votre ordinateur.".to_string());
         }
-        let folder = self
-            .storage
-            .load_settings()
-            .save_folder
-            .ok_or("Choisissez d'abord un dossier d'enregistrement dans les réglages.")?;
-        if !folder.is_dir() {
-            return Err(
-                "Dossier d'enregistrement introuvable. Choisissez-en un autre dans les réglages."
-                    .to_string(),
-            );
-        }
+        let folder = self.save_folder()?;
         let _guard = self.save_lock.lock().await;
         tokio::task::spawn_blocking(move || save_track_file(&source, &folder, &artist, &title))
             .await
@@ -341,6 +353,18 @@ pub async fn emit_room_state(app: &AppHandle, room: &RoomState) -> RoomState {
     shown.playback.position_ms = displayed_position_ms(&room.playback, host_now);
     let _ = app.emit(EVENT_ROOM_STATE, &shown);
     shown
+}
+
+/// Prévient que le premier lien sera plus long, le temps de télécharger `yt-dlp`.
+pub fn announce_tools_download(app: &AppHandle, state: &AppState) {
+    if !state.media.tools().is_ready() {
+        emit_system_chat(
+            app,
+            ChatEntryKind::System,
+            "Premier lien : téléchargement de yt-dlp (environ 40 Mo), une seule fois…".to_string(),
+            None,
+        );
+    }
 }
 
 pub fn emit_system_chat(
@@ -907,7 +931,7 @@ pub async fn request_play(
     }
 
     if state.room.lock().await.is_queue_full() {
-        return Err("La file d'attente est pleine.".to_string());
+        return Err("La queue est pleine.".to_string());
     }
 
     let _download_permit = Arc::clone(&state.ytdlp_semaphore)
@@ -921,6 +945,7 @@ pub async fn request_play(
         None,
     );
 
+    announce_tools_download(&app, &state);
     let resolved = state
         .media
         .resolve_and_download(&trimmed)
@@ -936,6 +961,7 @@ pub async fn request_play(
         duration_ms: resolved.duration_ms,
         source: resolved.source,
         quality: resolved.quality,
+        source_url: resolved.source_url,
         cover_url: sanitize_cover_url_option(resolved.cover_url),
         cover_hash: None,
         cover_ext: None,
@@ -963,7 +989,7 @@ pub async fn add_local_file(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     if state.room.lock().await.is_queue_full() {
-        return Err("La file d'attente est pleine.".to_string());
+        return Err("La queue est pleine.".to_string());
     }
 
     let file_path = PathBuf::from(path.trim());
@@ -1036,6 +1062,7 @@ pub async fn add_local_file(
         duration_ms: probed.duration_ms,
         source: TrackSource::LocalFile,
         quality: probed.quality,
+        source_url: None,
         cover_url: None,
         cover_hash,
         cover_ext,
@@ -1060,6 +1087,73 @@ pub async fn add_local_file(
     }
 
     Ok(())
+}
+
+/// Remet dans la file un morceau déjà joué dans ce salon, au nom de l'utilisateur.
+///
+/// Reprend le fichier encore présent sur cet ordinateur, même s'il vient d'un autre membre ;
+/// sinon le lien d'origine.
+#[tauri::command]
+pub async fn replay_track(
+    track: Track,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let file_path = state.track_files.lock().await.get(&track.id).cloned();
+    let Some(file_path) = file_path.filter(|path| path.is_file()) else {
+        let url = track.source_url.ok_or(
+            "Ce morceau n'est plus disponible : il a été effacé pour libérer de la place.",
+        )?;
+        return request_play(url, app, state).await;
+    };
+    if state.room.lock().await.is_queue_full() {
+        return Err("La queue est pleine.".to_string());
+    }
+
+    let (added_by, added_by_name, _) = local_peer_identity(&state).await;
+    let mut replayed = Track {
+        id: Uuid::new_v4(),
+        blob_hash: state.share_file(&file_path).await,
+        added_by,
+        added_by_name,
+        ..track
+    };
+    let cover_path = state.track_covers.lock().await.get(&track.id).cloned();
+    if let Some(cover_path) = cover_path.filter(|path| path.is_file()) {
+        if let Some(hash) = state.share_file(&cover_path).await {
+            replayed.cover_hash = Some(hash);
+            replayed.cover_ext = cover_path
+                .extension()
+                .map(|ext| ext.to_string_lossy().into_owned());
+        }
+        state.track_covers.lock().await.insert(replayed.id, cover_path);
+    }
+    enqueue_and_broadcast_track(replayed, file_path, &app, &state).await
+}
+
+/// Remet un favori dans la file, depuis le fichier de l'utilisateur ou le lien d'origine.
+#[tauri::command]
+pub async fn replay_favorite(
+    favorite_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let favorite = state
+        .storage
+        .load_favorites()
+        .into_iter()
+        .find(|fav| fav.id == favorite_id)
+        .ok_or("Ce morceau n'est plus dans vos favoris.")?;
+    if let Some(path) = favorite.file_path {
+        if !path.is_file() {
+            return Err("Ce fichier a été déplacé ou supprimé de votre ordinateur.".to_string());
+        }
+        return add_local_file(path.to_string_lossy().into_owned(), app, state).await;
+    }
+    let url = favorite.source_url.ok_or(
+        "Ce favori n'a ni lien ni fichier sur votre ordinateur : ajoutez le morceau vous-même.",
+    )?;
+    request_play(url, app, state).await
 }
 
 /// Lit une pochette validée depuis le cache confiné pour affichage local côté frontend.
@@ -1096,6 +1190,33 @@ pub async fn save_track(
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     let path = state.save_track(track_id, artist, title).await?;
+    Ok(path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned())
+}
+
+/// Enregistre la liste des morceaux joués et retourne le nom du fichier créé.
+#[tauri::command]
+pub async fn save_history(
+    date: String,
+    room: String,
+    format: ListFormat,
+    text: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let folder = state.save_folder()?;
+    let _guard = state.save_lock.lock().await;
+    let path = tokio::task::spawn_blocking(move || {
+        save_track_list(&folder, &date, &room, format, &text)
+    })
+        .await
+        .unwrap_or_else(|err| Err(anyhow::anyhow!("Écriture interrompue: {err}")))
+        .map_err(|err| {
+            tracing::warn!("Enregistrement de la liste échoué: {err:#}");
+            "Impossible d'enregistrer la liste.".to_string()
+        })?;
     Ok(path
         .file_name()
         .unwrap_or_default()
@@ -1212,6 +1333,7 @@ pub async fn request_skip(app: AppHandle, state: State<'_, AppState>) -> Result<
         },
     )
     .await;
+    host_confirm_skip(&state, &outcome).await;
 
     match outcome {
         SkipOutcome::OwnerSkip {
@@ -1272,6 +1394,18 @@ pub async fn request_skip(app: AppHandle, state: State<'_, AppState>) -> Result<
         SkipOutcome::NoActiveTrack | SkipOutcome::UnknownPeer | SkipOutcome::StaleTrack { .. } => {}
     }
 
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_queue_mode(mode: QueueMode, app: AppHandle) -> Result<(), String> {
+    p2p_runtime::set_queue_mode(&app, mode).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn edit_queue(edit: QueueEdit, app: AppHandle) -> Result<(), String> {
+    p2p_runtime::edit_queue(&app, edit).await;
     Ok(())
 }
 
@@ -1384,9 +1518,13 @@ pub async fn get_favorites(state: State<'_, AppState>) -> Result<Vec<FavoriteTra
 
 #[tauri::command]
 pub async fn toggle_favorite(
-    track: FavoriteTrack,
+    mut track: FavoriteTrack,
     state: State<'_, AppState>,
 ) -> Result<(bool, Vec<FavoriteTrack>), String> {
+    track.file_path = match Uuid::parse_str(&track.id) {
+        Ok(id) => state.own_file(id).await,
+        Err(_) => None,
+    };
     state.storage.toggle_favorite(track).map_err(|e| {
         tracing::error!("Mise à jour des favoris échouée: {e:#}");
         "Impossible de mettre à jour les favoris.".to_string()

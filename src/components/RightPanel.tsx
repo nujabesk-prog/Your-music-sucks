@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import {
+  ChevronDown,
   Copy,
   Download,
   Heart,
@@ -9,14 +10,20 @@ import {
   ListMusic,
   MessageSquare,
   Music2,
+  Replay,
   Send,
   SkipForward,
   Terminal,
+  X,
 } from "./icons";
+import { HistoryExport } from "./HistoryExport";
+import { QueueModePicker, QueueTrackActions } from "./QueueControls";
 import { MembersButton, MembersList } from "./RoomMembers";
 import { executeChatInput } from "../lib/commands";
 import { errorText, t, tBackend, tExact } from "../lib/i18n";
+import { isSameTrack, replayFavorite, replayHistoryItem } from "../lib/replay";
 import { saveTrack } from "../lib/saveTrack";
+import { useChatScroll } from "../lib/useChatScroll";
 import { useTrackCover } from "../lib/useTrackCover";
 import { apiToggleFavorite } from "../lib/tauri";
 import { useIsRetro } from "../lib/theme";
@@ -172,6 +179,7 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
             {badge} · {formatDuration(track.duration_ms)}
           </div>
         </div>
+        <QueueTrackActions track={track} index={index} />
       </div>
     );
   }
@@ -203,7 +211,7 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
         </div>
         <div className="mt-1 flex items-center gap-2">
           <span
-            className={`rounded px-1.5 py-0.5 font-mono text-[9px] ${
+            className={`whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[9px] ${
               lossless
                 ? "bg-amber-400/15 text-amber-300"
                 : "bg-white/[0.06] text-zinc-400"
@@ -216,11 +224,39 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
           </span>
         </div>
       </div>
+      <QueueTrackActions track={track} index={index} />
     </div>
   );
 }
 
-export function RightPanel() {
+/** Désactivé pendant la demande, pour qu'un double clic n'ajoute pas deux fois le morceau. */
+function ReplayButton({
+  title,
+  onReplay,
+}: {
+  title: string;
+  onReplay: () => Promise<void>;
+}) {
+  const [pending, setPending] = useState(false);
+  return (
+    <button
+      type="button"
+      disabled={pending}
+      onClick={() => {
+        setPending(true);
+        void onReplay().finally(() => setPending(false));
+      }}
+      title={t("Remettre dans la queue")}
+      aria-label={t("Remettre {title} dans la queue", { title })}
+      className="cursor-pointer rounded-md p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200 disabled:cursor-default disabled:opacity-40"
+    >
+      <Replay className="h-3.5 w-3.5" />
+    </button>
+  );
+}
+
+/** `shown` : faux quand le panneau est replié ; il reste monté pour garder la saisie en cours. */
+export function RightPanel({ shown }: { shown: boolean }) {
   const retro = useIsRetro();
   const ChatLine = retro ? RetroChatItem : ChatItem;
   const activeTab = useRoomStore((s) => s.activeTab);
@@ -231,33 +267,27 @@ export function RightPanel() {
   const favorites = useRoomStore((s) => s.favorites);
   const setFavorites = useRoomStore((s) => s.setFavorites);
   const showToast = useRoomStore((s) => s.showToast);
+  const setPanelOpen = useRoomStore((s) => s.setPanelOpen);
 
   const [input, setInput] = useState("");
   const [membersOpen, setMembersOpen] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<"session" | "favorites">(
     "session",
   );
-  const endRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (activeTab === "chat") {
-      endRef.current?.scrollIntoView({ behavior: retro ? "auto" : "smooth" });
-    }
-  }, [messages.length, activeTab, retro]);
+  const chat = useChatScroll(messages.at(-1)?.id, shown && activeTab === "chat");
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const raw = input.trim();
     if (!raw) return;
     setInput("");
+    chat.scrollToEnd();
     try {
       await executeChatInput(raw);
     } catch (err) {
       showToast(errorText(err), "error");
     }
   };
-
-  const favoriteIds = new Set(favorites.map((f) => f.id));
 
   const handleToggleFav = async (track: FavoriteTrack) => {
     try {
@@ -282,8 +312,10 @@ export function RightPanel() {
   };
 
   return (
-    <aside className="flex w-80 shrink-0 flex-col border-l border-white/[0.08] bg-panel/90 backdrop-blur-md xl:w-96">
-      {/* Onglets Chat / File / Historique */}
+    <aside
+      className={`${shown ? "flex" : "hidden"} w-80 shrink-0 flex-col border-l border-white/[0.08] bg-panel/90 max-[960px]:w-[22rem] max-[760px]:w-full max-[760px]:border-l-0 xl:w-96`}
+    >
+      {/* Onglets Chat / Queue / Historique */}
       <div className="flex h-11 shrink-0 border-b border-white/[0.08] px-1.5">
         <button
           type="button"
@@ -308,7 +340,7 @@ export function RightPanel() {
           }`}
         >
           <ListMusic className="h-3.5 w-3.5" />
-          <span>{t("File")}</span>
+          <span>{t("Queue")}</span>
           <span className="rounded-full bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
             {queue.length}
           </span>
@@ -335,13 +367,27 @@ export function RightPanel() {
             setActiveTab("chat");
           }}
         />
+
+        <button
+          type="button"
+          onClick={() => setPanelOpen(false)}
+          aria-label={t("Fermer le panneau")}
+          title={t("Fermer le panneau")}
+          className="my-auto hidden shrink-0 cursor-pointer rounded-md p-1.5 text-zinc-400 transition hover:bg-white/[0.06] hover:text-zinc-200 max-[960px]:block"
+        >
+          <X className="h-4 w-4" />
+        </button>
       </div>
 
       {/* Contenu */}
       {activeTab === "chat" && (
         <>
           {membersOpen && <MembersList />}
-          <div className="flex-1 space-y-2.5 overflow-y-auto px-3.5 py-3">
+          <div
+            ref={chat.listRef}
+            onScroll={chat.onScroll}
+            className="relative flex-1 space-y-2.5 overflow-y-auto px-3.5 py-3 [overflow-anchor:none]"
+          >
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
                 <Terminal className="mb-2 h-5 w-5 text-zinc-600" />
@@ -353,8 +399,20 @@ export function RightPanel() {
             ) : (
               messages.map((entry) => <ChatLine key={entry.id} entry={entry} />)
             )}
-            <div ref={endRef} />
           </div>
+
+          {chat.hasNew && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={chat.scrollToEnd}
+                className="absolute bottom-2 left-1/2 flex -translate-x-1/2 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-indigo-400/40 bg-raised px-3 py-1.5 text-xs font-medium text-zinc-100 shadow-lg transition hover:border-indigo-400"
+              >
+                <span>{t("Nouveau message")}</span>
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
 
           <form
             onSubmit={(e) => void handleSubmit(e)}
@@ -380,12 +438,13 @@ export function RightPanel() {
         </>
       )}
 
+      {activeTab === "queue" && <QueueModePicker />}
       {activeTab === "queue" && (
         <div className="flex-1 space-y-2 overflow-y-auto px-3.5 py-3">
           {queue.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
               <ListMusic className="mb-2 h-5 w-5 text-zinc-600" />
-              <p>{t("La file d'attente est vide.")}</p>
+              <p>{t("La queue est vide.")}</p>
               <p className="mt-1 font-mono text-[11px] text-zinc-600">
                 {t("Glissez un fichier audio ou utilisez !play")}
               </p>
@@ -425,6 +484,8 @@ export function RightPanel() {
             </button>
           </div>
 
+          {historyFilter === "session" && <HistoryExport />}
+
           <div className="flex-1 space-y-2 overflow-y-auto px-3.5 py-3">
             {historyFilter === "session" ? (
               sessionHistory.length === 0 ? (
@@ -434,13 +495,14 @@ export function RightPanel() {
                 </div>
               ) : (
                 sessionHistory.map((item) => {
-                  const isFav = favoriteIds.has(item.id);
+                  const favorite = favorites.find((f) => isSameTrack(f, item));
+                  const isFav = favorite !== undefined;
                   const favPayload: FavoriteTrack = {
                     id: item.id,
                     title: item.title,
                     artist: item.artist,
                     duration_ms: item.duration_ms,
-                    source_url: null,
+                    source_url: item.track.source_url ?? null,
                     quality_badge: item.quality_badge,
                     added_by_name: item.added_by_name,
                     saved_at: Math.floor(Date.now() / 1000),
@@ -463,6 +525,10 @@ export function RightPanel() {
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
+                        <ReplayButton
+                          title={item.title}
+                          onReplay={() => replayHistoryItem(item)}
+                        />
                         <button
                           type="button"
                           onClick={() => void saveTrack(item)}
@@ -484,7 +550,9 @@ export function RightPanel() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => void handleToggleFav(favPayload)}
+                          onClick={() =>
+                            void handleToggleFav(favorite ?? favPayload)
+                          }
                           title={
                             isFav
                               ? t("Retirer des favoris")
@@ -534,6 +602,10 @@ export function RightPanel() {
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
+                    <ReplayButton
+                      title={fav.title}
+                      onReplay={() => replayFavorite(fav)}
+                    />
                     <button
                       type="button"
                       onClick={() =>

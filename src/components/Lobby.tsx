@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
-  AlertTriangle,
   Bookmark,
   Disc3,
+  Download,
   Globe,
   Lock,
   Plus,
@@ -13,6 +13,7 @@ import {
   Trash2,
   User,
   Users,
+  X,
 } from "./icons";
 import { errorText, t } from "../lib/i18n";
 import { reopenRoom } from "../lib/reopenRoom";
@@ -20,6 +21,7 @@ import {
   apiCreateRoom,
   apiDeleteSavedChannel,
   apiGetSavedChannels,
+  apiGetYtDlpStatus,
   apiJoinRoom,
   apiStartPublicDirectory,
   apiStopPublicDirectory,
@@ -68,6 +70,13 @@ export function Lobby() {
   /** Salon du carnet dont le mot de passe est en cours de saisie. */
   const [passwordFor, setPasswordFor] = useState<string | null>(null);
 
+  // Relu à chaque retour à l'accueil : le premier lien d'un salon a pu installer yt-dlp
+  useEffect(() => {
+    void apiGetYtDlpStatus()
+      .then((status) => useRoomStore.getState().setYtDlpStatus(status))
+      .catch(() => {});
+  }, []);
+
   // Démarre l'écoute de l'annuaire public Iroh tant qu'on est dans le Lobby
   useEffect(() => {
     void apiStartPublicDirectory()
@@ -77,6 +86,12 @@ export function Lobby() {
       void apiStopPublicDirectory().catch(() => {});
     };
   }, [setPublicRooms]);
+
+  const hideYtDlpNotice = () => {
+    const next = { ...settings, ytdlp_notice_hidden: true };
+    setSettings(next);
+    void apiUpdateUserSettings(next).catch((err) => showToast(errorText(err), "error"));
+  };
 
   const persistUsername = async (name: string) => {
     if (settings.username === name) return;
@@ -224,13 +239,22 @@ export function Lobby() {
           )}
         </div>
 
-        {/* Alerte yt-dlp si absent */}
-        {ytdlpStatus && !ytdlpStatus.available && (
-          <div className="flex items-center gap-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+        {/* yt-dlp sera téléchargé au premier lien */}
+        {ytdlpStatus && !ytdlpStatus.available && !settings.ytdlp_notice_hidden && (
+          <div className="flex items-center gap-3 rounded-xl border border-white/[0.08] bg-panel/90 px-4 py-2.5 text-xs text-zinc-400">
+            <Download decor className="h-4 w-4 shrink-0 text-zinc-500" />
             <span>
-              {t("yt-dlp non détecté dans le PATH : le partage de fichiers locaux FLAC/WAV/MP3 reste pleinement disponible.")}
+              {t("Au premier lien YouTube, SoundCloud ou Spotify, l'app téléchargera yt-dlp (environ 40 Mo), une seule fois.")}
             </span>
+            <button
+              type="button"
+              onClick={hideYtDlpNotice}
+              aria-label={t("Fermer ce message")}
+              title={t("Fermer ce message")}
+              className="ml-auto shrink-0 cursor-pointer rounded-lg p-1 text-zinc-500 transition hover:bg-white/[0.06] hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
         )}
 
@@ -342,7 +366,7 @@ export function Lobby() {
                 type="text"
                 value={ticketInput}
                 onChange={(e) => setTicketInput(e.target.value)}
-                placeholder="vinyl1:..."
+                placeholder={t("Collez le ticket reçu")}
                 className="w-full rounded-lg border border-white/[0.08] bg-ground px-3 py-2 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-emerald-500/60"
               />
               <input
@@ -372,7 +396,7 @@ export function Lobby() {
 
         {/* Salons Publics en direct & Mes Salons */}
         <div className="rounded-xl border border-white/[0.08] bg-panel/90 backdrop-blur-md">
-          <div className="flex border-b border-white/[0.08] px-3">
+          <div className="flex flex-wrap border-b border-white/[0.08] px-3">
             <button
               type="button"
               onClick={() => setDirectoryTab("public")}

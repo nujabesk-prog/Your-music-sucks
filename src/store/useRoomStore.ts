@@ -37,6 +37,8 @@ interface RoomStoreState {
   sessionHistory: SessionHistoryItem[];
   messages: ChatEntry[];
   activeTab: RightPanelTab;
+  /** Fenêtre étroite seulement : ailleurs, le panneau reste toujours affiché. */
+  panelOpen: boolean;
   isDraggingFile: boolean;
   settingsOpen: boolean;
   toast: ToastMessage | null;
@@ -58,6 +60,7 @@ interface RoomStoreState {
   appendMessage: (entry: ChatEntry) => void;
   clearMessages: () => void;
   setActiveTab: (tab: RightPanelTab) => void;
+  setPanelOpen: (open: boolean) => void;
   setIsDraggingFile: (dragging: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   showToast: (text: string, tone?: "info" | "success" | "error") => void;
@@ -67,7 +70,8 @@ interface RoomStoreState {
 }
 
 const MAX_CHAT_HISTORY = 200;
-const MAX_TRACK_HISTORY = 100;
+/** Assez pour une nuit entière : la liste exportée ne doit pas perdre son début. */
+const MAX_TRACK_HISTORY = 500;
 let toastCounter = 0;
 
 export const useRoomStore = create<RoomStoreState>((set) => ({
@@ -90,6 +94,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
     language: null,
     theme: "modern",
     volume_percent: 100,
+    ytdlp_notice_hidden: true,
   },
   savedChannels: [],
   publicRooms: [],
@@ -97,6 +102,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   sessionHistory: [],
   messages: [],
   activeTab: "chat",
+  panelOpen: false,
   isDraggingFile: false,
   settingsOpen: false,
   toast: null,
@@ -119,6 +125,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
           added_by_name: cur.added_by_name,
           cover_url: cur.cover_url,
           played_at: Math.floor(Date.now() / 1000),
+          track: cur,
         };
         nextHistory = [
           item,
@@ -171,6 +178,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
 
   clearMessages: () => set({ messages: [] }),
   setActiveTab: (activeTab) => set({ activeTab }),
+  setPanelOpen: (panelOpen) => set({ panelOpen }),
   setIsDraggingFile: (isDraggingFile) => set({ isDraggingFile }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
 

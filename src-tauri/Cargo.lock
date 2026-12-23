@@ -7510,6 +7510,7 @@ dependencies = [
  "rubato",
  "serde",
  "serde_json",
+ "sha2",
  "souvlaki",
  "symphonia",
  "tauri",

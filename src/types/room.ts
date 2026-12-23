@@ -30,6 +30,8 @@ export interface Track {
   duration_ms: number;
   source: TrackSource;
   quality: AudioQuality;
+  /** Lien d'origine ; absent si l'hôte a une ancienne version. */
+  source_url?: string | null;
   cover_url: string | null;
   cover_hash?: string | null;
   cover_ext?: string | null;
@@ -55,6 +57,13 @@ export interface PlaybackState {
   ready_peers: string[];
 }
 
+/** Ordre de passage des morceaux, choisi par l'hôte. */
+export type QueueMode = "take_turns" | "free";
+
+export type QueueEdit =
+  | { kind: "remove"; track_id: string }
+  | { kind: "move"; track_id: string; earlier: boolean };
+
 export interface RoomState {
   room_name: string;
   host_id: string;
@@ -64,6 +73,7 @@ export interface RoomState {
   requires_password: boolean;
   peers: Record<string, PeerInfo>;
   queue: Track[];
+  queue_mode: QueueMode;
   playback: PlaybackState;
   skip_vote_track_id: string | null;
   skip_votes: string[];
@@ -86,6 +96,7 @@ export interface UserSettings {
   theme: Theme;
   /** Dernier volume choisi, de 1 à 100 (le mode muet n'est pas retenu). */
   volume_percent: number;
+  ytdlp_notice_hidden: boolean;
 }
 
 export interface SavedChannel {
@@ -127,6 +138,8 @@ export interface SessionHistoryItem {
   added_by_name: string;
   cover_url: string | null;
   played_at: number;
+  /** Morceau complet, pour pouvoir le remettre dans la file. */
+  track: Track;
 }
 
 export type P2pStatus =

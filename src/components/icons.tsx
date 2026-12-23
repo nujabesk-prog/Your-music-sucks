@@ -26,6 +26,8 @@ function themed(Modern: LucideIcon, ascii: string) {
 }
 
 // Boutons sans libellé
+export const ArrowDown = themed(Lucide.ArrowDown, "dn");
+export const ArrowUp = themed(Lucide.ArrowUp, "up");
 export const Copy = themed(Lucide.Copy, "cp");
 export const Download = themed(Lucide.Download, "dl");
 export const Heart = themed(Lucide.Heart, "+");
@@ -33,6 +35,7 @@ export const HeartFilled = themed(Lucide.Heart, "<3");
 export const LogOut = themed(Lucide.LogOut, "exit");
 export const Pause = themed(Lucide.Pause, "||");
 export const Play = themed(Lucide.Play, "|>");
+export const Replay = themed(Lucide.RotateCcw, "play");
 export const Send = themed(Lucide.Send, "<-'");
 export const Shield = themed(Lucide.Shield, "[#]");
 export const Sliders = themed(Lucide.Sliders, "conf");
@@ -45,7 +48,6 @@ export const X = themed(Lucide.X, "[x]");
 export const Users = Lucide.Users;
 
 // Repères
-export const AlertTriangle = themed(Lucide.AlertTriangle, "/!\\");
 export const Check = themed(Lucide.Check, "ok");
 export const ChevronDown = themed(Lucide.ChevronDown, "v");
 export const Globe = themed(Lucide.Globe, "*");
