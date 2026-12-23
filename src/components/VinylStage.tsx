@@ -109,7 +109,7 @@ export function VinylStage() {
 
   const badge = track ? formatQualityBadge(track.quality, track.source) : null;
   const lossless = track ? isTrackLossless(track.quality) : false;
-  const safeCoverUrl = useTrackCover(retro ? null : track);
+  const safeCoverUrl = useTrackCover(track);
 
   const handleOpenFiles = async () => {
     try {
@@ -175,7 +175,11 @@ export function VinylStage() {
       {/* Centre : Disque Vinyle réaliste */}
       <div className="relative z-10 my-auto flex flex-col items-center">
         {retro ? (
-          <AsciiVinyl playing={isPlaying} still={plainMode} />
+          <AsciiVinyl
+            playing={isPlaying}
+            still={plainMode}
+            coverUrl={safeCoverUrl}
+          />
         ) : (
           <div className="relative flex h-64 w-64 items-center justify-center sm:h-72 sm:w-72">
             {/* Ombre portée douce */}

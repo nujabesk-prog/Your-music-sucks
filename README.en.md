@@ -105,7 +105,7 @@ Received tracks are deleted when you leave the room, unless you choose to keep t
 
 On a modest computer, turn on **Plain mode** in **Settings**: it removes animations and decorative effects without touching the sound.
 
-The **Theme** setting changes the look: **Modern**, or **Retro**, inspired by the Konsole terminal, with no images or graphic effects.
+The **Theme** setting changes the look: **Modern**, or **Retro**, inspired by the Konsole terminal, with no graphic effects.
 
 | Command | Effect |
 | :--- | :--- |

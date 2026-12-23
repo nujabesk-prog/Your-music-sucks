@@ -45,8 +45,8 @@ function drawFrame(step: number, arm: Stroke[]): string {
       const radius = Math.hypot(x, y);
       if (radius > 1.02) return " ";
       if (radius > 0.94) return "#";
-      if (radius < 0.36) return " ";
-      if (radius < 0.43) return "o";
+      if (radius < 0.4) return " ";
+      if (radius < 0.47) return "o";
       const glow = Math.cos(Math.atan2(y, x) - light) ** 6;
       const groove = Math.round(radius * midRow) % 2;
       return SHADES[Math.round(1 + groove + glow * 3)];
@@ -65,13 +65,18 @@ function drawFrame(step: number, arm: Stroke[]): string {
   return grid.map((line) => line.join("").trimEnd()).join("\n");
 }
 
-/** Vinyle du thème rétro : du texte, redessiné deux fois par seconde. */
+/**
+ * Vinyle du thème rétro : du texte, redessiné deux fois par seconde. La pochette
+ * est une image fixe posée sur l'étiquette, qui reste visible en son absence.
+ */
 export function AsciiVinyl({
   playing,
   still,
+  coverUrl,
 }: {
   playing: boolean;
   still: boolean;
+  coverUrl: string | null;
 }) {
   const ref = useRef<HTMLPreElement | null>(null);
 
@@ -93,5 +98,18 @@ export function AsciiVinyl({
     return () => window.clearInterval(timer);
   }, [playing, still]);
 
-  return <pre ref={ref} aria-hidden="true" className="ascii-vinyl" />;
+  return (
+    <div aria-hidden="true" className="ascii-vinyl">
+      <pre ref={ref} />
+      {coverUrl && (
+        <img
+          key={coverUrl}
+          src={coverUrl}
+          alt=""
+          referrerPolicy="no-referrer"
+          className="retro-cover ascii-vinyl-cover"
+        />
+      )}
+    </div>
+  );
 }

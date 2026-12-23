@@ -231,11 +231,28 @@ button.w-7:has(> .ascii-icon) {
   color: #fcfcfc;
 }
 .ascii-vinyl {
+  position: relative;
   width: 56ch;
   height: 297px;
   /* Le bras dépasse à droite : on recentre le disque. */
   margin-left: 7ch;
   contain: strict;
+}
+/* Pochettes du thème rétro : en niveaux de gris, comme le reste. */
+.retro-cover {
+  flex-shrink: 0;
+  object-fit: cover;
+  filter: grayscale(1);
+}
+/* Centrée sur l'étiquette du disque, qui occupe les 49 premières colonnes. */
+.ascii-vinyl-cover {
+  position: absolute;
+  top: 50%;
+  left: 24.5ch;
+  width: 10em;
+  height: 10em;
+  transform: translate(-50%, -50%);
+  clip-path: circle();
 }
 .ascii-banner {
   font-size: 10px;

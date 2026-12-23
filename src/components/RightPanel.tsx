@@ -146,7 +146,7 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
   const badge = formatQualityBadge(track.quality, track.source);
   const lossless = isTrackLossless(track.quality);
   const retro = useIsRetro();
-  const safeCoverUrl = useTrackCover(retro ? null : track);
+  const safeCoverUrl = useTrackCover(track);
 
   if (retro) {
     return (
@@ -154,6 +154,14 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
         <span className="text-zinc-400">
           {String(index + 1).padStart(2, "0")}
         </span>
+        {safeCoverUrl && (
+          <img
+            src={safeCoverUrl}
+            alt=""
+            referrerPolicy="no-referrer"
+            className="retro-cover mt-1 h-10 w-10 border border-white/[0.08]"
+          />
+        )}
         <div className="min-w-0 flex-1">
           <div className="truncate text-white">{track.title}</div>
           <div className="truncate text-zinc-400">
