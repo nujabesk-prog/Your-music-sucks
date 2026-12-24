@@ -2,9 +2,21 @@
 
 [Français](README.md) · **English**
 
-Listen to music with friends, in sync. Share your own files, with no loss of quality, or a YouTube or SoundCloud link, and vote to skip other people's tracks. No server to host: by default, chat and shared tracks go, encrypted, through [Iroh](https://www.iroh.computer)'s public relays.
+**Your music sucks** is a lightweight desktop app for listening to music together, each from home, at the same time.
 
-Desktop app for Linux, Windows and macOS. Current version: 0.2.1.
+Open a virtual room, public or private, and invite your friends with a ticket. Everyone adds tracks to the queue:
+
+- **a file from your computer**, sent to everyone with no loss of quality;
+- **a link** from YouTube or SoundCloud, **or a YouTube search**: the app downloads the track and sends it to the whole room;
+- **a live set**: your guitar, your microphone or Ableton, as you play.
+
+Playback is synchronized: everyone hears the same thing at the same moment. You talk in the chat and vote to skip other people's tracks.
+
+Received tracks are deleted when you leave the room, unless you choose to keep them in a folder.
+
+No account to create and no server to host: by default, chat and tracks go, encrypted, through [Iroh](https://www.iroh.computer)'s public relays.
+
+Available for Linux, Windows and macOS, in French and English. Current version: 0.2.1.
 
 > Everyone in a room must use the same version. 0.2.0 cannot read the short tickets of 0.2.1.
 
@@ -50,8 +62,6 @@ The interface comes in English and French. It follows your system language; to c
 4. **Add music**: drop a file into the window (FLAC, WAV, AIFF, ALAC, MP3, OGG, AAC) or type `!play` in the chat.
 
 In the **Queue** tab, the host picks the playing order: **Take turns** (one track per person, the default) or **Free** (order of addition, which the host can change). You can remove your own tracks, and the host can remove any.
-
-Received tracks are deleted when you leave the room, unless you choose to keep them.
 
 On a modest computer, turn on **Plain mode** in **Settings**: it removes animations and decorative effects without touching the sound.
 

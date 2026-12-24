@@ -2,9 +2,21 @@
 
 **Français** · [English](README.en.md)
 
-Écoutez de la musique à plusieurs, en même temps. Partagez vos fichiers, sans perte de qualité, ou un lien YouTube, SoundCloud... et votez pour passer les morceaux des autres. Pas de serveur à héberger : par défaut, le chat et les morceaux partagés passent, chiffrés, par les relais publics d'[Iroh](https://www.iroh.computer).
+**Your music sucks** est une application de bureau légère pour écouter de la musique à plusieurs, chacun chez soi, en même temps.
 
-Application de bureau pour Linux, Windows et macOS. Version actuelle : 0.2.1.
+Ouvrez un salon virtuel, public ou privé, et invitez vos amis avec un ticket. Chacun ajoute ses morceaux à la queue :
+
+- **un fichier de votre ordinateur**, envoyé à tous sans perte de qualité ;
+- **un lien** YouTube ou SoundCloud, **ou une recherche** YouTube : l'app télécharge le morceau et l'envoie à tout le salon ;
+- **un live** : votre guitare, votre micro ou Ableton, en direct.
+
+La lecture est synchronisée : tout le monde entend la même chose au même moment. Vous discutez dans le chat et votez pour passer les morceaux des autres.
+
+Les morceaux reçus sont effacés à la sortie du salon, sauf si vous choisissez de les garder dans un dossier.
+
+Aucun compte à créer ni serveur à héberger : par défaut, le chat et les morceaux passent, chiffrés, par les relais publics d'[Iroh](https://www.iroh.computer).
+
+Disponible pour Linux, Windows et macOS, en français et en anglais. Version actuelle : 0.2.1.
 
 > Tous les membres d'un salon doivent utiliser la même version. La 0.2.0 ne lit pas les tickets courts de la 0.2.1.
 
@@ -50,8 +62,6 @@ L'interface existe en français et en anglais. Elle suit la langue de votre syst
 4. **Ajouter de la musique** : glissez un fichier dans la fenêtre (FLAC, WAV, AIFF, ALAC, MP3, OGG, AAC) ou tapez `!play` dans le chat.
 
 Dans l'onglet **Queue**, l'hôte choisit l'ordre de passage : **Chacun son tour** (un morceau par personne, par défaut) ou **Libre** (ordre d'ajout, que l'hôte peut changer). Chacun peut retirer ses morceaux, et l'hôte tous.
-
-Les morceaux reçus sont effacés à la sortie du salon, sauf si vous choisissez de les garder.
 
 Sur un ordinateur modeste, activez **Mode sobre** dans les **Réglages** : il retire les animations et les effets décoratifs, sans toucher au son.
 
