@@ -4,9 +4,9 @@
 
 Listen to music with friends, in sync. Share your own files, with no loss of quality, or a YouTube or SoundCloud link, and vote to skip other people's tracks. No server to host: by default, chat and shared tracks go, encrypted, through [Iroh](https://www.iroh.computer)'s public relays.
 
-Desktop app for Linux, Windows and macOS. Current version: 0.2.0.
+Desktop app for Linux, Windows and macOS. Current version: 0.2.1.
 
-> Everyone in a room must use the same version. 0.1.0 cannot join a room opened with 0.2.0.
+> Everyone in a room must use the same version. 0.2.0 cannot read the short tickets of 0.2.1.
 
 ## Install
 

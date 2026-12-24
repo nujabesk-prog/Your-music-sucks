@@ -4,9 +4,9 @@
 
 Écoutez de la musique à plusieurs, en même temps. Partagez vos fichiers, sans perte de qualité, ou un lien YouTube, SoundCloud... et votez pour passer les morceaux des autres. Pas de serveur à héberger : par défaut, le chat et les morceaux partagés passent, chiffrés, par les relais publics d'[Iroh](https://www.iroh.computer).
 
-Application de bureau pour Linux, Windows et macOS. Version actuelle : 0.2.0.
+Application de bureau pour Linux, Windows et macOS. Version actuelle : 0.2.1.
 
-> Tous les membres d'un salon doivent utiliser la même version. La 0.1.0 ne peut pas rejoindre un salon ouvert avec la 0.2.0.
+> Tous les membres d'un salon doivent utiliser la même version. La 0.2.0 ne lit pas les tickets courts de la 0.2.1.
 
 ## Installer
 
