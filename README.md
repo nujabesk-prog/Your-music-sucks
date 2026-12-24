@@ -2,7 +2,7 @@
 
 **Français** · [English](README.en.md)
 
-**Your music sucks** est une application de bureau légère pour écouter de la musique à plusieurs, chacun chez soi, en même temps.
+**Your music sucks** est une application de bureau légère pour écouter de la musique à plusieurs, en même temps, chacun chez soi et sans perte de qualité.
 
 Ouvrez un salon virtuel, public ou privé, et invitez vos amis avec un ticket. Chacun ajoute ses morceaux à la queue :
 
