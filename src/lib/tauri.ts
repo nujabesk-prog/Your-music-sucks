@@ -296,6 +296,14 @@ export async function apiDisconnectLastfm(): Promise<LastfmStatus> {
   return invoke<LastfmStatus>("disconnect_lastfm");
 }
 
+/** Pages web que l'app sait ouvrir ; leurs adresses sont dans `commands.rs`. */
+export type Page = "repository" | "issues" | "pull_requests" | "kde";
+
+/** Ouvre une page dans le navigateur de l'utilisateur. */
+export async function apiOpenPage(page: Page): Promise<void> {
+  return invoke("open_page", { page });
+}
+
 /** Suit l'état de last.fm. Retourne la fonction de désabonnement. */
 export function onLastfmStatus(
   handler: (status: LastfmStatus) => void,

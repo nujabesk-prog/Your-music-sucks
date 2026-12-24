@@ -1767,6 +1767,36 @@ pub async fn get_shown_names(tracks: Vec<Track>) -> Vec<Option<Song>> {
     tracks.iter().map(shown_name).collect()
 }
 
+/// Pages que l'interface peut ouvrir. Elle n'envoie que leur nom, jamais une adresse.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Page {
+    Repository,
+    Issues,
+    PullRequests,
+    Kde,
+}
+
+impl Page {
+    fn url(self) -> &'static str {
+        match self {
+            Page::Repository => "https://github.com/nujabesk-prog/Your-music-sucks",
+            Page::Issues => "https://github.com/nujabesk-prog/Your-music-sucks/issues",
+            Page::PullRequests => "https://github.com/nujabesk-prog/Your-music-sucks/pulls",
+            Page::Kde => "https://kde.org",
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn open_page(page: Page) -> Result<(), String> {
+    let url = page.url();
+    open_in_browser(url).map_err(|err| {
+        tracing::warn!("Ouverture du navigateur impossible: {err}");
+        format!("Le navigateur ne s'ouvre pas. Adresse de la page : {url}")
+    })
+}
+
 #[tauri::command]
 pub async fn get_lastfm_status(state: State<'_, AppState>) -> Result<LastfmStatus, String> {
     Ok(state.lastfm.status())

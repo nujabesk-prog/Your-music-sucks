@@ -5,6 +5,26 @@
 
 /** Textes écrits dans l'interface : `t()` refuse à la compilation une clé absente d'ici. */
 export const interfaceEn = {
+  // Crédits
+  "Crédits":
+    "Credits",
+  "À propos de cette app":
+    "About this app",
+  "Cette app est « vibe-codée » : nous ne sommes pas développeurs professionnels, et elle a été construite avec l'aide de l'IA. Attendez-vous à quelques imperfections !":
+    "This app is vibe-coded: we are not professional developers, and it was built with the help of AI. Expect a few rough edges!",
+  "Un bug, une idée ?":
+    "Found a bug, or have an idea?",
+  "[Ouvrez une issue sur GitHub](issues) (un compte gratuit suffit). Vérifiez d'abord que personne ne l'a déjà signalé, puis dites-nous ce que vous avez fait, ce qui s'est passé, votre système (Windows, macOS ou Linux) et la version de l'app.":
+    "[Open an issue on GitHub](issues) (you'll need a free account). Check first that nobody has reported it yet, then tell us what you did, what happened, your system (Windows, macOS or Linux) and the app version.",
+  "Envie de corriger vous-même ?":
+    "Want to fix it yourself?",
+  "Faites un fork du [dépôt](repository), votre modification sur une nouvelle branche, puis ouvrez une [pull request](pull_requests) vers « main » en expliquant ce qu'elle change.":
+    "Fork the [repository](repository), make your change on a new branch, then open a [pull request](pull_requests) to “main” and explain what it does.",
+  "Le thème Moderne s'inspire de près de KDE Plasma, et le thème Rétro de Konsole, son terminal. Tout le mérite des designs d'origine revient à la communauté KDE, qui en fait des logiciels libres. Si l'allure de cette app vous plaît, essayez les originaux sur [kde.org](kde), et soutenez-les si vous le pouvez.":
+    "The Modern theme is closely inspired by KDE Plasma, and the Retro theme by Konsole, its terminal. All credit for the original designs goes to the KDE community, which makes them as free software. If you like how this app looks, go and try the real thing at [kde.org](kde), and support them if you can.",
+  "Ce projet n'est ni affilié à KDE, ni approuvé par KDE.":
+    "This project is not affiliated with or endorsed by KDE.",
+
   // last.fm
   "last.fm : {name}":
     "last.fm: {name}",
@@ -372,6 +392,8 @@ export const interfaceEn = {
  * correspond l'emporte : ceux qui commencent par une valeur insérée vont à la fin.
  */
 export const backendEn: Record<string, string> = {
+  "Le navigateur ne s'ouvre pas. Adresse de la page : {url}":
+    "The browser won't open. Page address: {url}",
   // last.fm
   "Impossible de joindre last.fm. Réessayez dans un instant.":
     "Couldn't reach last.fm. Try again in a moment.",

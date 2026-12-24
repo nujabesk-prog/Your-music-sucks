@@ -326,6 +326,11 @@ html[data-theme="retro"] .on-air::before {
   display: none;
 }
 
+/* Fenêtre des crédits : elle reçoit le focus à l'ouverture, sans contour. */
+html[data-theme] .credits:focus-visible {
+  outline: none;
+}
+
 /* Choix de dossier */
 .folder-picker[open] {
   display: flex;

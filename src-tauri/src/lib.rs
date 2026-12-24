@@ -132,6 +132,7 @@ pub fn run() {
             commands::update_user_settings,
             commands::erase_all_data,
             commands::get_shown_names,
+            commands::open_page,
             commands::get_lastfm_status,
             commands::connect_lastfm,
             commands::cancel_lastfm_connection,

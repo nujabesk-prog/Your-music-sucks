@@ -30,6 +30,7 @@ import {
 import { useIsRetro } from "../lib/theme";
 import { useRoomStore } from "../store/useRoomStore";
 import type { PublicRoomAnnouncement, SavedChannel } from "../types/room";
+import { Credits } from "./Credits";
 import { RoomPasswordForm } from "./RoomPasswordForm";
 
 /** Titre du thème rétro. */
@@ -530,6 +531,8 @@ export function Lobby() {
           </div>
         </div>
       </div>
+
+      <Credits />
     </div>
   );
 }
