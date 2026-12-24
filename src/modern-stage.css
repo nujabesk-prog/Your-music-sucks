@@ -1,0 +1,500 @@
+/*
+ * Platine du thème Moderne : barre d'outils, morceau en cours, tableau « À suivre » et
+ * panneau de lecture. Elle suit sa propre taille (conteneur `stage`, voir compact.css).
+ * Pendant la lecture, seuls le vinyle et, une fois par seconde, la position bougent.
+ */
+@keyframes vinyl-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+html[data-theme="modern"] .modern-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--color-panel);
+  font-size: 14px;
+  line-height: 20px;
+
+  svg {
+    flex: none;
+    width: 18px;
+    height: 18px;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    flex: none;
+    height: 32px;
+    padding: 0 10px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+
+  /* Barre d'outils */
+  .stage-tools {
+    display: flex;
+    align-items: center;
+    flex: none;
+    gap: 4px;
+    height: 44px;
+    padding: 0 8px;
+    border-bottom: 1px solid var(--line);
+    background: var(--header);
+  }
+  .stage-tools > .btn,
+  .player-skip,
+  .player-volume > .btn {
+    border-color: transparent;
+    background: none;
+  }
+  .stage-tools > .btn:hover,
+  .player-skip:hover:not(:disabled),
+  .player-volume > .btn:hover {
+    border-color: var(--accent);
+    background: var(--selection-hover);
+  }
+  .stage-state {
+    min-width: 0;
+    margin-left: auto;
+    padding: 0 8px;
+    color: var(--color-zinc-400);
+    font-size: 13px;
+    line-height: 18px;
+    text-align: right;
+  }
+  .stage-state > *,
+  .download-status > span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* Les noms se coupent, « Lancer sans attendre » reste visible. */
+  .stage-state > .download-status {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .download-status > button {
+    flex: none;
+  }
+
+  /* Morceau en cours : le disque prend la place disponible, sans dépasser 288 px. */
+  .now-frame {
+    flex: 1;
+    min-height: 0;
+    container-type: size;
+  }
+  .now {
+    --disc: min(288px, 40cqw, 100cqh - 40px);
+    display: flex;
+    align-items: center;
+    gap: 32px;
+    height: 100%;
+    padding: 0 32px;
+  }
+  .now-text {
+    min-width: 0;
+  }
+  .now h2 {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-size: 30px;
+    font-weight: 600;
+    line-height: 36px;
+    overflow-wrap: anywhere;
+  }
+  .now p {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    margin-top: 4px;
+    color: var(--color-zinc-300);
+    font-size: 17px;
+    line-height: 24px;
+  }
+  .now dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px 14px;
+    margin-top: 20px;
+  }
+  .now dt {
+    color: var(--color-zinc-400);
+    text-align: right;
+  }
+  .now dd {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Vinyle */
+  .vinyl-disc {
+    position: relative;
+    flex: none;
+    width: var(--disc);
+    height: var(--disc);
+    border: 1px solid #3a3f43;
+    border-radius: 50%;
+    background: radial-gradient(
+      circle at center,
+      #1a1d1f 0%,
+      #15181a 38%,
+      #25292c 40%,
+      #15181a 72%,
+      #202427 100%
+    );
+    /* 540 pas par tour, soit 30 images par seconde au lieu de 60. */
+    animation: vinyl-spin 18s steps(540) infinite;
+    will-change: transform;
+  }
+  .vinyl-disc > * {
+    position: absolute;
+    border-radius: 50%;
+  }
+  .vinyl-grooves {
+    inset: 6px;
+    background: repeating-radial-gradient(
+      circle at center,
+      rgb(255 255 255 / 0.03) 0 1px,
+      transparent 1px 4px
+    );
+  }
+  .vinyl-sheen {
+    inset: 0;
+    background: conic-gradient(
+      from 35deg,
+      transparent 0deg,
+      rgb(255 255 255 / 0.07) 35deg,
+      transparent 75deg,
+      transparent 180deg,
+      rgb(255 255 255 / 0.05) 215deg,
+      transparent 260deg
+    );
+  }
+  .vinyl-label {
+    inset: 30.5%;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background: var(--color-raised);
+    color: var(--color-zinc-600);
+  }
+  .vinyl-label > img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .vinyl-label > svg {
+    width: 36%;
+    height: 36%;
+  }
+  .vinyl-spindle {
+    inset: 47.6%;
+    border: 1px solid rgb(255 255 255 / 0.2);
+    background: var(--color-panel);
+  }
+
+  /* Tableau « À suivre » */
+  .upcoming {
+    flex: none;
+    margin: 0 12px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--color-ground);
+  }
+  .upcoming table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+  }
+  .upcoming thead {
+    border-bottom: 1px solid var(--line);
+  }
+  .upcoming th {
+    padding: 4px 12px;
+    border-right: 1px solid var(--line);
+    background: var(--header);
+    color: var(--color-zinc-300);
+    font-size: 13px;
+    font-weight: 400;
+    text-align: left;
+  }
+  .upcoming th:first-child {
+    width: 42%;
+  }
+  .upcoming th:last-child {
+    width: 84px;
+    border-right: 0;
+  }
+  .upcoming :is(th, td):last-child {
+    text-align: right;
+  }
+  .upcoming tbody {
+    border-bottom: 1px solid var(--line);
+  }
+  .upcoming td {
+    height: 40px;
+    padding: 0 12px;
+    overflow: hidden;
+    color: var(--color-zinc-300);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .upcoming td:first-child {
+    color: #fff;
+  }
+  .upcoming tbody tr:nth-child(even) {
+    background: #121415;
+  }
+  .upcoming td > :is(img, svg) {
+    display: inline-block;
+    width: 30px;
+    height: 30px;
+    margin-right: 12px;
+    border-radius: 3px;
+    object-fit: cover;
+    vertical-align: middle;
+  }
+  .upcoming td > svg {
+    padding: 6px;
+    background: var(--color-raised);
+    color: var(--color-zinc-500);
+  }
+  .upcoming p {
+    padding: 4px 12px;
+    background: var(--color-panel);
+    color: var(--color-zinc-400);
+    font-size: 12px;
+    line-height: 18px;
+  }
+
+  /* Panneau de lecture */
+  .player {
+    display: flex;
+    align-items: center;
+    flex: none;
+    gap: 12px;
+    margin: 12px;
+    padding: 9px 14px;
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    background: var(--header);
+  }
+  .player-play {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+  }
+  .player-skip > :last-child:not(:nth-child(2)) {
+    color: var(--color-zinc-400);
+  }
+  .player-seek {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    gap: 12px;
+    min-width: 0;
+    color: var(--color-zinc-300);
+    font-size: 13px;
+  }
+  /* Largeur fixe : la barre ne bouge pas quand les chiffres changent. */
+  .player-seek > span {
+    flex: none;
+    width: 36px;
+    text-align: center;
+  }
+  .player-seek > .slider {
+    flex: 1;
+    min-width: 0;
+  }
+  .player-volume {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .player-volume > .btn {
+    width: 32px;
+    padding: 0;
+  }
+  .player-volume > .slider {
+    width: 96px;
+  }
+
+  /* Glissières : `--pos`, de 0 à 1, remplit la rainure jusqu'au milieu de la poignée. */
+  .slider {
+    height: 20px;
+    margin: 0;
+    appearance: none;
+    background: none;
+    cursor: pointer;
+  }
+  .slider::-webkit-slider-runnable-track {
+    --fill: calc(10px + (100% - 20px) * var(--pos, 0));
+    height: 6px;
+    border-radius: 3px;
+    background: linear-gradient(
+      90deg,
+      var(--accent) var(--fill),
+      #43484d var(--fill)
+    );
+  }
+  .slider::-webkit-slider-thumb {
+    width: 20px;
+    height: 20px;
+    margin-top: -7px;
+    appearance: none;
+    border: 1px solid #9aa2a9;
+    border-radius: 50%;
+    background: #2b2f33;
+  }
+  .slider:hover:not(:disabled)::-webkit-slider-thumb {
+    border-color: var(--accent);
+  }
+  .slider:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+
+  /* Moins haute : le tableau perd des lignes, puis disparaît. */
+  @container stage (height < 760px) {
+    .upcoming tr:nth-child(n + 4) {
+      display: none;
+    }
+  }
+  @container stage (height < 640px) {
+    .upcoming tr:nth-child(n + 3) {
+      display: none;
+    }
+  }
+  @container stage (height < 540px) {
+    .upcoming {
+      display: none;
+    }
+  }
+
+  /* Moins large : des colonnes en moins, la position sur sa propre ligne. */
+  @container stage (width < 640px) {
+    .upcoming :is(th, td):nth-child(3) {
+      display: none;
+    }
+    .now {
+      gap: 20px;
+      padding: 0 20px;
+    }
+    .now h2 {
+      font-size: 22px;
+      line-height: 28px;
+    }
+    .now p {
+      font-size: 15px;
+      line-height: 20px;
+    }
+  }
+  @container stage (width < 600px) {
+    .player {
+      flex-wrap: wrap;
+      gap: 6px 10px;
+    }
+    .player-seek {
+      flex-basis: 100%;
+      order: -1;
+    }
+    .player-volume {
+      margin-left: auto;
+    }
+  }
+  @container stage (width < 520px) {
+    .stage-tools > .btn > span {
+      display: none;
+    }
+    .player-volume > .slider {
+      width: 72px;
+    }
+    .upcoming :is(th, td):nth-child(2) {
+      display: none;
+    }
+    .upcoming th:first-child {
+      width: auto;
+    }
+  }
+  @container stage (width < 460px) {
+    .player-volume > .slider {
+      display: none;
+    }
+  }
+  @container stage (width < 380px) {
+    .player-skip > :nth-child(2) {
+      display: none;
+    }
+  }
+
+  /* Étroite et haute : le disque au-dessus du titre. */
+  @container stage (width < 520px) and (height >= 540px) {
+    .now {
+      --disc: min(288px, 70cqw, 100cqh - 190px);
+      flex-direction: column;
+      justify-content: center;
+      text-align: center;
+    }
+    .now dl {
+      justify-content: center;
+      grid-template-columns: auto auto;
+      margin-top: 12px;
+      text-align: left;
+    }
+  }
+
+  /* Basse : le titre et les commandes d'abord. */
+  @container stage (height < 420px) {
+    .now {
+      --disc: min(40cqw, 100cqh - 20px);
+    }
+    .now dl,
+    .stage-state > :not(:last-child) {
+      display: none;
+    }
+    .stage-tools {
+      height: 36px;
+    }
+    .stage-tools > .btn {
+      height: 28px;
+    }
+    .player {
+      margin: 0;
+      padding: 6px 10px;
+      border-width: 1px 0 0;
+      border-radius: 0;
+    }
+    .player-play {
+      width: 36px;
+      height: 36px;
+    }
+  }
+  @container stage (height < 250px) {
+    .stage-tools {
+      display: none;
+    }
+    .now h2 {
+      font-size: 18px;
+      line-height: 24px;
+    }
+    .now h2,
+    .now p {
+      -webkit-line-clamp: 1;
+    }
+  }
+}

@@ -236,7 +236,7 @@ export interface RoomSessionSnapshot {
 
 const LOSSLESS_FORMATS = new Set<AudioFormat>(["flac", "wav", "aiff", "alac"]);
 
-const FORMAT_LABELS: Record<AudioFormat, string> = {
+export const FORMAT_LABELS: Record<AudioFormat, string> = {
   flac: "FLAC",
   wav: "WAV",
   aiff: "AIFF",

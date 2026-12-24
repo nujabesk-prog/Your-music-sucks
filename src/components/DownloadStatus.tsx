@@ -14,8 +14,12 @@ export function DownloadStatus({ room }: { room: RoomState }) {
     });
   if (receiving.length === 0) return null;
   return (
-    <span className="block normal-case tracking-normal">
-      {t("Réception du morceau : {members}", { members: receiving.join(", ") })}
+    <span className="download-status block normal-case tracking-normal">
+      <span>
+        {t("Réception du morceau : {members}", {
+          members: receiving.join(", "),
+        })}
+      </span>
       {room.is_host && room.playback.status === "buffering" && (
         <button
           type="button"

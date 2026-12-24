@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./modern.css";
+@import "./modern-stage.css";
 
 /* Utilitaires réservés au thème rétro : `retro:uppercase`. */
 @custom-variant retro (html[data-theme="retro"] &);
@@ -12,41 +13,41 @@
   --text-tiny: 12px;
   --text-small: 12px;
 
-  --radius-md: 6px;
-  --radius-lg: 6px;
-  --radius-xl: 6px;
-  --radius-2xl: 12px;
+  --radius-md: 5px;
+  --radius-lg: 5px;
+  --radius-xl: 5px;
+  --radius-2xl: 8px;
 
   /* Fonds de l'application, du plus profond au plus proche. */
-  --color-ground: #0a0a0a;
-  --color-sidebar: #0a0a0a;
-  --color-panel: #141414;
-  --color-raised: #242424;
+  --color-ground: #0b0c0d;
+  --color-sidebar: #141618;
+  --color-panel: #141618;
+  --color-raised: #2b2f33;
 
-  /* Gris neutres, puis les teintes : bleu, vert, jaune, rouge. */
-  --color-zinc-100: #f2f2f2;
-  --color-zinc-200: #e6e6e6;
-  --color-zinc-300: #d1d1d1;
-  --color-zinc-400: #9e9e9e;
-  --color-zinc-500: #8a8a8a;
-  --color-zinc-600: #757575;
-  --color-indigo-200: #79c0ff;
-  --color-indigo-300: #58a6ff;
-  --color-indigo-400: #4493f8;
-  --color-indigo-500: #1f6feb;
-  --color-emerald-100: #d2f4d9;
-  --color-emerald-300: #56d364;
-  --color-emerald-400: #3fb950;
-  --color-emerald-500: #238636;
-  --color-emerald-950: #0f1f13;
-  --color-amber-300: #d29922;
-  --color-amber-400: #d29922;
-  --color-rose-100: #ffdcd7;
-  --color-rose-200: #ffa198;
-  --color-rose-300: #f85149;
-  --color-rose-400: #f85149;
-  --color-rose-500: #da3633;
-  --color-rose-950: #25100f;
+  /* Gris de Breeze sombre, puis les teintes : bleu, vert, jaune, rouge. */
+  --color-zinc-100: #fcfcfc;
+  --color-zinc-200: #f2f3f4;
+  --color-zinc-300: #dfe2e4;
+  --color-zinc-400: #a9b1b8;
+  --color-zinc-500: #939ba2;
+  --color-zinc-600: #7c848b;
+  --color-indigo-200: #a5dcf7;
+  --color-indigo-300: #7cc9f2;
+  --color-indigo-400: #3daee9;
+  --color-indigo-500: #3daee9;
+  --color-emerald-100: #d5f5e1;
+  --color-emerald-300: #6fd598;
+  --color-emerald-400: #2ecc71;
+  --color-emerald-500: #27ae60;
+  --color-emerald-950: #10251a;
+  --color-amber-300: #fdbc4b;
+  --color-amber-400: #fdbc4b;
+  --color-rose-100: #fbdde0;
+  --color-rose-200: #f5a9b1;
+  --color-rose-300: #f0808a;
+  --color-rose-400: #ed5565;
+  --color-rose-500: #da4453;
+  --color-rose-950: #2a1316;
 }
 
 html,
@@ -58,51 +59,6 @@ body,
   overflow: hidden;
   background-color: var(--color-ground);
   color: var(--color-zinc-100);
-}
-
-@keyframes vinyl-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.vinyl-disc {
-  background: radial-gradient(
-    circle at center,
-    #1c1c1c 0%,
-    #161616 38%,
-    #242424 40%,
-    #161616 72%,
-    #202020 100%
-  );
-  /* 540 pas par tour, soit 30 images par seconde au lieu de 60. */
-  animation: vinyl-spin 18s steps(540) infinite;
-  will-change: transform;
-}
-
-.vinyl-grooves {
-  background: repeating-radial-gradient(
-    circle at center,
-    rgba(255, 255, 255, 0.03) 0px,
-    rgba(255, 255, 255, 0.03) 1px,
-    transparent 1px,
-    transparent 4px
-  );
-}
-
-.vinyl-sheen {
-  background: conic-gradient(
-    from 35deg,
-    transparent 0deg,
-    rgba(255, 255, 255, 0.07) 35deg,
-    transparent 75deg,
-    transparent 180deg,
-    rgba(255, 255, 255, 0.05) 215deg,
-    transparent 260deg
-  );
 }
 
 /* Scrollbar discrète pour le chat et la file d'attente */

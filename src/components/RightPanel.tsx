@@ -33,7 +33,6 @@ import { useRoomStore } from "../store/useRoomStore";
 import {
   formatDuration,
   formatQualityBadge,
-  isTrackLossless,
   type ChatEntry,
   type FavoriteTrack,
   type Track,
@@ -49,7 +48,7 @@ function ChatEvent({
 }) {
   return (
     <div className="flex items-start gap-2 text-xs text-zinc-400">
-      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-raised">
+      <span className="chat-event-icon flex h-5 w-5 shrink-0 items-center justify-center">
         <Icon className="h-3 w-3" />
       </span>
       <p className="min-w-0 pt-0.5">
@@ -146,7 +145,6 @@ function RetroChatItem({ entry }: { entry: ChatEntry }) {
 
 function QueueTrackItem({ track, index }: { track: Track; index: number }) {
   const badge = formatQualityBadge(track.quality, track.source);
-  const lossless = isTrackLossless(track.quality);
   const retro = useIsRetro();
   const safeCoverUrl = useTrackCover(track);
 
@@ -204,11 +202,7 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
           {tExact(track.artist)} · {track.added_by_name}
         </div>
         <div className="mt-1 flex items-center gap-2">
-          <span
-            className={`label whitespace-nowrap ${lossless ? "label-lossless" : ""}`}
-          >
-            {badge}
-          </span>
+          <span className="label whitespace-nowrap">{badge}</span>
           <span className="text-xs text-zinc-500">
             {formatDuration(track.duration_ms)}
           </span>

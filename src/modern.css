@@ -1,6 +1,6 @@
 /*
- * Thème Moderne, inspiré de l'interface de GitHub : fond noir, encarts à bordure fine
- * avec un bandeau, onglets soulignés, boutons gris et une action principale verte.
+ * Thème Moderne, inspiré de KDE Plasma (Breeze sombre, assombri) : barres d'outils plates,
+ * vues encadrées, sélection et contours bleus au survol.
  * Ni flou, ni halo, ni ombre pendant la lecture : tout ce qui bouge est le vinyle.
  */
 @font-face {
@@ -19,9 +19,13 @@
 }
 
 html[data-theme="modern"] {
-  --line: #2e2e2e;
-  --line-strong: #3d3d3d;
-  --tab-active: #f78166;
+  --header: #1c1f22;
+  --line: #2c3034;
+  --line-strong: #454a4f;
+  --accent: var(--color-indigo-500);
+  /* Bleu posé sur le fond des panneaux, en couleurs pleines. */
+  --selection: #1e3c4c;
+  --selection-hover: #1a2a34;
 
   [class*="border-white/"] {
     border-color: var(--line);
@@ -31,7 +35,16 @@ html[data-theme="modern"] {
     outline-offset: -1px;
   }
   .app-header {
-    background: #000;
+    background: var(--header);
+  }
+  /* Boutons plats d'une barre d'outils ; le choix de la sortie audio reste encadré. */
+  .app-header button.btn {
+    border-color: transparent;
+    background: none;
+  }
+  .app-header button.btn:hover {
+    border-color: var(--accent);
+    background: var(--selection-hover);
   }
 
   .status {
@@ -43,23 +56,23 @@ html[data-theme="modern"] {
   /* Boutons */
   .btn {
     border: 1px solid var(--line-strong);
-    border-radius: 6px;
-    background: #1f1f1f;
+    border-radius: 5px;
+    background: var(--color-raised);
     color: var(--color-zinc-100);
-    font-weight: 500;
+    font-weight: 400;
     transition: none;
   }
-  .btn:hover:not(:disabled),
-  .btn[aria-pressed="true"] {
-    background: #2b2b2b;
+  .btn:hover:not(:disabled) {
+    border-color: var(--accent);
   }
-  .btn-primary {
-    border-color: rgb(255 255 255 / 0.1);
-    background: var(--color-emerald-500);
+  .btn-primary,
+  .btn[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--selection);
     color: #fff;
   }
   .btn-primary:hover:not(:disabled) {
-    background: #29903b;
+    background: #255068;
   }
 
   /* Champs */
@@ -84,20 +97,17 @@ html[data-theme="modern"] {
 
   /* Encarts */
   .box {
-    background: var(--color-ground);
+    background: var(--color-panel);
   }
   .box-head {
     min-height: 45px;
     margin: -16px -16px 16px;
     padding: 8px 16px;
     border-bottom: 1px solid var(--line);
-    border-radius: 5px 5px 0 0;
-    background: var(--color-panel);
+    border-radius: 4px 4px 0 0;
+    background: var(--header);
     font-size: 14px;
-    font-weight: 600;
-  }
-  .box-head > div:first-child {
-    font-weight: 600;
+    font-weight: 500;
   }
   .box > .btn[type="submit"] {
     align-self: flex-end;
@@ -106,44 +116,69 @@ html[data-theme="modern"] {
     line-height: 20px;
   }
 
-  /* Listes : des lignes séparées par un trait plutôt que des cartes */
+  /* Vues encadrées : liste du chat, queue, historique */
+  .side-panel .overflow-y-auto:not(ul) {
+    margin: 8px 8px 0;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--color-ground);
+  }
+  .side-panel .list.overflow-y-auto {
+    margin-bottom: 8px;
+  }
+  .side-panel > form {
+    padding: 8px;
+    border: 0;
+  }
+  .side-panel > form > div {
+    border-color: var(--line-strong);
+  }
+  .chat-event-icon {
+    background: none;
+    color: var(--accent);
+  }
+
+  /* Lignes alternées, comme dans un gestionnaire de fichiers */
   .list {
     padding: 0;
   }
   .list > .space-y-2 > *,
   .list > :not(.space-y-2, .empty, p) {
     margin: 0;
-    padding: 10px 16px;
+    padding: 8px 12px;
     border: 0;
     border-radius: 0;
     background: none;
   }
-  .list > .space-y-2 > :not(:last-child),
-  .list > :not(.space-y-2, .empty, p) {
-    border-bottom: 1px solid var(--line);
+  .list > .space-y-2 > :nth-child(even),
+  .list > :not(.space-y-2, .empty, p):nth-child(even) {
+    background: #121415;
+  }
+  .list > .space-y-2 > :hover,
+  .list > :not(.space-y-2, .empty, p):hover {
+    background: var(--selection-hover);
   }
 
-  /* Onglets */
+  /* Onglets : l'onglet ouvert a la couleur du panneau et un trait bleu en haut */
+  .tabs {
+    padding: 0;
+    background: var(--header);
+  }
   .tab {
-    position: relative;
-    isolation: isolate;
     border: 0;
-    color: var(--color-zinc-200);
-    font-size: 14px;
+    border-right: 1px solid var(--line);
+    color: var(--color-zinc-300);
+    font-size: 13px;
     font-weight: 400;
     transition: none;
   }
-  .tab:hover::before {
-    content: "";
-    position: absolute;
-    inset: 6px 2px;
-    z-index: -1;
-    border-radius: 6px;
-    background: #1f1f1f;
+  .tab:hover {
+    background: var(--selection-hover);
   }
   .tab[aria-current] {
-    font-weight: 600;
-    box-shadow: inset 0 -2px var(--tab-active);
+    background: var(--color-panel);
+    color: #fff;
+    box-shadow: inset 0 3px var(--accent);
   }
   .tab > svg {
     color: var(--color-zinc-400);
@@ -160,79 +195,76 @@ html[data-theme="modern"] {
   .counter {
     min-width: 20px;
     padding: 0 6px;
-    border-radius: 999px;
-    background: var(--color-raised);
+    border-radius: 4px;
+    background: #3b4045;
     font-size: 12px;
-    font-weight: 500;
     line-height: 18px;
     text-align: center;
   }
   .label {
-    padding: 0 7px;
-    border: 1px solid var(--line-strong);
-    border-radius: 999px;
+    padding: 0;
+    border: 0;
     background: none;
     color: var(--color-zinc-400);
     font-size: 12px;
-    font-weight: 500;
     line-height: 18px;
-  }
-  .label-lossless {
-    border-color: #9e6a03;
-    color: var(--color-amber-300);
   }
 
   /* Choix entre deux options */
   .segmented {
     gap: 0;
     padding: 0;
-    border: 0;
-    border-radius: 6px;
+    border: 1px solid var(--line-strong);
+    border-radius: 5px;
     background: var(--color-raised);
     font-size: 12px;
   }
   .segmented > button {
+    margin: -1px;
     padding: 3px 12px;
     border: 1px solid transparent;
-    border-radius: 6px;
+    border-radius: 5px;
     color: var(--color-zinc-200);
     line-height: 20px;
     transition: none;
   }
   .segmented > :is([aria-pressed="true"], [data-selected]) {
-    border-color: #6b6b6b;
-    background: var(--color-ground);
+    border-color: var(--accent);
+    background: var(--selection);
     color: #fff;
-    font-weight: 600;
   }
 
   .switch {
     flex-shrink: 0;
-    width: 48px;
-    height: 24px;
+    width: 38px;
+    height: 20px;
     padding: 0;
     border: 1px solid var(--line-strong);
-    border-radius: 6px;
+    border-radius: 10px;
     background: var(--color-raised);
     cursor: pointer;
   }
   .switch-knob {
     display: block;
-    width: 23px;
-    height: 24px;
+    width: 20px;
+    height: 20px;
     margin: -1px;
-    border: 1px solid #6b6b6b;
-    border-radius: 6px;
-    background: var(--color-ground);
+    border: 1px solid #7c848b;
+    border-radius: 50%;
+    background: var(--color-raised);
   }
   .switch[aria-checked="true"] {
-    border-color: var(--color-indigo-500);
-    background: var(--color-indigo-500);
+    border-color: var(--accent);
+    background: #2a6283;
   }
   .switch[aria-checked="true"] > .switch-knob {
     margin-left: auto;
-    border-color: var(--color-indigo-500);
-    background: #fff;
+    border-color: var(--accent);
+  }
+
+  /* Au-dessus du panneau de lecture */
+  .toast {
+    bottom: 88px;
   }
 
   /* Accueil */
@@ -251,6 +283,10 @@ html[data-theme="modern"] {
   .lobby > .max-w-3xl {
     padding: 0 16px;
   }
+  .lobby .list {
+    border-radius: 0 0 4px 4px;
+    background: var(--color-ground);
+  }
   .lobby-field {
     padding: 0;
     border: 0;
@@ -259,30 +295,25 @@ html[data-theme="modern"] {
   .lobby-field > label {
     color: var(--color-zinc-100);
     font-size: 14px;
-    font-weight: 600;
   }
 
-  /* Salons enregistrés : un repère bleu à gauche du salon ouvert */
+  /* Salons enregistrés */
   .nav-item {
-    position: relative;
     border-color: transparent;
-    border-radius: 6px;
     color: var(--color-zinc-200);
     font-size: 14px;
     line-height: 20px;
     padding-block: 5px;
+    transition: none;
   }
-  .nav-item-current {
-    background: #1f1f1f;
-    font-weight: 600;
+  .nav-item:hover {
+    background: var(--selection-hover);
   }
-  .nav-item-current::before {
-    content: "";
-    position: absolute;
-    inset: 4px auto 4px -8px;
-    width: 4px;
-    border-radius: 6px;
-    background: var(--color-indigo-500);
+  .nav-item-current,
+  .nav-item-current:hover {
+    border-color: var(--accent);
+    background: var(--selection);
+    color: #fff;
   }
 
   /* Réglages : un seul encart, une ligne par réglage */
@@ -292,14 +323,15 @@ html[data-theme="modern"] {
   }
   .dialog-head {
     margin: 0;
-    padding: 12px 16px;
+    padding: 10px 16px;
+    background: var(--header);
   }
   .settings-list {
     margin: 0;
   }
   .settings-list > * {
-    margin: 0;
-    padding: 14px 16px;
+    margin: 0 16px;
+    padding: 14px 0;
     border: 0;
     border-radius: 0;
     background: none;
@@ -309,7 +341,7 @@ html[data-theme="modern"] {
   }
   .settings-list .text-xs {
     font-size: 14px;
-    font-weight: 600;
+    font-weight: 500;
   }
   .settings-list p {
     font-size: 12px;
@@ -319,48 +351,27 @@ html[data-theme="modern"] {
     color: var(--color-zinc-400);
   }
 
-  /* Platine */
-  .side-panel {
-    background: var(--color-ground);
-  }
   .export-bar {
-    padding-bottom: 10px;
-    border-bottom: 1px solid var(--line);
-  }
-  .stage-badge > .btn {
-    height: 22px;
-    padding-block: 0;
-  }
-  .stage-play {
-    border-radius: 6px;
-  }
-  .stage-skip {
-    height: 32px;
-    padding: 0 12px;
+    padding: 8px 8px 0;
   }
 
-  /* Assez haute, elle devient un encart : bandeau en haut, commandes en bas. */
-  @container stage (height >= 591px) {
-    .stage {
-      padding: 0;
-    }
-    .stage-status {
-      height: 44px;
-      max-width: none;
-      padding: 0 16px;
-      border-bottom: 1px solid var(--line);
-    }
-    .stage-center {
-      padding: 0 16px;
-    }
-    .stage-bottom {
-      max-width: none;
-      padding: 12px 16px 16px;
-      border-top: 1px solid var(--line);
-      background: var(--color-panel);
-    }
-    .stage-bottom > * + * {
-      margin-top: 8px;
-    }
+  /* Choix de dossier */
+  .folder-picker > :first-child {
+    background: var(--header);
+  }
+  .folder-list {
+    background: var(--color-ground);
+  }
+  .folder-list .folder-row {
+    border: 0;
+  }
+  .folder-list .folder-row:nth-child(even) {
+    background: #121415;
+  }
+  .folder-row:hover {
+    background: var(--selection-hover);
+  }
+  .folder-row:has([aria-current]) {
+    background: var(--selection);
   }
 }
