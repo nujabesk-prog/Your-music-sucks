@@ -16,7 +16,7 @@ Les morceaux reçus sont effacés à la sortie du salon, sauf si vous choisissez
 
 Aucun compte à créer ni serveur à héberger : par défaut, le chat et les morceaux passent, chiffrés, par les relais publics d'[Iroh](https://www.iroh.computer).
 
-Disponible pour Linux, Windows et macOS, en français et en anglais. Version actuelle : 0.2.2.
+Disponible pour Linux, Windows et macOS, en français et en anglais. Version actuelle : 0.2.3.
 
 > Tous les membres d'un salon doivent utiliser la même version. La 0.2.0 ne lit pas les tickets courts de la 0.2.1.
 
