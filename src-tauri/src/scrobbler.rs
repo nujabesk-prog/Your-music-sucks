@@ -42,6 +42,15 @@ enum Recognition {
     Unknown,
 }
 
+/// Morceau passé : sa recherche s'arrête, sinon elle l'annoncerait à la place du suivant.
+impl Drop for Recognition {
+    fn drop(&mut self) {
+        if let Self::Searching(task) = self {
+            task.abort();
+        }
+    }
+}
+
 /// Temps d'écoute à partir duquel un morceau compte, ou `None` s'il est trop court.
 fn needed_time(duration_ms: u64) -> Option<Duration> {
     match duration_ms {
@@ -75,12 +84,16 @@ impl Listening {
         }
     }
 
+    fn is_heard_enough(&self) -> bool {
+        needed_time(self.duration_ms).is_some_and(|needed| self.heard >= needed)
+    }
+
     /// Écoute à envoyer, une seule fois, dès que le morceau a été assez écouté et reconnu.
     fn take_scrobble(&mut self) -> Option<Scrobble> {
         let Recognition::Found(song) = &self.song else {
             return None;
         };
-        if self.done || self.heard < needed_time(self.duration_ms)? {
+        if self.done || !self.is_heard_enough() {
             return None;
         }
         self.done = true;
@@ -146,15 +159,23 @@ pub fn spawn_scrobbler(app: AppHandle) {
                 }
             }
 
-            let current = {
+            let (active_id, current) = {
                 let room = state.room.lock().await;
                 let room = room.state();
-                room.playback
-                    .current_track
-                    .as_ref()
+                let active = room.playback.current_track.as_ref();
+                let playing = active
                     .filter(|_| room.playback.status == PlaybackStatus::Playing)
-                    .map(|track| (track.clone(), track.added_by == room.local_peer_id))
+                    .map(|track| (track.clone(), track.added_by == room.local_peer_id));
+                (active.map(|track| track.id), playing)
             };
+            // Morceau passé ou salon quitté. Une écoute déjà valable attend encore sa recherche.
+            if listening.as_ref().is_some_and(|l| {
+                active_id != Some(l.track_id) && (l.done || !l.is_heard_enough())
+            }) {
+                listening = None;
+                state.lastfm.set_current(None);
+                emit_status(&app);
+            }
             let hearing = match &current {
                 Some((track, _)) => {
                     let audio = state.audio.lock().await;
@@ -258,6 +279,26 @@ mod tests {
         let mut listened = listening(200_000);
         listened.tick(listened.last_tick + Duration::from_secs(8 * 3_600), true);
         assert_eq!(listened.heard, MAX_COUNTED);
+    }
+
+    #[tokio::test]
+    async fn a_skipped_song_is_no_longer_searched() {
+        struct Stopped(Option<tokio::sync::oneshot::Sender<()>>);
+        impl Drop for Stopped {
+            fn drop(&mut self) {
+                let _ = self.0.take().map(|stopped| stopped.send(()));
+            }
+        }
+        let (sender, stopped) = tokio::sync::oneshot::channel();
+        let guard = Stopped(Some(sender));
+        let mut listened = listening(200_000);
+        listened.song = Recognition::Searching(tauri::async_runtime::spawn(async move {
+            let _guard = guard;
+            std::future::pending().await
+        }));
+        drop(listened);
+        let stopped = tokio::time::timeout(Duration::from_secs(5), stopped).await;
+        assert!(stopped.is_ok(), "la recherche continue");
     }
 
     #[test]

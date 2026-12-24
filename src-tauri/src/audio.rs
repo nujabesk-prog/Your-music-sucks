@@ -493,7 +493,13 @@ impl AudioEngine {
     fn run(mut self, rx: mpsc::Receiver<EngineCmd>) {
         let mut last_check = Instant::now();
         loop {
-            match rx.recv_timeout(OUTPUT_CHECK_INTERVAL) {
+            // Sans morceau, rien à surveiller : le fil dort jusqu'à la prochaine commande.
+            let received = if self.track.is_some() {
+                rx.recv_timeout(OUTPUT_CHECK_INTERVAL)
+            } else {
+                rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+            };
+            match received {
                 Ok(cmd) => self.handle(cmd),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
