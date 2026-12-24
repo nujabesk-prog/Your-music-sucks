@@ -205,3 +205,47 @@ fn odd_titles_never_panic_or_yield_empty_names() {
         }
     }
 }
+
+/// Titres relevés sur YouTube.
+#[test]
+fn drops_years_hashtags_and_rip_notes_around_the_name() {
+    for (title, artist, track) in [
+        ("[Acid Techno] Brain 3 - Acid Fly (Robot Mix) [Brain Recordings] 1996", "Brain 3", "Acid Fly (Robot Mix)"),
+        ("Tomoko Aran - I'm In Love [Warner Bros. Records] 1983", "Tomoko Aran", "I'm In Love"),
+        ("Phyzix - MADA (Official Video) 2024", "Phyzix", "MADA"),
+        ("Akhenaton - La Face B - 1995 (MAXI)", "Akhenaton", "La Face B"),
+        ("Ecsta - Deal [1994] HQ Vinyl", "Ecsta", "Deal"),
+        ("Paul HZ - Tiens moi (Clip Officiel) #PaulHZ #TiensMoi #ChansonFrançaise", "Paul HZ", "Tiens moi"),
+        // Ici, l'année ou le mot-dièse est le titre.
+        ("The Smashing Pumpkins - 1979", "The Smashing Pumpkins", "1979"),
+        ("Bowling For Soup - 1985 (Official Video)", "Bowling For Soup", "1985"),
+        ("Charli xcx - 1999 (with Troye Sivan)", "Charli xcx", "1999 (with Troye Sivan)"),
+        ("Bryan Adams - Summer of 1969", "Bryan Adams", "Summer of 1969"),
+        ("The Chainsmokers - #SELFIE (Official Music Video)", "The Chainsmokers", "#SELFIE"),
+        ("Stromae - Quand c'est ? #1", "Stromae", "Quand c'est ? #1"),
+    ] {
+        assert_eq!(unaided(TrackSource::YouTube, title, "x"), pair(artist, track), "{title}");
+    }
+}
+
+#[test]
+fn unseparated_titles_are_sent_only_once_confirmed() {
+    for (title, artist, track) in [
+        ("NOT SURE (Official Music Video) Cheema Y", "Cheema Y", "NOT SURE"),
+        ("Cheema Y (Official Music Video) NOT SURE", "Cheema Y", "NOT SURE"),
+    ] {
+        assert_eq!(aided(title, "x", &[(artist, track)]), pair(artist, track), "{title}");
+        assert_eq!(aided(title, "x", &[]), None, "{title}");
+    }
+    // La chaîne d'un artiste passe avant ce que l'on devine du titre.
+    let title = "Halo (Official Video) Live";
+    assert_eq!(aided(title, "BeyoncéVEVO", &[("Live", "Halo")]), pair("Beyoncé", "Halo Live"));
+    // Un invité n'est jamais pris pour l'artiste.
+    let known = [("Snoop Dogg", "Still D.R.E.")];
+    assert_eq!(aided("Still D.R.E. ft. Snoop Dogg", "Un fan", &known), None);
+    // Un genre placé devant l'artiste n'est retiré que si c'est confirmé.
+    let title = "Rare Black Metal Band : Rhan Tegoth - Ad infinitum";
+    let known = [("Rhan Tegoth", "Ad infinitum")];
+    assert_eq!(aided(title, "x", &known), pair("Rhan Tegoth", "Ad infinitum"));
+    assert_eq!(aided(title, "x", &[]), pair("Rare Black Metal Band : Rhan Tegoth", "Ad infinitum"));
+}

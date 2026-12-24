@@ -49,7 +49,7 @@ const NOISE_WORDS: &[&str] = &[
     "videoclip", "audio", "clip", "lyric", "lyrics", "paroles", "letra", "visualizer",
     "visualiser", "hd", "hq", "4k", "uhd", "1080p", "720p", "remaster", "remastered", "stream",
     "mv", "pv", "m/v", "full", "album", "track", "version", "with", "avec", "explicit", "clean",
-    "in", "en", "digital", "new", "upgrade", "color", "coded",
+    "in", "en", "digital", "new", "upgrade", "color", "coded", "maxi", "vinyl", "vinyle", "rip",
 ];
 
 /// Mots qui distinguent un remix de l'original : la parenthèse est gardée.
@@ -239,6 +239,10 @@ fn read_video(raw_title: &str, channel: Option<&str>, trust_channel: bool) -> Re
         candidates.extend(as_read);
         // « Titre - Artiste » : seulement si MusicBrainz le confirme.
         candidates.extend(Song::new(&without_guests(&title), &artist));
+        // « Genre : Artiste - Titre »
+        if let Some((_, artist)) = artist.rsplit_once(" : ").filter(|_| strong) {
+            candidates.extend(Song::new(artist, &title));
+        }
     }
     if let Some(channel) = channel {
         let (channel_artist, is_artist) = artist_of_channel(channel);
@@ -248,10 +252,25 @@ fn read_video(raw_title: &str, channel: Option<&str>, trust_channel: bool) -> Re
         }
         candidates.extend(whole_title);
     }
+    if artist.is_none() && fallback.is_none() {
+        candidates.extend(guess_without_separator(&strip_title_prefix(raw_title)));
+    }
     Reading::Guess {
         candidates,
         fallback,
     }
+}
+
+/// Lectures d'un titre sans séparateur, à n'envoyer que si MusicBrainz les confirme.
+fn guess_without_separator(title: &str) -> Vec<Song> {
+    static MIDDLE: LazyLock<Regex> = LazyLock::new(|| rule(r"^([^()]+)\(([^()]+)\)([^()]+)$"));
+
+    // « Titre (Official Video) Artiste », ou l'inverse.
+    if let Some(found) = MIDDLE.captures(title).filter(|found| is_noise(&found[2], true)) {
+        let (left, right) = (&found[1], &found[3]);
+        return [Song::new(right, left), Song::new(left, right)].into_iter().flatten().collect();
+    }
+    Vec::new()
 }
 
 #[allow(clippy::expect_used)]
@@ -346,7 +365,10 @@ fn clean_title(raw: &str) -> String {
             r"(?i)\s[-–—|]\s(of+icial\s*|of+iciel\s*)?((music|lyrics?|hd)\s*)?(video|audio|visuali[sz]er|clip)(\s+of+iciel)?$",
             r"(?i)\s(of+icial|of+iciel)\s+((music|lyrics?|hd)\s+)?(video|audio|visuali[sz]er|clip)$",
             r"(?i)\s(vid[ée]o\s?)?clip\sof+ici[ae]l.*$",
+            r"(?i)\s(hd|hq)\s+(vinyle?|audio|sound|rip)$",
+            r"(?i)\svinyle?\s+rip$",
             r"\s(HD|HQ|4K)$",
+            r"\s[-–—]\s(19|20)[0-9]{2}$",
             r"\s\|\s.*$",
         ]
         .map(|pattern| (rule(pattern), ""))
@@ -354,8 +376,18 @@ fn clean_title(raw: &str) -> String {
     });
     static WHOLE_QUOTE: LazyLock<Regex> = LazyLock::new(|| rule(r#"^["“](.+)["”]$"#));
 
+    // « Titre [Label] 1996 » : une année seule n'est retirée qu'après une parenthèse, car elle
+    // peut faire partie du titre.
+    static YEAR_AFTER_BRACKET: LazyLock<Regex> =
+        LazyLock::new(|| rule(r"([)\]])\s*(?:19|20)[0-9]{2}\s*$"));
+    // « #Artiste #Titre #Clip » : un seul mot-dièse peut être le titre, comme « #SELFIE ».
+    static HASHTAGS: LazyLock<Regex> =
+        LazyLock::new(|| rule(r"(?:\s+#[^\s#0-9][^\s#]*){2,}\s*$"));
+
+    let untagged = HASHTAGS.replace(raw, "");
+    let dated = YEAR_AFTER_BRACKET.replace(&untagged, "$1");
     let mut title = BRACKETS
-        .replace_all(raw, |found: &regex_lite::Captures| {
+        .replace_all(&dated, |found: &regex_lite::Captures| {
             let round = found.get(1).is_some();
             let inner = (1..=4).find_map(|i| found.get(i)).map_or("", |m| m.as_str());
             if is_noise(inner, round) {
