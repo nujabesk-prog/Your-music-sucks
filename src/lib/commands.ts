@@ -58,6 +58,30 @@ export function parseLiveDelay(args: string): number | null {
   return delay <= MAX_LIVE_DELAY_SECS ? delay : null;
 }
 
+/** Aide des commandes, « commande — effet » : pour `!help` et la fenêtre d'aide. */
+export function commandHelp(): string[] {
+  return [
+    t(
+      "!play <URL ou recherche> — Ajoute YouTube, SoundCloud ou lien Spotify",
+    ),
+    t(
+      "!live — Votre tour venu, tout le monde entend votre entrée son (instrument, Ableton...)",
+    ),
+    t(
+      "!live --20 — Pareil, avec 20 secondes pour vous préparer (60 au maximum)",
+    ),
+    t(
+      "!endlive — Termine le live (hôte et personne en live), sinon il s'arrête après 60 secondes sans son",
+    ),
+    t("!skip — Passe votre morceau ou lance un vote de majorité stricte"),
+    t("!pause / !resume — Met en pause ou reprend pour tout le salon"),
+    t("!queue — Affiche la queue (local)"),
+    t("!np — Affiche le morceau en cours et son format réel (local)"),
+    t("!help — Affiche cette aide (local uniquement)"),
+    t("Glisser-déposer — Partage un fichier audio dans le salon"),
+  ];
+}
+
 function pushLocalCard(
   kind: ChatEntry["kind"],
   content: string,
@@ -95,26 +119,7 @@ export async function executeChatInput(rawInput: string): Promise<void> {
       pushLocalCard(
         "help_local",
         t("Commandes disponibles (préfixes ! ou m!)"),
-        [
-          t(
-            "!play <URL ou recherche> — Ajoute YouTube, SoundCloud ou lien Spotify",
-          ),
-          t(
-            "!live — Votre tour venu, tout le monde entend votre entrée son (instrument, Ableton...)",
-          ),
-          t(
-            "!live --20 — Pareil, avec 20 secondes pour vous préparer (60 au maximum)",
-          ),
-          t(
-            "!endlive — Termine le live (hôte et personne en live), sinon il s'arrête après 60 secondes sans son",
-          ),
-          t("!skip — Passe votre morceau ou lance un vote de majorité stricte"),
-          t("!pause / !resume — Met en pause ou reprend pour tout le salon"),
-          t("!queue — Affiche la queue (local)"),
-          t("!np — Affiche le morceau en cours et son format réel (local)"),
-          t("!help — Affiche cette aide (local uniquement)"),
-          t("Glisser-déposer — Partage un fichier audio dans le salon"),
-        ].join("\n"),
+        commandHelp().join("\n"),
       );
       return;
     }

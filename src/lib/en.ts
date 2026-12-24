@@ -5,6 +5,46 @@
 
 /** Textes écrits dans l'interface : `t()` refuse à la compilation une clé absente d'ici. */
 export const interfaceEn = {
+  // Aide
+  "Aide":
+    "Help",
+  "Créer ou rejoindre un salon":
+    "Create or join a room",
+  "À l'accueil, choisissez un pseudo et un nom de salon, puis cliquez sur « Ouvrir en Privé ». Dans le salon, « Copier le ticket » donne un code court à envoyer à vos amis.":
+    "On the home screen, pick a nickname and a room name, then click “Open as private”. In the room, “Copy ticket” gives you a short code to send to your friends.",
+  "Pour rejoindre un salon, collez son ticket dans « Rejoindre avec un ticket ». Tout le monde doit avoir la même version de l'app.":
+    "To join a room, paste its ticket under “Join with a ticket”. Everyone needs the same version of the app.",
+  "Ajouter de la musique":
+    "Add music",
+  "Glissez un fichier audio dans la fenêtre : il est envoyé sans perte de qualité. Ou tapez !play dans le chat, suivi d'un lien YouTube, SoundCloud ou Spotify, ou d'une recherche.":
+    "Drop an audio file into the window: it is sent without any loss of quality. Or type !play in the chat, followed by a YouTube, SoundCloud or Spotify link, or by a search.",
+  "Les morceaux reçus sont effacés quand vous quittez le salon. Pour en garder un, cliquez sur « Enregistrer » ; pour tous les garder, activez « Garder les morceaux joués » dans les réglages.":
+    "Received tracks are deleted when you leave the room. To keep one, click “Save”; to keep them all, turn on “Keep played tracks” in the settings.",
+  "L'hôte choisit l'ordre de passage dans l'onglet « Queue » : « Chacun son tour » (un morceau par personne) ou « Libre » (ordre d'ajout, que l'hôte peut changer). Vous pouvez retirer vos morceaux, et l'hôte tous.":
+    "The host picks the playing order in the “Queue” tab: “Take turns” (one track per person) or “Free” (order of addition, which the host can change). You can remove your own tracks, and the host can remove any.",
+  "Commandes du chat":
+    "Chat commands",
+  "Dans un salon, les boutons « Entrée » et « Sortie », en haut, ouvrent ces réglages. La sortie est ce que vous entendez. L'entrée est ce que le salon entend pendant vos lives, et seulement à ce moment-là.":
+    "In a room, the “Input” and “Output” buttons at the top open these settings. The output is what you hear. The input is what the room hears during your live sets, and only then.",
+  "Guitare ou micro : choisissez la prise où il est branché, « Prise 1 » ou « Prise 2 », et le son sortira des deux côtés. Synthé en stéréo : « Prises 1 et 2 ».":
+    "Guitar or microphone: pick the jack it is plugged into, “Jack 1” or “Jack 2”, and it plays on both sides. Stereo synth: “Jacks 1 and 2”.",
+  "Ableton ou un autre logiciel : choisissez l'entrée « Son de l'ordinateur ». Tout ce que joue l'ordinateur part alors dans le salon, notifications comprises. Un logiciel réglé en ASIO n'est pas entendu : réglez-le sur MME/DirectX ou WASAPI.":
+    "Ableton or another program: pick the “Computer sound” input. Everything the computer plays then goes to the room, notifications included. A program set to ASIO is not heard: set it to MME/DirectX or WASAPI.",
+  "Ableton ou un autre logiciel : installez un câble audio virtuel comme BlackHole, envoyez-y le son du logiciel, puis choisissez-le comme entrée.":
+    "Ableton or another program: install a virtual audio cable such as BlackHole, send the program's sound to it, then pick it as the input.",
+  "Ableton ou un autre logiciel : choisissez l'entrée « Son de l'ordinateur ». Tout ce que joue l'ordinateur part alors dans le salon, notifications comprises. Si elle manque dans la liste, installez pulseaudio-utils (libpulse sous Arch).":
+    "Ableton or another program: pick the “Computer sound” input. Everything the computer plays then goes to the room, notifications included. If it is missing from the list, install pulseaudio-utils (libpulse on Arch).",
+  "« M'entendre » vous fait entendre votre entrée pendant un test ou un live. Avec un micro, mettez un casque pour éviter le sifflement.":
+    "“Hear myself” lets you hear your input during a test or a live set. With a microphone, wear headphones to avoid feedback.",
+  "Jouer en live":
+    "Play live",
+  "Réglez votre entrée et vérifiez-la avec « Tester le niveau » : le salon n'entend rien. Tapez ensuite !live pour prendre un tour dans la queue, ou !live --20 pour avoir 20 secondes de préparation quand il arrive.":
+    "Set up your input and check it with “Test the level”: the room hears nothing. Then type !live to take a turn in the queue, or !live --20 to get 20 seconds to prepare when it comes.",
+  "Tapez !endlive pour finir. Le live s'arrête aussi après 60 secondes sans son.":
+    "Type !endlive to finish. The live also stops after 60 seconds without sound.",
+  "Le mode d'emploi complet est [sur GitHub](repository).":
+    "The full guide is [on GitHub](repository).",
+
   // Crédits
   "Crédits":
     "Credits",
