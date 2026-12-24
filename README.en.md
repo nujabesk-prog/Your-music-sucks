@@ -16,7 +16,7 @@ Received tracks are deleted when you leave the room, unless you choose to keep t
 
 No account to create and no server to host: by default, chat and tracks go, encrypted, through [Iroh](https://www.iroh.computer)'s public relays.
 
-Available for Linux, Windows and macOS, in French and English. Current version: 0.2.1.
+Available for Linux, Windows and macOS, in French and English. Current version: 0.2.2.
 
 > Everyone in a room must use the same version. 0.2.0 cannot read the short tickets of 0.2.1.
 
