@@ -126,6 +126,14 @@ fn is_named(text: &str) -> bool {
     text.chars().any(char::is_alphanumeric)
 }
 
+/// Nom à afficher sans rien demander en ligne, ou `None` pour garder le titre d'origine.
+pub fn shown_name(track: &Track) -> Option<Song> {
+    match read_track(track) {
+        Reading::Sure(song) => Some(song),
+        Reading::Guess { fallback, .. } => fallback,
+    }
+}
+
 /// Choisit la première lecture que MusicBrainz connaît, sinon la lecture par défaut.
 pub fn corroborate(
     candidates: &[Song],
@@ -205,9 +213,6 @@ fn artist_of_channel(channel: &str) -> (String, bool) {
     static SUFFIX: LazyLock<Regex> =
         LazyLock::new(|| rule(r"(?i)\s+(official|officiel|officielle|music|channel|tv)+$"));
     let channel = channel.trim();
-    if let Some(name) = channel.strip_suffix(" - Topic") {
-        return (name.to_string(), true);
-    }
     if let Some(name) = channel.strip_suffix("VEVO") {
         // « PinkFloydVEVO » : les noms de chaînes VEVO n'ont pas d'espaces.
         let mut spaced = String::new();
@@ -225,6 +230,14 @@ fn artist_of_channel(channel: &str) -> (String, bool) {
 }
 
 fn read_video(raw_title: &str, channel: Option<&str>, trust_channel: bool) -> Reading {
+    // Une chaîne « - Topic » ne met que le titre : « Money - 2011 Remaster » n'a pas d'artiste.
+    if let Some(artist) = channel.and_then(|channel| channel.trim().strip_suffix(" - Topic")) {
+        let song = Song::new(artist, &clean_title(raw_title));
+        return Reading::Guess {
+            candidates: song.clone().into_iter().collect(),
+            fallback: song,
+        };
+    }
     let (artist, title, strong) = split_video_title(raw_title);
     let mut candidates = Vec::new();
     let mut fallback = None;

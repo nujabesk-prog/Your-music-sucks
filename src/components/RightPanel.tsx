@@ -25,6 +25,7 @@ import { executeChatInput } from "../lib/commands";
 import { errorText, t, tBackend, tExact } from "../lib/i18n";
 import { isSameTrack, replayFavorite, replayHistoryItem } from "../lib/replay";
 import { saveTrack } from "../lib/saveTrack";
+import { useShownNames } from "../lib/trackNames";
 import { useChatScroll } from "../lib/useChatScroll";
 import { useTrackCover } from "../lib/useTrackCover";
 import { apiToggleFavorite } from "../lib/tauri";
@@ -147,6 +148,7 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
   const badge = formatQualityBadge(track.quality, track.source);
   const retro = useIsRetro();
   const safeCoverUrl = useTrackCover(track);
+  const { title, artist, original } = useShownNames()(track);
 
   if (retro) {
     return (
@@ -163,9 +165,9 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
           />
         )}
         <div className="min-w-0 flex-1">
-          <div className="truncate text-white">{track.title}</div>
+          <div title={original} className="truncate text-white">{title}</div>
           <div className="truncate text-zinc-400">
-            {tExact(track.artist)} · {track.added_by_name}
+            {artist} · {track.added_by_name}
           </div>
           <div className="text-zinc-400">
             {badge} · {formatDuration(track.duration_ms)}
@@ -195,11 +197,11 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
       </div>
 
       <div className="min-w-0 flex-1">
-        <div className="truncate text-xs font-medium text-zinc-100">
-          {track.title}
+        <div title={original} className="truncate text-xs font-medium text-zinc-100">
+          {title}
         </div>
         <div className="mt-0.5 truncate text-small text-zinc-400">
-          {tExact(track.artist)} · {track.added_by_name}
+          {artist} · {track.added_by_name}
         </div>
         <div className="mt-1 flex items-center gap-2">
           <span className="label whitespace-nowrap">{badge}</span>
@@ -252,6 +254,7 @@ export function RightPanel({ shown }: { shown: boolean }) {
   const setFavorites = useRoomStore((s) => s.setFavorites);
   const showToast = useRoomStore((s) => s.showToast);
   const setPanelOpen = useRoomStore((s) => s.setPanelOpen);
+  const shownName = useShownNames();
 
   const [input, setInput] = useState("");
   const [membersOpen, setMembersOpen] = useState(false);
@@ -488,6 +491,7 @@ export function RightPanel({ shown }: { shown: boolean }) {
                 sessionHistory.map((item) => {
                   const favorite = favorites.find((f) => isSameTrack(f, item));
                   const isFav = favorite !== undefined;
+                  const name = shownName(item.track);
                   const favPayload: FavoriteTrack = {
                     id: item.id,
                     title: item.title,
@@ -504,11 +508,11 @@ export function RightPanel({ shown }: { shown: boolean }) {
                       className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-ground/70 p-2.5"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-medium text-zinc-100">
-                          {item.title}
+                        <div title={name.original} className="truncate text-xs font-medium text-zinc-100">
+                          {name.title}
                         </div>
                         <div className="mt-0.5 truncate text-small text-zinc-400">
-                          {tExact(item.artist)} · {item.added_by_name}
+                          {name.artist} · {item.added_by_name}
                         </div>
                         <div className="mt-1 flex items-center gap-2 text-tiny text-zinc-500">
                           <span>{item.quality_badge}</span>

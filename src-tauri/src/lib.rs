@@ -113,6 +113,7 @@ pub fn run() {
             commands::toggle_favorite,
             commands::get_user_settings,
             commands::update_user_settings,
+            commands::get_shown_names,
             commands::get_lastfm_status,
             commands::connect_lastfm,
             commands::cancel_lastfm_connection,

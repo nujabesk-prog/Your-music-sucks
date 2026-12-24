@@ -14,6 +14,7 @@ use std::time::Duration;
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::cover_lookup::LOOKUP_USER_AGENT;
 use crate::song_names::Song;
@@ -68,6 +69,7 @@ pub struct LastfmAccount {
 /// Morceau en cours vu par last.fm. Sans artiste, il n'a pas été reconnu.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CurrentSong {
+    pub track_id: Uuid,
     pub title: String,
     pub artist: Option<String>,
 }

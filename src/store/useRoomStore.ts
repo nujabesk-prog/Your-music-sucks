@@ -10,6 +10,7 @@ import {
   type RoomState,
   type SavedChannel,
   type SessionHistoryItem,
+  type TrackName,
   type UserSettings,
   type YtDlpStatus,
 } from "../types/room";
@@ -47,6 +48,8 @@ interface RoomStoreState {
   positionAnchorMs: number;
   positionSyncedAt: number;
   coverReadyVersions: Record<string, number>;
+  /** Noms nettoyés, par morceau ; `null` : garder le titre d'origine. */
+  trackNames: Record<string, TrackName | null>;
 
   applyRoomState: (state: RoomState) => void;
   setTicket: (ticket: string | null) => void;
@@ -70,6 +73,9 @@ interface RoomStoreState {
   showToast: (text: string, tone?: "info" | "success" | "error") => void;
   clearToast: () => void;
   markCoverReady: (trackId: string) => void;
+  /** Ajoute des noms sans remplacer ceux déjà connus. */
+  addTrackNames: (names: Record<string, TrackName | null>) => void;
+  correctTrackName: (trackId: string, name: TrackName) => void;
   resetSession: () => void;
 }
 
@@ -115,6 +121,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   positionAnchorMs: 0,
   positionSyncedAt: 0,
   coverReadyVersions: {},
+  trackNames: {},
 
   applyRoomState: (roomState) => {
     const active = roomState.room_name.trim().length > 0;
@@ -205,6 +212,12 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
       },
     })),
 
+  addTrackNames: (names) =>
+    set((prev) => ({ trackNames: { ...names, ...prev.trackNames } })),
+
+  correctTrackName: (trackId, name) =>
+    set((prev) => ({ trackNames: { ...prev.trackNames, [trackId]: name } })),
+
   resetSession: () =>
     set({
       inRoom: false,
@@ -217,5 +230,6 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
       positionAnchorMs: 0,
       positionSyncedAt: 0,
       coverReadyVersions: {},
+      trackNames: {},
     }),
 }));

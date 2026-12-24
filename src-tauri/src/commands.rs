@@ -34,6 +34,7 @@ use crate::room::{
     SkipOutcome, Track, TrackSource,
 };
 use crate::scrobbler::{emit_status, send_waiting};
+use crate::song_names::{shown_name, Song};
 use crate::storage::{
     enforce_lru_cache_limit, now_unix_secs, FavoriteTrack, SavedChannel, StorageManager,
     UserSettings, COVER_CACHE_MAX_BYTES,
@@ -1626,6 +1627,12 @@ pub async fn update_user_settings(
     }
 
     Ok(settings)
+}
+
+/// Nom nettoyé de chaque morceau, pour l'affichage. `None` : garder le titre d'origine.
+#[tauri::command]
+pub async fn get_shown_names(tracks: Vec<Track>) -> Vec<Option<Song>> {
+    tracks.iter().map(shown_name).collect()
 }
 
 #[tauri::command]

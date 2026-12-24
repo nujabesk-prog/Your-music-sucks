@@ -17,6 +17,7 @@ import type {
   RoomState,
   SavedChannel,
   Track,
+  TrackName,
   LastfmStatus,
   UserSettings,
   YtDlpStatus,
@@ -241,6 +242,13 @@ export async function apiToggleFavorite(
   track: FavoriteTrack,
 ): Promise<[boolean, FavoriteTrack[]]> {
   return invoke<[boolean, FavoriteTrack[]]>("toggle_favorite", { track });
+}
+
+/** Nom nettoyé de chaque morceau ; `null` s'il faut garder le titre d'origine. */
+export async function apiGetShownNames(
+  tracks: Track[],
+): Promise<(TrackName | null)[]> {
+  return invoke<(TrackName | null)[]>("get_shown_names", { tracks });
 }
 
 export async function apiGetLastfmStatus(): Promise<LastfmStatus> {

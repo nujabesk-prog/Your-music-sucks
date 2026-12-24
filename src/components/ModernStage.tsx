@@ -15,6 +15,7 @@ import { PanelToggles } from "./PanelToggles";
 import { currentLanguage, t, tExact } from "../lib/i18n";
 import { saveTrack } from "../lib/saveTrack";
 import { apiRequestSkip, apiTogglePlayPause } from "../lib/tauri";
+import { useShownNames } from "../lib/trackNames";
 import { useStage } from "../lib/useStage";
 import { useTrackCover } from "../lib/useTrackCover";
 import {
@@ -44,17 +45,18 @@ function describeQuality(quality: AudioQuality): string | null {
 
 function UpcomingRow({ track }: { track: Track }) {
   const coverUrl = useTrackCover(track);
+  const { title, artist, original } = useShownNames()(track);
   return (
-    <tr>
+    <tr title={original}>
       <td>
         {coverUrl ? (
           <img src={coverUrl} alt="" referrerPolicy="no-referrer" />
         ) : (
           <Music2 />
         )}
-        {track.title}
+        {title}
       </td>
-      <td>{tExact(track.artist)}</td>
+      <td>{artist}</td>
       <td>{track.added_by_name}</td>
       <td>{formatDuration(track.duration_ms)}</td>
     </tr>
@@ -117,6 +119,8 @@ export function ModernStage() {
     handleSeek,
   } = useStage();
 
+  const shownName = useShownNames();
+  const shown = track && shownName(track);
   const quality = track && describeQuality(track.quality);
 
   return (
@@ -171,10 +175,10 @@ export function ModernStage() {
           </div>
 
           <div className="now-text">
-            <h2>{track ? track.title : t("Aucun morceau en lecture")}</h2>
+            <h2 title={shown?.original}>{shown?.title ?? t("Aucun morceau en lecture")}</h2>
             <p>
               {track
-                ? tExact(track.artist)
+                ? shown?.artist
                 : t(
                     "Glissez un fichier FLAC/WAV/MP3 ou tapez !play <titre> dans le chat",
                   )}

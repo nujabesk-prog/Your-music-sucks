@@ -10,9 +10,10 @@ import {
 } from "./icons";
 import { DownloadStatus } from "./DownloadStatus";
 import { PanelToggles } from "./PanelToggles";
-import { t, tExact } from "../lib/i18n";
+import { t } from "../lib/i18n";
 import { saveTrack } from "../lib/saveTrack";
 import { apiRequestSkip, apiTogglePlayPause } from "../lib/tauri";
+import { useShownNames } from "../lib/trackNames";
 import { useStage } from "../lib/useStage";
 import { useRoomStore } from "../store/useRoomStore";
 import {
@@ -46,6 +47,8 @@ export function RetroStage() {
     toggleMute,
     handleSeek,
   } = useStage();
+  const shownName = useShownNames();
+  const shown = track && shownName(track);
   const plainMode = useRoomStore((s) => s.settings.plain_mode);
   const badge = track ? formatQualityBadge(track.quality, track.source) : null;
   const lossless = track ? isTrackLossless(track.quality) : false;
@@ -79,13 +82,13 @@ export function RetroStage() {
 
         {/* Métadonnées du morceau */}
         <div className="stage-meta mt-6 flex max-w-lg flex-col items-center text-center">
-          <h2 className="line-clamp-1 text-xl font-semibold tracking-tight text-white">
-            {track ? track.title : t("Aucun morceau en lecture")}
+          <h2 title={shown?.original} className="line-clamp-1 text-xl font-semibold tracking-tight text-white">
+            {shown?.title ?? t("Aucun morceau en lecture")}
           </h2>
           <p className="mt-1 line-clamp-1 text-sm text-zinc-400">
-            {track
+            {track && shown
               ? t("{artist} · ajouté par {name}", {
-                  artist: tExact(track.artist),
+                  artist: shown.artist,
                   name: track.added_by_name,
                 })
               : t(

@@ -9,6 +9,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { TopBar } from "./components/TopBar";
 import { VinylStage } from "./components/VinylStage";
 import { useNarrowWindow } from "./lib/useNarrowWindow";
+import { useTrackNamesSync } from "./lib/trackNames";
 import { currentLanguage, errorText, t } from "./lib/i18n";
 import {
   apiAddLocalFile,
@@ -64,6 +65,7 @@ function App() {
   const panelShown = !useNarrowWindow() || panelOpen;
 
   const theme = useRoomStore((s) => s.settings.theme);
+  useTrackNamesSync();
 
   // Les effets retirés par le mode sobre et l'apparence des thèmes sont dans `index.css`.
   // Le thème rétro n'a aucun de ces effets.

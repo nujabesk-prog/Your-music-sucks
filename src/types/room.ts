@@ -43,6 +43,12 @@ export interface Track {
   added_by_name: string;
 }
 
+/** Artiste et titre nettoyés, pour l'affichage. */
+export interface TrackName {
+  title: string;
+  artist: string;
+}
+
 /** Compte last.fm de l'utilisateur, tel que montré dans les réglages. */
 export interface LastfmStatus {
   /** Faux si l'app a été compilée sans clé last.fm. */
@@ -53,7 +59,7 @@ export interface LastfmStatus {
   auth_url: string | null;
   waiting: number;
   /** Morceau en cours ; sans artiste s'il n'a pas été reconnu. */
-  current: { title: string; artist: string | null } | null;
+  current: { track_id: string; title: string; artist: string | null } | null;
 }
 
 export interface PeerInfo {

@@ -249,3 +249,20 @@ fn unseparated_titles_are_sent_only_once_confirmed() {
     assert_eq!(aided(title, "x", &known), pair("Rhan Tegoth", "Ad infinitum"));
     assert_eq!(aided(title, "x", &[]), pair("Rare Black Metal Band : Rhan Tegoth", "Ad infinitum"));
 }
+
+#[test]
+fn shown_names_keep_the_original_when_in_doubt() {
+    let shown = |source, title: &str, artist: &str| {
+        shown_name(&track(source, title, artist)).map(|s| (s.artist, s.title))
+    };
+    let title = "Orelsan - La Quête [CLIP OFFICIEL]";
+    assert_eq!(shown(TrackSource::YouTube, title, "Une chaîne"), pair("Orelsan", "La Quête"));
+    assert_eq!(shown(TrackSource::YouTube, "Mon voyage : épisode 3", "Un vlogueur"), None);
+    assert_eq!(shown(TrackSource::LocalFile, "enregistrement", UNKNOWN_ARTIST), None);
+    // Les étiquettes d'un fichier ne sont pas retouchées.
+    let title = "Dogs - Live [HD]";
+    assert_eq!(shown(TrackSource::LocalFile, title, "Pink Floyd"), pair("Pink Floyd", title));
+    // Une chaîne « - Topic » ne met jamais l'artiste dans le titre.
+    let title = "Money - 2011 Remaster";
+    assert_eq!(shown(TrackSource::YouTube, title, "Pink Floyd - Topic"), pair("Pink Floyd", title));
+}

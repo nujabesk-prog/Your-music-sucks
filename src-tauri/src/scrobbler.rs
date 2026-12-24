@@ -208,10 +208,15 @@ pub fn spawn_scrobbler(app: AppHandle) {
                     };
                     state.lastfm.set_current(match &song {
                         Some(song) => Some(CurrentSong {
+                            track_id: listened.track_id,
                             title: song.title.clone(),
                             artist: Some(song.artist.clone()),
                         }),
-                        None => title.map(|title| CurrentSong { title, artist: None }),
+                        None => title.map(|title| CurrentSong {
+                            track_id: listened.track_id,
+                            title,
+                            artist: None,
+                        }),
                     });
                     listened.song = song.map_or(Recognition::Unknown, Recognition::Found);
                     emit_status(&app);
