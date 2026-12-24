@@ -2,7 +2,7 @@
 
 [Français](README.md) · **English**
 
-**Your music sucks** is a lightweight desktop app for listening to music together, each from home, at the same time.
+**Your music sucks** is a lightweight desktop app for listening to music together, at the same time, each from home, with no loss of quality.
 
 Open a virtual room, public or private, and invite your friends with a ticket. Everyone adds tracks to the queue:
 
