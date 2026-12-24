@@ -31,6 +31,7 @@ import { useIsRetro } from "../lib/theme";
 import { useRoomStore } from "../store/useRoomStore";
 import type { PublicRoomAnnouncement, SavedChannel } from "../types/room";
 import { LobbyFooter } from "./LobbyFooter";
+import { NewVersionNotice } from "./NewVersionNotice";
 import { RoomPasswordForm } from "./RoomPasswordForm";
 
 /** Titre du thème rétro. */
@@ -240,6 +241,8 @@ export function Lobby() {
             </h1>
           </div>
         )}
+
+        <NewVersionNotice />
 
         {/* yt-dlp sera téléchargé au premier lien */}
         {ytdlpStatus && !ytdlpStatus.available && !settings.ytdlp_notice_hidden && (

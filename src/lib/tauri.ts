@@ -252,6 +252,11 @@ export async function apiGetYtDlpStatus(): Promise<YtDlpStatus> {
   return invoke<YtDlpStatus>("get_ytdlp_status");
 }
 
+/** Numéro de la dernière version publiée, ou `null` si l'app est à jour ou n'a pas pu vérifier. */
+export async function apiFindNewVersion(): Promise<string | null> {
+  return invoke<string | null>("find_new_version");
+}
+
 export async function apiGetSavedChannels(): Promise<SavedChannel[]> {
   return invoke<SavedChannel[]>("get_saved_channels");
 }
@@ -297,7 +302,12 @@ export async function apiDisconnectLastfm(): Promise<LastfmStatus> {
 }
 
 /** Pages web que l'app sait ouvrir ; leurs adresses sont dans `commands.rs`. */
-export type Page = "repository" | "issues" | "pull_requests" | "kde";
+export type Page =
+  | "repository"
+  | "issues"
+  | "pull_requests"
+  | "latest_release"
+  | "kde";
 
 /** Ouvre une page dans le navigateur de l'utilisateur. */
 export async function apiOpenPage(page: Page): Promise<void> {

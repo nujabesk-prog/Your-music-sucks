@@ -200,6 +200,9 @@ export const interfaceEn = {
   "Salon retiré du carnet": "Room removed from your list",
   "Au premier lien YouTube, SoundCloud ou Spotify, l'app téléchargera yt-dlp (environ 40 Mo), une seule fois.":
     "The first YouTube, SoundCloud or Spotify link makes the app download yt-dlp (about 40 MB), once.",
+  "La version {version} est disponible. Dans un salon, tout le monde doit avoir la même.":
+    "Version {version} is available. Everyone in a room needs the same one.",
+  Télécharger: "Download",
   "Fermer ce message": "Close this message",
   "Votre pseudo": "Your nickname",
   "Ex: nomaiden": "E.g. nomaiden",

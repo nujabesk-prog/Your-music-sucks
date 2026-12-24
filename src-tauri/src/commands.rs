@@ -1774,6 +1774,7 @@ pub enum Page {
     Repository,
     Issues,
     PullRequests,
+    LatestRelease,
     Kde,
 }
 
@@ -1783,6 +1784,9 @@ impl Page {
             Page::Repository => "https://github.com/nujabesk-prog/Your-music-sucks",
             Page::Issues => "https://github.com/nujabesk-prog/Your-music-sucks/issues",
             Page::PullRequests => "https://github.com/nujabesk-prog/Your-music-sucks/pulls",
+            Page::LatestRelease => {
+                "https://github.com/nujabesk-prog/Your-music-sucks/releases/latest"
+            }
             Page::Kde => "https://kde.org",
         }
     }

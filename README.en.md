@@ -50,7 +50,9 @@ On the first link, the host's app downloads [yt-dlp](https://github.com/yt-dlp/y
 
 ### Update
 
-Download the new file and install it over the old one.
+When a new version comes out, the app tells you on the home screen. Download the new file and install it over the old one.
+
+To find out, it asks GitHub for the latest version number each time it starts. GitHub sees your IP address, as with any visit, and the app's name, nothing else. Nothing is downloaded or installed on its own.
 
 ### Uninstall
 

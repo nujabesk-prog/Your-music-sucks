@@ -7598,6 +7598,7 @@ dependencies = [
  "reqwest 0.12.28",
  "ringbuf",
  "rubato",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

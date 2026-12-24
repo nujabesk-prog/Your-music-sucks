@@ -32,6 +32,8 @@ interface RoomStoreState {
   selectedDeviceId: string;
   volume: number;
   ytdlpStatus: YtDlpStatus | null;
+  /** Version plus récente à annoncer à l'accueil ; `null` : rien à annoncer. */
+  newVersion: string | null;
   settings: UserSettings;
   savedChannels: SavedChannel[];
   publicRooms: PublicRoomAnnouncement[];
@@ -61,6 +63,7 @@ interface RoomStoreState {
   setSelectedDeviceId: (id: string) => void;
   setVolume: (volume: number) => void;
   setYtDlpStatus: (status: YtDlpStatus) => void;
+  setNewVersion: (version: string | null) => void;
   setSettings: (settings: UserSettings) => void;
   setSavedChannels: (channels: SavedChannel[]) => void;
   setPublicRooms: (rooms: PublicRoomAnnouncement[]) => void;
@@ -97,6 +100,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   selectedDeviceId: "default",
   volume: 1,
   ytdlpStatus: null,
+  newVersion: null,
   settings: {
     privacy_relay_only: true,
     audio_normalization: false,
@@ -183,6 +187,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   setSelectedDeviceId: (selectedDeviceId) => set({ selectedDeviceId }),
   setVolume: (volume) => set({ volume: Math.max(0, Math.min(1, volume)) }),
   setYtDlpStatus: (ytdlpStatus) => set({ ytdlpStatus }),
+  setNewVersion: (newVersion) => set({ newVersion }),
   setSettings: (settings) => set({ settings }),
   setSavedChannels: (savedChannels) => set({ savedChannels }),
   setPublicRooms: (publicRooms) => set({ publicRooms }),

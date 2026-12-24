@@ -50,7 +50,9 @@ Au premier lien, l'app de l'hôte télécharge [yt-dlp](https://github.com/yt-dl
 
 ### Mettre à jour
 
-Téléchargez le nouveau fichier et installez-le par-dessus l'ancien.
+Quand une nouvelle version sort, l'app vous prévient à l'accueil. Téléchargez le nouveau fichier et installez-le par-dessus l'ancien.
+
+Pour le savoir, elle demande à GitHub le numéro de la dernière version à chaque démarrage. GitHub voit votre adresse IP, comme pour toute visite, et le nom de l'app, rien d'autre. Rien ne se télécharge ni ne s'installe tout seul.
 
 ### Désinstaller
 

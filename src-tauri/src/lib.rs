@@ -27,6 +27,7 @@ pub mod song_names;
 pub mod storage;
 pub mod track_budget;
 pub mod track_export;
+pub mod updates;
 pub mod ytdlp;
 
 use commands::AppState;
@@ -133,6 +134,7 @@ pub fn run() {
             commands::erase_all_data,
             commands::get_shown_names,
             commands::open_page,
+            updates::find_new_version,
             commands::get_lastfm_status,
             commands::connect_lastfm,
             commands::cancel_lastfm_connection,

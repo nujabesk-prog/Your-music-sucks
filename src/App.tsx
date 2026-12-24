@@ -14,6 +14,7 @@ import { useTrackNamesSync } from "./lib/trackNames";
 import { currentLanguage, errorText, t } from "./lib/i18n";
 import {
   apiAddLocalFile,
+  apiFindNewVersion,
   apiGetFavorites,
   apiGetSavedChannels,
   apiGetUserSettings,
@@ -143,6 +144,10 @@ function App() {
 
     void apiGetFavorites()
       .then((favs) => store.setFavorites(favs))
+      .catch(() => {});
+
+    void apiFindNewVersion()
+      .then((version) => store.setNewVersion(version))
       .catch(() => {});
 
     return () => {
