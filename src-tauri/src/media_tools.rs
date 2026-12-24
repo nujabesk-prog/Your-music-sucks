@@ -117,6 +117,8 @@ impl MediaTools {
             let mut runtime = std::ffi::OsString::from("quickjs:");
             runtime.push(self.quickjs_path());
             cmd.arg("--js-runtimes").arg(runtime);
+            // Rangé avec le reste des données, pour partir avec elles.
+            cmd.arg("--cache-dir").arg(self.dir.join("cache"));
         } else {
             cmd = Command::new("yt-dlp");
         }

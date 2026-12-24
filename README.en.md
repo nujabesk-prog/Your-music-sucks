@@ -52,6 +52,10 @@ On the first link, the host's app downloads [yt-dlp](https://github.com/yt-dlp/y
 
 Download the new file and install it over the old one.
 
+### Uninstall
+
+To leave nothing behind, first open **Settings** and click **Delete…** next to **Delete all data**. The app deletes yt-dlp and everything it keeps on the computer, then closes. Your downloaded tracks stay in your folder. Then remove the app like any other.
+
 ## Use
 
 The interface comes in English and French. It follows your system language; to change it, open **Settings**, then **Langue / Language**.

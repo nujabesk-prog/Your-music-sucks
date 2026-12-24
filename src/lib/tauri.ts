@@ -318,6 +318,11 @@ export async function apiUpdateUserSettings(
   return invoke<UserSettings>("update_user_settings", { settings });
 }
 
+/** Efface toutes les données de l'app, qui se ferme. */
+export async function apiEraseAllData(): Promise<void> {
+  return invoke("erase_all_data");
+}
+
 export async function apiStartPublicDirectory(): Promise<
   PublicRoomAnnouncement[]
 > {

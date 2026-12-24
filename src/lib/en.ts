@@ -72,6 +72,29 @@ export const interfaceEn = {
   "Mode sobre activé": "Plain mode on",
   "Mode sobre désactivé": "Plain mode off",
 
+  // Effacer les données
+  "Effacer toutes les données": "Delete all data",
+  "Supprime yt-dlp et tout ce que l'app garde sur cet ordinateur, puis ferme l'app. Vos morceaux téléchargés restent.":
+    "Deletes yt-dlp and everything the app keeps on this computer, then closes the app. Your downloaded tracks stay.",
+  "Effacer…": "Delete…",
+  "Effacer toutes les données ?": "Delete all data?",
+  "Supprimé :": "Deleted:",
+  "yt-dlp téléchargé par l'app": "yt-dlp, as downloaded by the app",
+  "réglages, pseudo, salons, favoris et connexion last.fm":
+    "settings, nickname, rooms, favorites and last.fm connection",
+  "pochettes et copies temporaires des morceaux":
+    "cover art and temporary copies of tracks",
+  "Gardé :": "Kept:",
+  "vos morceaux téléchargés, dans {folder}":
+    "your downloaded tracks, in {folder}",
+  "vos morceaux téléchargés et vos fichiers":
+    "your downloaded tracks and your files",
+  "L'app se ferme ensuite. Cette action est définitive.":
+    "The app then closes. This can't be undone.",
+  "Vous quittez le salon et l'app se ferme. Cette action est définitive.":
+    "You leave the room and the app closes. This can't be undone.",
+  "Tout effacer et fermer": "Delete all and close",
+
   // Choix de dossier
   "Choisir un dossier": "Choose a folder",
   "Annuler le choix": "Cancel",
@@ -452,6 +475,9 @@ export const backendEn: Record<string, string> = {
   "Dossier d'enregistrement introuvable. Choisissez-en un autre dans les réglages.":
     "Save folder not found. Choose another one in the settings.",
   "Impossible d'enregistrer ce morceau.": "Couldn't save this track.",
+  "Un téléchargement est en cours. Attendez qu'il se termine.":
+    "A download is in progress. Wait for it to finish.",
+  "Impossible d'effacer les données.": "Couldn't delete the data.",
   "Impossible d'enregistrer la liste.": "Couldn't save the list.",
   "Ajouté : {title} — {artist}": "Added: {title} — {artist}",
   "Fichier local": "Local file",

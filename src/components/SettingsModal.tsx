@@ -16,6 +16,7 @@ import { apiUpdateUserSettings } from "../lib/tauri";
 import { useRoomStore } from "../store/useRoomStore";
 import { THEMES } from "../lib/theme";
 import type { Language, Theme } from "../types/room";
+import { EraseDataSettings } from "./EraseDataSettings";
 import { LastfmSettings } from "./LastfmSettings";
 import { Switch } from "./Switch";
 
@@ -317,6 +318,8 @@ export function SettingsModal() {
               onToggle={() => void toggleSetting("plain_mode")}
             />
           </div>
+
+          <EraseDataSettings />
         </div>
       </div>
     </div>

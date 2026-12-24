@@ -4,6 +4,7 @@ pub mod audio_input;
 pub mod commands;
 pub mod cover_art;
 pub mod cover_lookup;
+pub mod erase;
 pub mod folder_browser;
 pub mod join_gate;
 pub mod lastfm;
@@ -41,6 +42,10 @@ pub fn run() {
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("your_music_sucks_lib=info,warn"));
     let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
+
+    if erase::run_if_requested() {
+        return;
+    }
 
     let app_result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -125,6 +130,7 @@ pub fn run() {
             commands::toggle_favorite,
             commands::get_user_settings,
             commands::update_user_settings,
+            commands::erase_all_data,
             commands::get_shown_names,
             commands::get_lastfm_status,
             commands::connect_lastfm,

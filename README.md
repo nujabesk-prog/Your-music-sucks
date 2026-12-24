@@ -52,6 +52,10 @@ Au premier lien, l'app de l'hôte télécharge [yt-dlp](https://github.com/yt-dl
 
 Téléchargez le nouveau fichier et installez-le par-dessus l'ancien.
 
+### Désinstaller
+
+Pour ne rien laisser derrière vous, ouvrez d'abord les **Réglages** et cliquez sur **Effacer…** à côté de **Effacer toutes les données**. L'app supprime yt-dlp et tout ce qu'elle garde sur l'ordinateur, puis se ferme. Vos morceaux téléchargés restent dans votre dossier. Supprimez ensuite l'app comme n'importe quelle autre.
+
 ## Utiliser
 
 L'interface existe en français et en anglais. Elle suit la langue de votre système ; pour en changer, ouvrez les **Réglages**, puis **Langue / Language**.

@@ -310,6 +310,22 @@ impl StorageManager {
         self.data_dir.join("covers-cache")
     }
 
+    /// Tout ce que l'application range elle-même dans `data_dir`, hors webview.
+    pub fn own_entries(&self) -> Vec<PathBuf> {
+        let mut entries = vec![
+            self.blobs_cache_dir(),
+            self.blobs_sessions_dir(),
+            self.ytdlp_cache_dir(),
+            self.tools_dir(),
+            self.covers_cache_dir(),
+        ];
+        entries.extend(
+            [SECRET_KEY_FILE, CHANNELS_FILE, FAVORITES_FILE, SETTINGS_FILE, LASTFM_FILE]
+                .map(|name| self.data_dir.join(name)),
+        );
+        entries
+    }
+
     /// Efface les morceaux reçus des autres membres ou téléchargés avec `yt-dlp` : hors du salon,
     /// l'application ne les relit jamais.
     pub fn clear_room_tracks(&self) -> usize {

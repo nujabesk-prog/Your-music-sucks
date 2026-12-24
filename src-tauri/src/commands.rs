@@ -95,6 +95,9 @@ impl PlaybackTracker {
     }
 }
 
+/// Attente maximale de la sortie du salon avant de fermer l'application.
+const LEAVE_BEFORE_EXIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// État applicatif partagé injecté dans Tauri (`tauri::State`).
 pub struct AppState {
     pub room: tokio::sync::Mutex<RoomManager>,
@@ -1798,6 +1801,34 @@ pub async fn cancel_lastfm_connection(state: State<'_, AppState>) -> Result<Last
 pub async fn disconnect_lastfm(state: State<'_, AppState>) -> Result<LastfmStatus, String> {
     state.lastfm.disconnect();
     Ok(state.lastfm.status())
+}
+
+/// Quitte le salon, ferme l'application et efface toutes ses données (voir `erase`).
+#[tauri::command]
+pub async fn erase_all_data(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    // `yt-dlp` survivrait à l'application et réécrirait dans le cache.
+    let _downloads = state
+        .ytdlp_semaphore
+        .try_acquire_many(MAX_CONCURRENT_YTDLP_DOWNLOADS as u32)
+        .map_err(|_| "Un téléchargement est en cours. Attendez qu'il se termine.".to_string())?;
+    // Un enregistrement en cours dans le dossier de l'utilisateur va jusqu'au bout.
+    let _saving = state.save_lock.lock().await;
+
+    let (handle, storage) = (app.clone(), state.storage.clone());
+    tokio::task::spawn_blocking(move || crate::erase::schedule(&handle, &storage))
+        .await
+        .map_err(anyhow::Error::from)
+        .flatten()
+        .map_err(|e| {
+            tracing::error!("Effacement des données impossible: {e:#}");
+            "Impossible d'effacer les données.".to_string()
+        })?;
+
+    // Les autres membres sont prévenus, sans attendre un réseau qui ne répond pas.
+    let leaving = leave_room(app.clone(), app.state());
+    let _ = tokio::time::timeout(LEAVE_BEFORE_EXIT_TIMEOUT, leaving).await;
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
