@@ -148,6 +148,17 @@ impl AudioQuality {
     }
 }
 
+/// Attente maximale entre le tour d'une personne et le début de son live.
+pub const MAX_LIVE_DELAY_SECS: u16 = 60;
+
+/// Direct joué par un membre, à la place d'un fichier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Live {
+    /// Temps laissé à la personne pour se préparer, à partir du début de son tour.
+    #[serde(default)]
+    pub delay_secs: u16,
+}
+
 /// Représentation complète d'un morceau dans le salon.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Track {
@@ -170,11 +181,52 @@ pub struct Track {
     pub cover_ext: Option<String>,
     pub blob_hash: Option<String>,
     pub file_ext: Option<String>,
+    /// Direct de `added_by`. Une ancienne version n'y voit qu'un morceau sans fichier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<Live>,
     pub added_by: PeerId,
     pub added_by_name: String,
 }
 
 impl Track {
+    /// Direct de `performer_name`, à placer dans la queue comme un morceau.
+    pub fn new_live(performer_id: PeerId, performer_name: String, delay_secs: u16) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            title: "Live".to_string(),
+            artist: performer_name.clone(),
+            duration_ms: 0,
+            source: TrackSource::LocalFile,
+            quality: AudioQuality::new(AudioFormat::Flac, None, None, None),
+            song: None,
+            source_url: None,
+            cover_url: None,
+            cover_hash: None,
+            cover_ext: None,
+            blob_hash: None,
+            file_ext: None,
+            live: Some(Live { delay_secs }),
+            added_by: performer_id,
+            added_by_name: performer_name,
+        }
+    }
+
+    pub fn badge_label(&self) -> String {
+        match self.live {
+            Some(_) => "LIVE".to_string(),
+            None => self.quality.badge_label(&self.source),
+        }
+    }
+
+    /// Un direct reçu d'un pair ne doit ni attendre sans fin ni désigner un fichier.
+    pub fn sanitize_live(&mut self) {
+        if let Some(live) = &mut self.live {
+            live.delay_secs = live.delay_secs.min(MAX_LIVE_DELAY_SECS);
+            self.blob_hash = None;
+            self.duration_ms = 0;
+        }
+    }
+
     /// Borne les textes affichés, pour qu'une file pleine tienne toujours dans un message Gossip.
     pub fn clamp_text(&mut self) {
         let song = self.song.as_mut();
@@ -259,6 +311,16 @@ pub struct PlaybackState {
     /// Membres qui reçoivent encore le morceau actif.
     #[serde(default)]
     pub downloads: BTreeMap<PeerId, DownloadProgress>,
+    /// Temps restant avant le début d'un live. Calculé pour l'interface, 0 sur le réseau.
+    #[serde(default)]
+    pub starts_in_ms: u64,
+}
+
+impl PlaybackState {
+    /// Morceau en cours, si c'est un direct.
+    pub fn current_live(&self) -> Option<&Track> {
+        self.current_track.as_ref().filter(|track| track.live.is_some())
+    }
 }
 
 /// Avancement de la réception d'un morceau.
@@ -570,11 +632,13 @@ impl RoomManager {
             track.sanitize_source_url();
             track.sanitize_cover_url();
             track.sanitize_cover_blob();
+            track.sanitize_live();
         }
         for track in &mut remote.queue {
             track.sanitize_source_url();
             track.sanitize_cover_url();
             track.sanitize_cover_blob();
+            track.sanitize_live();
         }
         self.state = remote;
     }
@@ -612,6 +676,7 @@ impl RoomManager {
         track.sanitize_source_url();
         track.sanitize_cover_url();
         track.sanitize_cover_blob();
+        track.sanitize_live();
         if self.state.playback.current_track.is_none() {
             self.activate_track(track);
             Ok(true)
@@ -811,9 +876,14 @@ impl RoomManager {
         true
     }
 
-    /// Met la lecture en pause pour tout le salon.
+    fn has_pausable_track(&self) -> bool {
+        let current = self.state.playback.current_track.as_ref();
+        current.is_some_and(|track| track.live.is_none())
+    }
+
+    /// Met la lecture en pause pour tout le salon. Un direct ne se met pas en pause.
     pub fn pause(&mut self, position_ms: u64) -> bool {
-        if self.state.playback.current_track.is_none() {
+        if !self.has_pausable_track() {
             return false;
         }
         self.state.playback.status = PlaybackStatus::Paused;
@@ -824,7 +894,7 @@ impl RoomManager {
 
     /// Reprend la lecture pour tout le salon.
     pub fn resume(&mut self, position_ms: u64, host_start_at_ms: u64) -> bool {
-        if self.state.playback.current_track.is_none() {
+        if !self.has_pausable_track() {
             return false;
         }
         self.state.playback.status = PlaybackStatus::Playing;
@@ -969,6 +1039,7 @@ impl RoomManager {
             host_start_at_ms: None,
             ready_peers: HashSet::new(),
             downloads: BTreeMap::new(),
+            starts_in_ms: 0,
         };
         self.state.skip_vote_track_id = Some(track_id);
         self.state.skip_votes.clear();

@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { AudioModal } from "./components/AudioModal";
 import { ChannelsRail } from "./components/ChannelsRail";
 import { DropOverlay } from "./components/DropOverlay";
 import { FolderPicker } from "./components/FolderPicker";
@@ -125,15 +126,15 @@ function App() {
     });
 
     // Chargement initial : sorties cpal, réglages, carnet de salons & favoris
-    void apiListAudioDevices()
-      .then((devices) => store.setDevices(devices))
-      .catch(() => {});
-
     void apiGetUserSettings()
       .then((settings) => {
         store.setSettings(settings);
         store.setVolume(settings.volume_percent / 100);
+        store.setSelectedDeviceId(settings.output_device ?? "default");
       })
+      .catch(() => {})
+      .then(apiListAudioDevices)
+      .then((devices) => store.setDevices(devices))
       .catch(() => {});
 
     void apiGetSavedChannels()
@@ -171,6 +172,7 @@ function App() {
 
       {isDraggingFile && <DropOverlay />}
       <SettingsModal />
+      <AudioModal />
       <KeepTracksPrompt />
       <FolderPicker />
       <ToastBanner />

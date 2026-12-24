@@ -164,6 +164,7 @@ pub fn spawn_scrobbler(app: AppHandle) {
                 let room = room.state();
                 let active = room.playback.current_track.as_ref();
                 let playing = active
+                    .filter(|track| track.live.is_none())
                     .filter(|_| room.playback.status == PlaybackStatus::Playing)
                     .map(|track| (track.clone(), track.added_by == room.local_peer_id));
                 (active.map(|track| track.id), playing)

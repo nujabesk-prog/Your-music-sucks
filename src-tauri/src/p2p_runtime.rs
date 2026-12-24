@@ -23,6 +23,7 @@ use crate::commands::{
 };
 use crate::cover_art::store_validated_cover;
 use crate::cover_lookup::CoverLookupQuery;
+use crate::live_runtime;
 use crate::p2p::{build_safe_cache_track_path, P2pStatus, NOT_AUDIO_ERROR};
 use crate::p2p_directory::spawn_public_room_announcer;
 use crate::p2p_guards::{
@@ -188,7 +189,7 @@ pub async fn sync_local_playback(app: &AppHandle) {
 }
 
 /// Côté hôte : passe au morceau suivant si `finished_id` est encore actif, et l'annonce.
-async fn host_advance_from(app: &AppHandle, finished_id: Uuid) {
+pub async fn host_advance_from(app: &AppHandle, finished_id: Uuid) {
     let state = app.state::<AppState>();
     let snapshot = {
         let mut room = state.room.lock().await;
@@ -252,6 +253,14 @@ pub async fn host_confirm_skip(state: &AppState, outcome: &SkipOutcome) {
     let snapshot = state.room.lock().await.state().clone();
     if snapshot.is_host {
         broadcast_gossip(state, &GossipMessage::StateSync { state: snapshot }).await;
+    }
+}
+
+/// Annonce d'un morceau, ou d'un live, terminé par la personne qui l'a ajouté.
+pub fn owner_skip_text(track: &Track) -> String {
+    match track.live {
+        Some(_) => format!("Live terminé : {}.", track.added_by_name),
+        None => format!("Morceau passé par son auteur : {}", track.title),
     }
 }
 
@@ -636,6 +645,10 @@ pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
             state.next_play_epoch();
             audio.stop();
         }
+        if track.live.is_some() {
+            live_runtime::run(app.clone(), track).await;
+            return;
+        }
 
         // 1. Vérifie si le fichier existe déjà localement, sinon télécharge via iroh-blobs
         let existing = state.track_files.lock().await.get(&track_id).cloned();
@@ -865,6 +878,11 @@ pub fn spawn_gossip_loop(
 /// Nouvel hôte élu : la lecture en cours devient la référence, sur sa propre horloge.
 async fn take_over_playback(app: &AppHandle) {
     let state = app.state::<AppState>();
+    let live = state.room.lock().await.state().playback.current_live().map(|t| t.id);
+    if let Some(track_id) = live {
+        live_runtime::take_over(app, track_id).await;
+        return;
+    }
     let Some(now) = host_now_ms(&state, true).await else {
         return;
     };
@@ -1192,6 +1210,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                             cover_ext: None,
                             blob_hash,
                             file_ext: resolved.file_ext,
+                            live: None,
                             added_by: requester_id,
                             added_by_name: requester_name,
                         };
@@ -1240,7 +1259,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
         GossipMessage::TrackAdded { mut track } => {
             track.sanitize_cover_url();
             track.sanitize_cover_blob();
-            let badge = track.quality.badge_label(&track.source);
+            let badge = track.badge_label();
             let summary = format!("{} — {}", track.title, track.artist);
             let added_by = track.added_by_name.clone();
             let enqueue_res = {
@@ -1324,7 +1343,7 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
                     emit_system_chat(
                         app,
                         ChatEntryKind::VoteSkip,
-                        format!("Morceau passé par son auteur : {}", skipped_track.title),
+                        owner_skip_text(&skipped_track),
                         None,
                     );
                     if let Some(next) = next_track {
@@ -1383,7 +1402,9 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
         GossipMessage::Pause { position_ms, .. } => {
             let snapshot = {
                 let mut room = state.room.lock().await;
-                room.pause(position_ms);
+                if !room.pause(position_ms) {
+                    return;
+                }
                 room.state().clone()
             };
             {
@@ -1406,7 +1427,9 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
         } => {
             let snapshot = {
                 let mut room = state.room.lock().await;
-                room.resume(position_ms, host_start_at_ms);
+                if !room.resume(position_ms, host_start_at_ms) {
+                    return;
+                }
                 room.state().clone()
             };
             emit_room_state(app, &snapshot).await;

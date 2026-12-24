@@ -9,6 +9,7 @@ import {
   VolumeX,
 } from "./icons";
 import { DownloadStatus } from "./DownloadStatus";
+import { LiveStatus } from "./LiveStatus";
 import { PanelToggles } from "./PanelToggles";
 import { t } from "../lib/i18n";
 import { saveTrack } from "../lib/saveTrack";
@@ -17,8 +18,8 @@ import { useShownNames } from "../lib/trackNames";
 import { useStage } from "../lib/useStage";
 import { useRoomStore } from "../store/useRoomStore";
 import {
+  formatBadge,
   formatDuration,
-  formatQualityBadge,
   isTrackLossless,
 } from "../types/room";
 
@@ -34,6 +35,8 @@ export function RetroStage() {
     coverUrl,
     isPlaying,
     statusLabel,
+    live,
+    endLive,
     durationMs,
     skipVotes,
     skipRequired,
@@ -50,15 +53,17 @@ export function RetroStage() {
   const shownName = useShownNames();
   const shown = track && shownName(track);
   const plainMode = useRoomStore((s) => s.settings.plain_mode);
-  const badge = track ? formatQualityBadge(track.quality, track.source) : null;
+  const badge = track ? formatBadge(track) : null;
   const lossless = track ? isTrackLossless(track.quality) : false;
 
   return (
     <section className="stage relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-ground px-8 py-7">
       {/* Haut : statut / bouton ajout rapide */}
       <div className="stage-status relative z-10 flex w-full max-w-xl items-center justify-between">
-        <span className="stage-status-label text-xs text-zinc-400 retro:text-small retro:uppercase retro:text-zinc-500">
-          {statusLabel}
+        <span
+          className={`stage-status-label ${live ? "is-live" : ""} text-xs text-zinc-400 retro:text-small retro:uppercase retro:text-zinc-500`}
+        >
+          {live ? <LiveStatus live={live} /> : statusLabel}
           {room && <DownloadStatus room={room} />}
         </span>
 
@@ -107,7 +112,7 @@ export function RetroStage() {
               >
                 {badge}
               </span>
-              {track && (
+              {track && !live && (
                 <button
                   type="button"
                   onClick={() => void saveTrack(track)}
@@ -141,14 +146,14 @@ export function RetroStage() {
               min={0}
               max={Math.max(1, durationMs)}
               defaultValue={0}
-              disabled={!track}
+              disabled={!track || live !== null}
               onChange={(e) => handleSeek(Number(e.target.value))}
               className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
             />
           </div>
           <div className="stage-times flex items-center justify-between text-small text-zinc-500">
             <span ref={elapsedRef}>0:00</span>
-            <span>{formatDuration(durationMs)}</span>
+            <span>{live ? "LIVE" : formatDuration(durationMs)}</span>
           </div>
         </div>
 
@@ -187,7 +192,7 @@ export function RetroStage() {
           <div className="flex items-center gap-3">
             <button
               type="button"
-              disabled={!track}
+              disabled={!track || live !== null}
               onClick={() => void apiTogglePlayPause()}
               className="btn btn-primary stage-play flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-white text-ground disabled:cursor-not-allowed disabled:opacity-35"
               aria-label={isPlaying ? t("Mettre en pause") : t("Lire")}
@@ -202,13 +207,19 @@ export function RetroStage() {
             <button
               type="button"
               disabled={!track}
-              onClick={() => void apiRequestSkip()}
+              onClick={() => void (endLive ?? apiRequestSkip)()}
               className="btn stage-skip flex cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.1] bg-panel px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-white/[0.2] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
-              title={t("Voter pour passer (!skip)")}
+              title={
+                endLive
+                  ? t("Terminer le live (!endlive)")
+                  : t("Voter pour passer (!skip)")
+              }
             >
               <SkipForward className="h-4 w-4" />
-              <span className="stage-skip-label">Skip</span>
-              {track && (
+              <span className="stage-skip-label">
+                {endLive ? t("Terminer le live") : "Skip"}
+              </span>
+              {track && !endLive && (
                 <span className="counter rounded bg-white/[0.08] px-1.5 py-0.5 text-tiny text-zinc-300">
                   {skipVotes}/{skipRequired}
                 </span>

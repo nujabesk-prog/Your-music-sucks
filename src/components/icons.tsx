@@ -62,7 +62,8 @@ export const ChevronDown = themed(Lucide.ChevronDown, "v");
 export const Globe = themed(Lucide.Globe, "*");
 export const Lock = themed(Lucide.Lock, "#");
 export const SkipForward = themed(Lucide.SkipForward, ">>");
-export const Speaker = themed(Lucide.Speaker, "out:");
+export const Mic = themed(Lucide.Mic, "in");
+export const Speaker = themed(Lucide.Speaker, "out");
 
 // Décor
 export const Bookmark = themed(Lucide.Bookmark, "");

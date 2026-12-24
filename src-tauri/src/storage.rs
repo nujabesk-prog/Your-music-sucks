@@ -10,6 +10,7 @@ use iroh::{EndpointId, SecretKey};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::audio_input::InputChannels;
 use crate::lastfm::LastfmAccount;
 use crate::p2p::sanitize_audio_ext;
 use crate::p2p_sync::RoomTicket;
@@ -146,6 +147,17 @@ pub struct UserSettings {
     /// Dernier volume choisi, de 1 à 100 (le mode muet n'est pas retenu).
     #[serde(default = "default_volume_percent")]
     pub volume_percent: u8,
+    /// Entrée son des lives. `None` : celle du système.
+    #[serde(default)]
+    pub input_device: Option<String>,
+    #[serde(default)]
+    pub input_channels: InputChannels,
+    /// « M'entendre » : rejoue l'entrée ici pendant un live ou un test.
+    #[serde(default)]
+    pub monitor_input: bool,
+    /// Sortie son. `None` : celle du système.
+    #[serde(default)]
+    pub output_device: Option<String>,
     /// Message d'accueil sur le téléchargement de `yt-dlp`, fermé par l'utilisateur.
     #[serde(default)]
     pub ytdlp_notice_hidden: bool,
@@ -173,6 +185,10 @@ impl Default for UserSettings {
             language: None,
             theme: Theme::default(),
             volume_percent: default_volume_percent(),
+            input_device: None,
+            input_channels: InputChannels::default(),
+            monitor_input: false,
+            output_device: None,
             ytdlp_notice_hidden: false,
         }
     }
@@ -624,6 +640,10 @@ mod tests {
             language: Some(Language::En),
             theme: Theme::Retro,
             volume_percent: 40,
+            input_device: Some("alsa_input.usb".to_string()),
+            input_channels: InputChannels::Left,
+            monitor_input: true,
+            output_device: Some("Casque".to_string()),
             ytdlp_notice_hidden: true,
         };
         storage.save_settings(&updated).expect("save settings");
@@ -888,6 +908,7 @@ mod tests {
             cover_ext: None,
             blob_hash: None,
             file_ext: file_ext.map(|s| s.to_string()),
+            live: None,
             added_by: "peer-1".to_string(),
             added_by_name: "Alice".to_string(),
         };

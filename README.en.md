@@ -62,11 +62,31 @@ To add what you hear to your last.fm profile, open **Settings** and click **Conn
 | Command | Effect |
 | :--- | :--- |
 | `!play <link or search>` | Adds a track to the queue |
+| `!live` / `!live --20` | Plays your audio input live when your turn comes, with 20 seconds to get ready |
+| `!endlive` | Ends the live (host and performer) |
 | `!skip` | Skips your own track, or votes to skip someone else's |
 | `!pause` / `!resume` | Pauses or resumes for the whole room |
 | `!queue` | Shows the queue |
 | `!np` | Shows the current track and its format |
 | `!help` | Shows the help |
+
+### Play live
+
+Type `!live` to take a turn in the queue. When it comes, the whole room hears your audio input: a guitar plugged into an audio interface, a microphone, Ableton... `!live --20` gives you 20 seconds to get ready, counted from the start of your turn (60 at most).
+
+Get ready whenever you like, even during someone else's track: click **Input** at the top of the window, pick the input and check its level with **Test the level**. A device you plug in shows up in the list by itself. For a guitar or a microphone, pick its jack on the interface (**Jack 1** or **Jack 2**): it plays on both sides.
+
+The live ends with `!endlive`, typed by you or the host, or after 60 seconds without sound. The input is only listened to during your live sets and your tests, and a red sign reminds you of it.
+
+Turn on **Hear myself** to listen to yourself in the app, during the test and during your live sets. With a microphone, wear headphones to avoid feedback. The sound goes through the computer, so it comes with a slight delay: if your interface has direct monitoring (“Direct Monitor”), that stays faster.
+
+To send what a program such as Ableton is playing:
+
+- **Windows**: pick **Computer sound**. Everything your computer plays then goes to the room, notifications included. A program set to ASIO bypasses Windows: set it to **MME/DirectX** or **WASAPI**, or use a virtual audio cable such as [VB-CABLE](https://vb-audio.com/Cable/).
+- **Linux**: pick **Computer sound**. You need PipeWire or PulseAudio, with the `pactl` and `parec` commands (package `pulseaudio-utils`, or `libpulse` on Arch).
+- **macOS**: install a virtual audio cable such as [BlackHole](https://github.com/ExistentialAudio/BlackHole), send the program's sound to it, then pick it as the input.
+
+The sound is sent as FLAC, lossless, straight to each listener: allow about 1 Mbit/s of upload per person. A 24-bit source needs close to 3 Mbit/s; a listener whose connection can't keep up gets a 16-bit version. The delay is about half a second, plus the travel time over the Internet.
 
 ## Build it yourself
 

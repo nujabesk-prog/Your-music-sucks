@@ -50,6 +50,8 @@ symphonia = { version = "0.5", features = ["all"] }
 rubato = "0.16"
 ringbuf = "0.4"
 cpal = "0.15"
+# Sans ses options : pas de fils de calcul, chaque bloc du direct ne dure que 20 ms.
+flacenc = { version = "0.5.1", default-features = false }
 souvlaki = "0.9"
 md-5 = "0.11.0"
 regex-lite = "0.1.9"

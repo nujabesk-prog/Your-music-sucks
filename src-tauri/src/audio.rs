@@ -22,6 +22,7 @@ use tokio::sync::oneshot;
 
 use crate::audio_decode::{run_decode_loop, DecodeControl, DecodeSignals};
 pub use crate::audio_decode::{probe_audio_metadata, ProbedAudioMetadata};
+use crate::live_playback::{run_live_loop, LiveFeed, LIVE_BUFFER_MS};
 use crate::room::TrackSource;
 
 /// Calcule le gain de normalisation audio entre fichiers locaux (FLAC/WAV) et flux `yt-dlp`.
@@ -44,9 +45,16 @@ pub struct AudioDeviceInfo {
     pub is_default: bool,
 }
 
+/// Ce que joue le moteur : un fichier, ou un direct reçu du réseau.
+#[derive(Clone)]
+enum AudioSource {
+    File(PathBuf),
+    Live(LiveFeed),
+}
+
 enum EngineCmd {
-    LoadFile {
-        path: PathBuf,
+    Load {
+        source: AudioSource,
         start_playing: bool,
         initial_pos_ms: u64,
         /// Prévenu une fois la sortie ouverte, ou l'ouverture ratée.
@@ -68,7 +76,7 @@ const FOLLOW_SYSTEM_OUTPUT: bool = cfg!(windows);
 
 struct SharedAudioAtomics {
     is_playing: AtomicBool,
-    volume_bits: AtomicU32,
+    volume_bits: Arc<AtomicU32>,
     norm_gain_bits: AtomicU32,
     played_frames: AtomicU64,
     sample_rate: AtomicU32,
@@ -83,7 +91,7 @@ impl SharedAudioAtomics {
     fn new() -> Self {
         Self {
             is_playing: AtomicBool::new(false),
-            volume_bits: AtomicU32::new(1.0_f32.to_bits()),
+            volume_bits: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
             norm_gain_bits: AtomicU32::new(1.0_f32.to_bits()),
             played_frames: AtomicU64::new(0),
             sample_rate: AtomicU32::new(48_000),
@@ -142,7 +150,10 @@ impl OutputFeeder {
             self.popped += self.cons.skip(stale) as u64;
         }
 
-        if !self.atomics.is_playing.load(Ordering::Relaxed) {
+        if !self.atomics.is_playing.load(Ordering::Relaxed)
+            || self.signals.buffering.load(Ordering::Acquire)
+        {
+            self.signals.output_started.store(true, Ordering::Relaxed);
             out.fill(silence);
             return;
         }
@@ -178,7 +189,37 @@ fn default_output_name() -> Option<String> {
     cpal::default_host().default_output_device()?.name().ok()
 }
 
-fn find_output_device(device_id: Option<&str>) -> Result<Device> {
+/// Énumère les périphériques de sortie réels exposés par `cpal` (PipeWire/ALSA, WASAPI, CoreAudio).
+pub fn list_outputs() -> Vec<AudioDeviceInfo> {
+    let host = cpal::default_host();
+    let default_name = host.default_output_device().and_then(|d| d.name().ok());
+
+    let mut list = vec![AudioDeviceInfo {
+        id: "default".to_string(),
+        name: match &default_name {
+            Some(n) => format!("Par défaut ({n})"),
+            None => "Sortie système par défaut".to_string(),
+        },
+        is_default: true,
+    }];
+
+    if let Ok(devices) = host.output_devices() {
+        for dev in devices {
+            if let Ok(name) = dev.name() {
+                if !list.iter().any(|d| d.id == name) {
+                    list.push(AudioDeviceInfo {
+                        id: name.clone(),
+                        name,
+                        is_default: false,
+                    });
+                }
+            }
+        }
+    }
+    list
+}
+
+pub fn find_output_device(device_id: Option<&str>) -> Result<Device> {
     let host = cpal::default_host();
     if let Some(target) = device_id {
         if target != "default" {
@@ -282,8 +323,14 @@ impl ActivePipeline {
     }
 }
 
+fn live_buffer_len(device: &Device) -> Result<usize> {
+    let config = device.default_output_config()?;
+    let samples_per_sec = config.sample_rate().0 as usize * usize::from(config.channels()).max(1);
+    Ok(samples_per_sec * LIVE_BUFFER_MS / 1_000)
+}
+
 fn spawn_pipeline(
-    path: PathBuf,
+    source: AudioSource,
     device_id: Option<&str>,
     initial_pos_ms: u64,
     start_playing: bool,
@@ -291,8 +338,12 @@ fn spawn_pipeline(
 ) -> Result<ActivePipeline> {
     let device = find_output_device(device_id)?;
     let device_name = device.name().ok();
-    // ~1.5 seconde de tampon lock-free à 48kHz stéréo
-    let rb = HeapRb::<f32>::new(48_000 * 2 * 2);
+    let capacity = match &source {
+        // ~1.5 seconde de tampon lock-free à 48kHz stéréo
+        AudioSource::File(_) => 48_000 * 2 * 2,
+        AudioSource::Live(_) => live_buffer_len(&device)?,
+    };
+    let rb = HeapRb::<f32>::new(capacity);
     let (prod, cons) = rb.split();
 
     atomics.is_playing.store(false, Ordering::Relaxed);
@@ -313,6 +364,13 @@ fn spawn_pipeline(
     let handle = thread::Builder::new()
         .name("vinyl-audio-decode".to_string())
         .spawn(move || {
+            let path = match source {
+                AudioSource::File(path) => path,
+                AudioSource::Live(feed) => {
+                    run_live_loop(&feed, sample_rate, channels, prod, &thread_stop, &thread_signals);
+                    return;
+                }
+            };
             let res = run_decode_loop(
                 &path,
                 sample_rate,
@@ -351,7 +409,7 @@ struct AudioEngine {
     atomics: Arc<SharedAudioAtomics>,
     selected_device: Option<String>,
     /// Morceau à jouer, gardé même si la sortie est en panne pour pouvoir la rouvrir.
-    track: Option<PathBuf>,
+    track: Option<AudioSource>,
     active: Option<ActivePipeline>,
     /// Prévient des pannes (`false`) et des rétablissements (`true`) de la sortie audio.
     on_output_change: Option<OutputListener>,
@@ -381,12 +439,12 @@ impl AudioEngine {
     /// Ouvre la sortie choisie, ou celle par défaut si elle refuse, et y charge le morceau.
     fn open(&mut self, position_ms: u64, playing: bool) {
         self.close();
-        let Some(path) = self.track.clone() else {
+        let Some(source) = self.track.clone() else {
             return;
         };
         let selected = self.selected_device.clone();
         let open = |device: Option<&str>| {
-            spawn_pipeline(path.clone(), device, position_ms, playing, &self.atomics)
+            spawn_pipeline(source.clone(), device, position_ms, playing, &self.atomics)
         };
         let opened = open(selected.as_deref()).or_else(|err| {
             if selected.is_none() {
@@ -445,13 +503,13 @@ impl AudioEngine {
 
     fn handle(&mut self, cmd: EngineCmd) {
         match cmd {
-            EngineCmd::LoadFile {
-                path,
+            EngineCmd::Load {
+                source,
                 start_playing,
                 initial_pos_ms,
                 opened,
             } => {
-                self.track = Some(path);
+                self.track = Some(source);
                 self.open(initial_pos_ms, start_playing);
                 let _ = opened.send(());
             }
@@ -568,6 +626,11 @@ impl AudioManager {
             .store(clamped.to_bits(), Ordering::Relaxed);
     }
 
+    /// Volume de lecture, en bits de `f32`, pour qui joue du son hors du moteur.
+    pub fn volume_handle(&self) -> Arc<AtomicU32> {
+        Arc::clone(&self.atomics.volume_bits)
+    }
+
     pub fn set_normalization_gain(&self, gain: f32) {
         let clamped = if gain.is_finite() {
             gain.clamp(0.25, 1.5)
@@ -601,13 +664,24 @@ impl AudioManager {
         initial_pos_ms: u64,
     ) -> oneshot::Receiver<()> {
         let (opened, ready) = oneshot::channel();
-        let _ = self.tx.send(EngineCmd::LoadFile {
-            path,
+        let _ = self.tx.send(EngineCmd::Load {
+            source: AudioSource::File(path),
             start_playing,
             initial_pos_ms,
             opened,
         });
         ready
+    }
+
+    /// Joue un direct dès qu'il arrive.
+    pub fn play_live(&self, feed: LiveFeed) {
+        let (opened, _) = oneshot::channel();
+        let _ = self.tx.send(EngineCmd::Load {
+            source: AudioSource::Live(feed),
+            start_playing: true,
+            initial_pos_ms: 0,
+            opened,
+        });
     }
 
     /// Appelle `listener` quand la sortie audio tombe en panne (`false`) ou revient (`true`).
@@ -634,36 +708,6 @@ impl AudioManager {
     pub fn select_device(&mut self, device_id: String) {
         self.selected_device_id = Some(device_id.clone());
         let _ = self.tx.send(EngineCmd::SelectDevice(device_id));
-    }
-
-    /// Énumère les périphériques de sortie réels exposés par `cpal` (PipeWire/ALSA, WASAPI, CoreAudio).
-    pub fn list_devices(&self) -> Vec<AudioDeviceInfo> {
-        let host = cpal::default_host();
-        let default_name = host.default_output_device().and_then(|d| d.name().ok());
-
-        let mut list = vec![AudioDeviceInfo {
-            id: "default".to_string(),
-            name: match &default_name {
-                Some(n) => format!("Par défaut ({n})"),
-                None => "Sortie système par défaut".to_string(),
-            },
-            is_default: true,
-        }];
-
-        if let Ok(devices) = host.output_devices() {
-            for dev in devices {
-                if let Ok(name) = dev.name() {
-                    if !list.iter().any(|d| d.id == name) {
-                        list.push(AudioDeviceInfo {
-                            id: name.clone(),
-                            name,
-                            is_default: false,
-                        });
-                    }
-                }
-            }
-        }
-        list
     }
 }
 

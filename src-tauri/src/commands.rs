@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use iroh::SecretKey;
 use iroh_gossip::TopicId;
@@ -11,11 +11,15 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
-use crate::audio::{compute_normalization_gain, probe_audio_metadata, AudioDeviceInfo, AudioManager};
+use crate::audio::{
+    compute_normalization_gain, list_outputs, probe_audio_metadata, AudioDeviceInfo, AudioManager,
+};
+use crate::audio_input::{list_inputs, InputChoice};
 use crate::audio_decode::verify_audio_content;
 use crate::cover_art::{extract_embedded_cover, read_validated_cover, store_validated_cover};
 use crate::cover_lookup::{build_lookup_query, CoverLookupService};
 use crate::lastfm::{open_in_browser, Lastfm, LastfmStatus};
+use crate::live_runtime::{self, LiveControl};
 use crate::media_keys::MediaKeysManager;
 use crate::p2p::{sanitize_audio_ext, BlobTransfers, HostOptions, JoinedRoom, P2pManager, P2pStatus};
 use crate::p2p_directory::{PublicDirectoryListener, spawn_public_room_announcer};
@@ -24,14 +28,14 @@ use crate::p2p_guards::{
     sanitize_cover_url_option, PlayRequestRateLimiter, MAX_CONCURRENT_YTDLP_DOWNLOADS,
 };
 use crate::p2p_runtime::{
-    self, broadcast_gossip, host_confirm_skip, host_maybe_launch_track, host_now_ms, prefetch_next_queued_track, prepare_track_for_playback,
-    schedule_local_play, spawn_gossip_loop, spawn_guest_clock_sync_loop, spawn_host_heartbeat_loop,
+    self, broadcast_gossip, host_advance_from, host_confirm_skip, host_maybe_launch_track, host_now_ms, prefetch_next_queued_track, prepare_track_for_playback,
+    owner_skip_text, schedule_local_play, spawn_gossip_loop, spawn_guest_clock_sync_loop, spawn_host_heartbeat_loop,
     spawn_host_track_end_loop, spawn_online_cover_lookup, sync_local_playback,
 };
 use crate::p2p_sync::{displayed_position_ms, PublicRoomAnnouncement, RoomTicket};
 use crate::room::{
     hash_room_password, GossipMessage, PeerInfo, PlaybackStatus, QueueEdit, QueueMode, RoomManager, RoomState,
-    SkipOutcome, Track, TrackSource,
+    SkipOutcome, Track, TrackSource, MAX_LIVE_DELAY_SECS,
 };
 use crate::scrobbler::{emit_status, send_waiting};
 use crate::song_names::{shown_name, Song};
@@ -97,6 +101,7 @@ pub struct AppState {
     pub p2p: tokio::sync::Mutex<P2pManager>,
     pub directory: tokio::sync::Mutex<PublicDirectoryListener>,
     pub audio: tokio::sync::Mutex<AudioManager>,
+    pub audio_volume: Arc<AtomicU32>,
     pub playback: std::sync::Mutex<PlaybackTracker>,
     /// Incrémenté à chaque pause, arrêt ou nouveau départ : périme les départs planifiés.
     pub play_epoch: AtomicU64,
@@ -119,6 +124,7 @@ pub struct AppState {
     /// Service de recherche en ligne asynchrone des pochettes manquantes.
     pub cover_lookup: CoverLookupService,
     pub lastfm: Lastfm,
+    pub live: LiveControl,
     /// Un seul enregistrement à la fois : deux copies du même morceau se gêneraient.
     save_lock: tokio::sync::Mutex<()>,
 }
@@ -130,11 +136,16 @@ impl AppState {
         media_keys: MediaKeysManager,
     ) -> Self {
         let mut audio = AudioManager::default();
-        audio.set_volume(f32::from(storage.load_settings().volume_percent) / 100.0);
+        let settings = storage.load_settings();
+        audio.set_volume(f32::from(settings.volume_percent) / 100.0);
+        if let Some(device) = settings.output_device {
+            audio.select_device(device);
+        }
         Self {
             room: tokio::sync::Mutex::default(),
             p2p: tokio::sync::Mutex::default(),
             directory: tokio::sync::Mutex::default(),
+            audio_volume: audio.volume_handle(),
             audio: tokio::sync::Mutex::new(audio),
             playback: std::sync::Mutex::default(),
             play_epoch: AtomicU64::new(0),
@@ -152,7 +163,17 @@ impl AppState {
                 MAX_CONCURRENT_YTDLP_DOWNLOADS,
             )),
             cover_lookup: CoverLookupService::new(),
+            live: LiveControl::default(),
             save_lock: tokio::sync::Mutex::default(),
+        }
+    }
+
+    /// Entrée son choisie dans les réglages.
+    pub fn input_choice(&self) -> InputChoice {
+        let settings = self.storage.load_settings();
+        InputChoice {
+            device: settings.input_device,
+            channels: settings.input_channels,
         }
     }
 
@@ -183,6 +204,7 @@ impl AppState {
     /// Oublie les morceaux du salon et efface du disque ceux reçus ou téléchargés.
     /// Les fichiers locaux ajoutés par l'utilisateur ne sont pas touchés.
     pub async fn forget_session_tracks(&self) {
+        self.live.forget();
         self.track_files.lock().await.clear();
         self.stored_tracks.lock().await.clear();
         let storage = self.storage.clone();
@@ -357,6 +379,11 @@ pub async fn emit_room_state(app: &AppHandle, room: &RoomState) -> RoomState {
     let host_now = host_now_ms(&app.state::<AppState>(), room.is_host).await;
     let mut shown = room.clone();
     shown.playback.position_ms = displayed_position_ms(&room.playback, host_now);
+    if let (Some(start), Some(now), Some(_)) =
+        (room.playback.host_start_at_ms, host_now, room.playback.current_live())
+    {
+        shown.playback.starts_in_ms = start.saturating_sub(now);
+    }
     let _ = app.emit(EVENT_ROOM_STATE, &shown);
     shown
 }
@@ -422,13 +449,14 @@ async fn host_scheduled_now_plus(state: &AppState, is_host: bool, margin_ms: u64
         .saturating_add(margin_ms)
 }
 
+/// `file_path` : absent pour un live.
 async fn enqueue_and_broadcast_track(
     track: Track,
-    file_path: PathBuf,
+    file_path: Option<PathBuf>,
     app: &AppHandle,
     state: &AppState,
 ) -> Result<(), String> {
-    let badge = track.quality.badge_label(&track.source);
+    let badge = track.badge_label();
     let summary = format!("{} — {}", track.title, track.artist);
     let added_by = track.added_by_name.clone();
 
@@ -440,7 +468,9 @@ async fn enqueue_and_broadcast_track(
         (active, room.state().is_host, room.state().clone())
     };
 
-    state.remember_track_file(&track, file_path).await;
+    if let Some(file_path) = file_path {
+        state.remember_track_file(&track, file_path).await;
+    }
 
     emit_room_state(&app, &snapshot).await;
     emit_system_chat(
@@ -477,12 +507,34 @@ pub async fn get_ytdlp_status(state: State<'_, AppState>) -> Result<YtDlpStatus,
     Ok(state.media.check_availability().await)
 }
 
+/// Sorties son. Les lister peut prendre un instant, sans jamais bloquer la lecture.
 #[tauri::command]
-pub async fn list_audio_devices(
-    state: State<'_, AppState>,
-) -> Result<Vec<AudioDeviceInfo>, String> {
-    let audio = state.audio.lock().await;
-    Ok(audio.list_devices())
+pub async fn list_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
+    Ok(tokio::task::spawn_blocking(list_outputs).await.unwrap_or_default())
+}
+
+/// Entrées son. Les lister peut prendre un instant, sans jamais bloquer la lecture.
+#[tauri::command]
+pub async fn list_input_devices() -> Result<Vec<AudioDeviceInfo>, String> {
+    Ok(tokio::task::spawn_blocking(list_inputs).await.unwrap_or_default())
+}
+
+/// Mesure le niveau de l'entrée choisie, tant que l'interface le lit.
+#[tauri::command]
+pub async fn start_input_test(app: AppHandle) -> Result<(), String> {
+    live_runtime::start_input_test(&app).await
+}
+
+#[tauri::command]
+pub async fn stop_input_test(state: State<'_, AppState>) -> Result<(), String> {
+    state.live.stop_test();
+    Ok(())
+}
+
+/// Niveau de l'entrée depuis la lecture précédente, de 0 à 1.
+#[tauri::command]
+pub async fn get_input_level(state: State<'_, AppState>) -> Result<f32, String> {
+    Ok(state.live.take_level())
 }
 
 #[tauri::command]
@@ -1023,11 +1075,12 @@ pub async fn request_play(
         cover_ext: None,
         blob_hash,
         file_ext: resolved.file_ext,
+        live: None,
         added_by: requester_id,
         added_by_name: requester_name,
     };
 
-    enqueue_and_broadcast_track(track, resolved.file_path, &app, &state).await?;
+    enqueue_and_broadcast_track(track, Some(resolved.file_path), &app, &state).await?;
     Ok(())
 }
 
@@ -1126,11 +1179,12 @@ pub async fn add_local_file(
         cover_ext,
         blob_hash,
         file_ext: probed.file_ext,
+        live: None,
         added_by,
         added_by_name,
     };
 
-    enqueue_and_broadcast_track(track, file_path.clone(), &app, &state).await?;
+    enqueue_and_broadcast_track(track, Some(file_path.clone()), &app, &state).await?;
 
     if !has_cover && state.storage.load_settings().online_cover_lookup {
         if let Some(query) = build_lookup_query(
@@ -1186,7 +1240,7 @@ pub async fn replay_track(
         }
         state.track_covers.lock().await.insert(replayed.id, cover_path);
     }
-    enqueue_and_broadcast_track(replayed, file_path, &app, &state).await
+    enqueue_and_broadcast_track(replayed, Some(file_path), &app, &state).await
 }
 
 /// Remet un favori dans la file, depuis le fichier de l'utilisateur ou le lien d'origine.
@@ -1303,9 +1357,16 @@ pub async fn toggle_play_pause(app: AppHandle, state: State<'_, AppState>) -> Re
 #[tauri::command]
 pub async fn pause_playback(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let (requester_id, _, _) = local_peer_identity(&state).await;
-    let status = state.room.lock().await.state().playback.status;
+    let (status, is_live) = {
+        let room = state.room.lock().await;
+        let playback = &room.state().playback;
+        (playback.status, playback.current_live().is_some())
+    };
     if status != PlaybackStatus::Playing {
         return Ok(());
+    }
+    if is_live {
+        return Err("Un live ne se met pas en pause. Tapez !endlive pour l'arrêter.".to_string());
     }
     state.next_play_epoch();
     let current_pos = {
@@ -1377,19 +1438,77 @@ pub async fn resume_playback(app: AppHandle, state: State<'_, AppState>) -> Resu
     Ok(())
 }
 
+/// Met un live dans la queue, au nom de l'utilisateur.
 #[tauri::command]
-pub async fn request_skip(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn request_live(
+    delay_secs: u16,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if delay_secs > MAX_LIVE_DELAY_SECS {
+        return Err("Un live commence au plus tard 60 secondes après votre tour.".to_string());
+    }
+    let (performer_id, name, _) = local_peer_identity(&state).await;
+    {
+        let room = state.room.lock().await;
+        let rs = room.state();
+        let mut tracks = rs.playback.current_track.iter().chain(&rs.queue);
+        if tracks.any(|t| t.live.is_some() && t.added_by == performer_id) {
+            return Err("Vous avez déjà un live dans la queue.".to_string());
+        }
+    }
+    let inputs = tokio::task::spawn_blocking(list_inputs).await.unwrap_or_default();
+    if inputs.is_empty() {
+        return Err("Aucune entrée son trouvée sur cet ordinateur.".to_string());
+    }
+    let track = Track::new_live(performer_id, name, delay_secs);
+    // Avant l'ajout : le tour peut arriver tout de suite.
+    state.live.allow(track.id);
+    enqueue_and_broadcast_track(track, None, &app, &state).await
+}
+
+/// Arrête le live en cours : réservé à l'hôte et à la personne en live.
+#[tauri::command]
+pub async fn end_live(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let (track, is_own, is_host) = {
+        let room = state.room.lock().await;
+        let rs = room.state();
+        let track = rs.playback.current_live().cloned().ok_or("Aucun live en cours.")?;
+        let is_own = track.added_by == rs.local_peer_id;
+        (track, is_own, rs.is_host)
+    };
+    if is_own {
+        skip_track(&app, Some(track.id)).await;
+    } else if is_host {
+        emit_system_chat(&app, ChatEntryKind::VoteSkip, owner_skip_text(&track), None);
+        host_advance_from(&app, track.id).await;
+    } else {
+        return Err("Seuls l'hôte et la personne en live peuvent l'arrêter.".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn request_skip(app: AppHandle) -> Result<(), String> {
+    skip_track(&app, None).await;
+    Ok(())
+}
+
+/// Passe le morceau en cours, ou vote pour. Avec `only`, sans effet si ce n'est plus celui-là.
+pub async fn skip_track(app: &AppHandle, only: Option<Uuid>) {
+    let state = app.state::<AppState>();
     let (requester_id, track_id, outcome, updated_state) = {
         let mut room = state.room.lock().await;
         let local_id = room.state().local_peer_id.clone();
-        let Some(track_id) = room.state().playback.current_track.as_ref().map(|t| t.id) else {
-            return Ok(());
+        let current = room.state().playback.current_track.as_ref().map(|t| t.id);
+        let Some(track_id) = current.filter(|id| only.is_none_or(|only| only == *id)) else {
+            return;
         };
         let outcome = room.request_skip(&local_id, track_id);
         (local_id, track_id, outcome, room.state().clone())
     };
 
-    emit_room_state(&app, &updated_state).await;
+    emit_room_state(app, &updated_state).await;
     broadcast_gossip(
         &state,
         &GossipMessage::VoteSkip {
@@ -1406,13 +1525,13 @@ pub async fn request_skip(app: AppHandle, state: State<'_, AppState>) -> Result<
             next_track,
         } => {
             emit_system_chat(
-                &app,
+                app,
                 ChatEntryKind::VoteSkip,
-                format!("Morceau passé par son auteur : {}", skipped_track.title),
+                owner_skip_text(&skipped_track),
                 None,
             );
             if let Some(next) = next_track {
-                prepare_track_for_playback(app, next);
+                prepare_track_for_playback(app.clone(), next);
             } else {
                 state.stop_playback().await;
             }
@@ -1421,7 +1540,7 @@ pub async fn request_skip(app: AppHandle, state: State<'_, AppState>) -> Result<
             votes, required, ..
         } => {
             emit_system_chat(
-                &app,
+                app,
                 ChatEntryKind::VoteSkip,
                 format!("Vote pour passer : {votes}/{required}"),
                 None,
@@ -1434,7 +1553,7 @@ pub async fn request_skip(app: AppHandle, state: State<'_, AppState>) -> Result<
             next_track,
         } => {
             emit_system_chat(
-                &app,
+                app,
                 ChatEntryKind::VoteSkip,
                 format!(
                     "Vote adopté ({votes}/{required}) — {} passé.",
@@ -1443,14 +1562,14 @@ pub async fn request_skip(app: AppHandle, state: State<'_, AppState>) -> Result<
                 None,
             );
             if let Some(next) = next_track {
-                prepare_track_for_playback(app, next);
+                prepare_track_for_playback(app.clone(), next);
             } else {
                 state.stop_playback().await;
             }
         }
         SkipOutcome::AlreadyVoted { votes, required } => {
             emit_system_chat(
-                &app,
+                app,
                 ChatEntryKind::System,
                 format!("Vous avez déjà voté pour passer ({votes}/{required})."),
                 None,
@@ -1458,8 +1577,6 @@ pub async fn request_skip(app: AppHandle, state: State<'_, AppState>) -> Result<
         }
         SkipOutcome::NoActiveTrack | SkipOutcome::UnknownPeer | SkipOutcome::StaleTrack { .. } => {}
     }
-
-    Ok(())
 }
 
 #[tauri::command]
@@ -1485,11 +1602,12 @@ pub async fn seek_track(
 
     let (was_playing, updated) = {
         let mut room = state.room.lock().await;
-        // En préparation, un saut mettrait le salon en pause avant le départ commun.
+        // Un direct n'a pas de position. En préparation, un saut mettrait le salon en pause avant le départ commun.
         if matches!(
             room.state().playback.status,
             PlaybackStatus::Playing | PlaybackStatus::Paused
-        ) {
+        ) && room.state().playback.current_live().is_none()
+        {
             let is_playing = room.state().playback.status == PlaybackStatus::Playing;
             if is_playing {
                 room.resume(position_ms, host_start_at_ms);
@@ -1606,10 +1724,20 @@ pub async fn update_user_settings(
     settings: UserSettings,
     state: State<'_, AppState>,
 ) -> Result<UserSettings, String> {
+    let previous = state.storage.load_settings();
+    let previous_input = state.input_choice();
     state.storage.save_settings(&settings).map_err(|e| {
         tracing::error!("Enregistrement des réglages échoué: {e:#}");
         "Impossible d'enregistrer les réglages.".to_string()
     })?;
+
+    if state.input_choice() != previous_input {
+        state.live.input_changed();
+    }
+    let hearing = |s: &UserSettings| (s.monitor_input, s.output_device.clone());
+    if hearing(&settings) != hearing(&previous) {
+        state.live.monitor_changed();
+    }
 
     // Met à jour immédiatement le gain de normalisation audio si un morceau est actif
     let current_source = state
@@ -1620,6 +1748,7 @@ pub async fn update_user_settings(
         .playback
         .current_track
         .as_ref()
+        .filter(|t| t.live.is_none())
         .map(|t| t.source.clone());
     if let Some(src) = current_source {
         let gain = compute_normalization_gain(settings.audio_normalization, &src);

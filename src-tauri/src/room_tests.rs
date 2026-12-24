@@ -20,6 +20,7 @@ fn sample_track(
         cover_ext: None,
         blob_hash: Some("deadbeef".to_string()),
         file_ext: Some("flac".to_string()),
+        live: None,
         added_by: added_by.to_string(),
         added_by_name: format!("User-{added_by}"),
     }
@@ -744,4 +745,58 @@ fn state_of_an_older_host_has_no_downloads() {
     json["playback"].as_object_mut().expect("objet").remove("downloads");
     let state: RoomState = serde_json::from_value(json).expect("état 0.2.0");
     assert!(state.playback.downloads.is_empty());
+}
+
+#[test]
+fn a_live_takes_its_turn_like_any_track_and_ends_by_its_performer() {
+    let mut room = setup_room_with_peers(&["alice", "bob"]);
+    for (title, by) in [("h1", "host"), ("a1", "alice"), ("a2", "alice")] {
+        let track = sample_track(title, by, AudioFormat::Flac, TrackSource::LocalFile);
+        room.enqueue_track(track).expect("ajout");
+    }
+    let live = Track::new_live("bob".to_string(), "Bob".to_string(), 20);
+    let live_id = live.id;
+    assert_eq!(live.badge_label(), "LIVE");
+    assert_eq!(room.enqueue_track(live), Ok(false));
+    let order: Vec<_> = room.state().queue.iter().map(|t| t.title.as_str()).collect();
+    assert_eq!(order, ["a1", "Live", "a2"]);
+
+    room.advance_track();
+    room.advance_track();
+    assert_eq!(room.state().playback.current_live().map(|t| t.id), Some(live_id));
+    assert!(room.start_playback(live_id, 20_000, 0));
+    assert!(!room.pause(5_000), "un direct ne se met pas en pause");
+    assert!(!room.resume(5_000, 1_000));
+    assert_eq!(room.state().playback.host_start_at_ms, Some(20_000));
+
+    assert!(matches!(
+        room.request_skip(&"alice".to_string(), live_id),
+        SkipOutcome::VoteRecorded { .. }
+    ));
+    let outcome = room.request_skip(&"bob".to_string(), live_id);
+    assert!(matches!(outcome, SkipOutcome::OwnerSkip { .. }));
+    assert_eq!(room.state().playback.current_track.as_ref().map(|t| t.title.as_str()), Some("a2"));
+}
+
+#[test]
+fn a_live_from_a_peer_is_bounded_and_older_versions_can_read_it() {
+    let mut forged = Track::new_live("bob".to_string(), "Bob".to_string(), u16::MAX);
+    forged.blob_hash = Some("deadbeef".to_string());
+    forged.duration_ms = 1;
+    let mut guest = RoomManager::join_room("me".to_string());
+    let mut remote = setup_room_with_peers(&["bob", "me"]).state().clone();
+    remote.playback.current_track = Some(forged.clone());
+    remote.queue.push_back(forged.clone());
+    guest.apply_state_sync(remote);
+    let state = guest.state();
+    for track in state.playback.current_track.iter().chain(&state.queue) {
+        assert_eq!(track.live, Some(Live { delay_secs: MAX_LIVE_DELAY_SECS }));
+        assert_eq!((track.blob_hash.as_ref(), track.duration_ms), (None, 0));
+    }
+
+    // Un morceau ordinaire s'écrit comme avant, et se relit sans le nouveau champ.
+    let track = sample_track("t", "bob", AudioFormat::Flac, TrackSource::LocalFile);
+    let json = serde_json::to_string(&track).expect("json");
+    assert!(!json.contains("live"));
+    assert_eq!(serde_json::from_str::<Track>(&json).expect("lecture"), track);
 }

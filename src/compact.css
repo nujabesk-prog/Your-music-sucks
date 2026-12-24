@@ -92,7 +92,7 @@
 }
 
 @container stage (height < 591px) and (width < 639px) {
-  .stage-status-label {
+  .stage-status-label:not(.is-live) {
     display: none;
   }
 }

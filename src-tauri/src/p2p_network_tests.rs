@@ -192,6 +192,7 @@ fn room_with_tracks(count: usize) -> RoomManager {
             cover_ext: Some("jpg".into()),
             blob_hash: Some("b".repeat(64)),
             file_ext: Some("flac".into()),
+            live: None,
             added_by: "c".repeat(64),
             added_by_name: "Jules".into(),
         })

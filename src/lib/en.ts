@@ -162,7 +162,6 @@ export const interfaceEn = {
   Copié: "Copied",
   "Copier le ticket": "Copy ticket",
   "Périphérique de sortie audio": "Audio output device",
-  "Sortie par défaut": "Default output",
   "Quitter le salon": "Leave the room",
 
   // Platine
@@ -255,11 +254,62 @@ export const interfaceEn = {
   "Choisir le dossier où enregistrer les morceaux":
     "Choose the folder to save tracks in",
 
+  // Live
+  "Préparation du live…": "Getting the live ready…",
+  "Votre live commence dans {count} s": "Your live starts in {count} s",
+  "{name} en live dans {count} s": "{name}'s live starts in {count} s",
+  "Vous êtes en direct": "You're live",
+  "En direct : {name}": "Live: {name}",
+  "En direct": "Live",
+  "Terminer le live": "End live",
+  "Terminer le live (!endlive)": "End the live (!endlive)",
+
+  // Entrée et sortie son
+  Entrée: "Input",
+  Sortie: "Output",
+  "Régler l'entrée son": "Set up the audio input",
+  Régler: "Set up",
+  Fermer: "Close",
+  "Entrée et sortie son": "Audio input and output",
+  "Entrée, pour vos lives": "Input, for your live sets",
+  "Sortie, ce que vous entendez": "Output, what you hear",
+  "Entrée son": "Audio input",
+  "Où est branché l'instrument": "Where the instrument is plugged in",
+  "Prises 1 et 2": "Jacks 1 and 2",
+  "Prise 1": "Jack 1",
+  "Prise 2": "Jack 2",
+  "M'entendre": "Hear myself",
+  "Tester le niveau": "Test the level",
+  "Arrêter le test": "Stop the test",
+  "Aucun son": "No sound",
+  "Trop fort": "Too loud",
+  "Son reçu": "Sound OK",
+  "Par défaut": "Default",
+  "{device} (débranchée)": "{device} (unplugged)",
+  "Guitare ou micro : choisissez sa prise sur votre carte son, le son sortira des deux côtés. Synthé en stéréo : prises 1 et 2. Ableton : prenez « Son de l'ordinateur » dans la liste.":
+    "Guitar or microphone: pick its jack on your audio interface, and it plays on both sides. Stereo synth: jacks 1 and 2. Ableton: pick “Computer sound” in the list.",
+  "Tout ce que joue cet ordinateur partira dans le salon : Ableton, mais aussi les notifications.":
+    "Everything this computer plays will go to the room: Ableton, but also notifications.",
+  "Pendant le test et vos lives, sur votre sortie. Avec un micro, mettez un casque pour éviter le sifflement.":
+    "During the test and your live sets, on your output. With a microphone, wear headphones to avoid feedback.",
+  "Vous entendez déjà le son de l'ordinateur.":
+    "You already hear the computer's sound.",
+  "Préparez-vous quand vous voulez : le salon n'entend rien avant votre live.":
+    "Get ready whenever you like: the room hears nothing before your live.",
+
   // Commandes du chat
   "Commandes disponibles (préfixes ! ou m!)":
     "Available commands (prefix ! or m!)",
   "!play <URL ou recherche> — Ajoute YouTube, SoundCloud ou lien Spotify":
     "!play <URL or search> — Adds a YouTube, SoundCloud or Spotify link",
+  "!live — Votre tour venu, tout le monde entend votre entrée son (instrument, Ableton...)":
+    "!live — When your turn comes, everyone hears your audio input (instrument, Ableton...)",
+  "!live --20 — Pareil, avec 20 secondes pour vous préparer (60 au maximum)":
+    "!live --20 — Same, with 20 seconds to get ready (60 at most)",
+  "!endlive — Termine le live (hôte et personne en live), sinon il s'arrête après 60 secondes sans son":
+    "!endlive — Ends the live (host and performer); otherwise it stops after 60 seconds without sound",
+  "Usage : !live, ou !live --20 (60 secondes au maximum)":
+    "Usage: !live, or !live --20 (60 seconds at most)",
   "!skip — Passe votre morceau ou lance un vote de majorité stricte":
     "!skip — Skips your own track or starts a majority vote",
   "!pause / !resume — Met en pause ou reprend pour tout le salon":
@@ -426,6 +476,27 @@ export const backendEn: Record<string, string> = {
     "Vote passed ({votes}) — {title} skipped.",
   "Vous avez déjà voté pour passer ({votes}).":
     "You already voted to skip ({votes}).",
+
+  // Lives
+  "Impossible d'ouvrir l'entrée son. Choisissez-en une autre dans les réglages audio.":
+    "Couldn't open the audio input. Pick another one in the audio settings.",
+  "Aucun son depuis une minute : votre live est terminé.":
+    "No sound for a minute: your live has ended.",
+  "Live terminé, plus aucun son : {name}.":
+    "No more sound from {name}: the live has ended.",
+  "Live terminé : {name}.": "{name}'s live has ended.",
+  "Un live ne se met pas en pause. Tapez !endlive pour l'arrêter.":
+    "A live can't be paused. Type !endlive to end it.",
+  "Un live commence au plus tard 60 secondes après votre tour.":
+    "A live starts at most 60 seconds after your turn comes.",
+  "Vous avez déjà un live dans la queue.":
+    "You already have a live in the queue.",
+  "Aucune entrée son trouvée sur cet ordinateur.":
+    "No audio input found on this computer.",
+  "Aucun live en cours.": "Nobody is live.",
+  "Seuls l'hôte et la personne en live peuvent l'arrêter.":
+    "Only the host and the performer can end it.",
+  "Son de l'ordinateur": "Computer sound",
 
   // Sorties audio
   "Aucun son : la sortie audio ne répond pas. Vérifiez les réglages de son de l'ordinateur, l'application réessaie toute seule.":

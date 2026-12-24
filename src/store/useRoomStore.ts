@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import {
-  formatQualityBadge,
+  formatBadge,
   type AudioDeviceInfo,
   type ChatEntry,
   type FavoriteTrack,
@@ -43,8 +43,11 @@ interface RoomStoreState {
   panelOpen: boolean;
   isDraggingFile: boolean;
   settingsOpen: boolean;
+  /** Fenêtre de l'entrée et de la sortie son, ouverte sur l'une ou l'autre. */
+  audioPanel: "input" | "output" | null;
   folderRequest: FolderRequest | null;
   toast: ToastMessage | null;
+  /** Négatif avant le début d'un live. */
   positionAnchorMs: number;
   positionSyncedAt: number;
   coverReadyVersions: Record<string, number>;
@@ -68,6 +71,7 @@ interface RoomStoreState {
   setPanelOpen: (open: boolean) => void;
   setIsDraggingFile: (dragging: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  setAudioPanel: (panel: "input" | "output" | null) => void;
   /** Ouvre la fenêtre de choix de dossier, ou la ferme avec `null`. */
   setFolderRequest: (request: FolderRequest | null) => void;
   showToast: (text: string, tone?: "info" | "success" | "error") => void;
@@ -105,6 +109,10 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
     language: null,
     theme: "modern",
     volume_percent: 100,
+    input_device: null,
+    input_channels: "stereo",
+    monitor_input: false,
+    output_device: null,
     ytdlp_notice_hidden: true,
   },
   savedChannels: [],
@@ -116,6 +124,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   panelOpen: false,
   isDraggingFile: false,
   settingsOpen: false,
+  audioPanel: null,
   folderRequest: null,
   toast: null,
   positionAnchorMs: 0,
@@ -134,7 +143,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
           title: cur.title,
           artist: cur.artist,
           duration_ms: cur.duration_ms,
-          quality_badge: formatQualityBadge(cur.quality, cur.source),
+          quality_badge: formatBadge(cur),
           added_by_name: cur.added_by_name,
           cover_url: cur.cover_url,
           played_at: Math.floor(Date.now() / 1000),
@@ -150,7 +159,8 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
         inRoom: active,
         room: active ? roomState : null,
         sessionHistory: nextHistory,
-        positionAnchorMs: roomState.playback.position_ms,
+        positionAnchorMs:
+          roomState.playback.position_ms - roomState.playback.starts_in_ms,
         positionSyncedAt: performance.now(),
       };
     });
@@ -194,6 +204,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   setPanelOpen: (panelOpen) => set({ panelOpen }),
   setIsDraggingFile: (isDraggingFile) => set({ isDraggingFile }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setAudioPanel: (audioPanel) => set({ audioPanel }),
 
   setFolderRequest: (folderRequest) => set({ folderRequest }),
 

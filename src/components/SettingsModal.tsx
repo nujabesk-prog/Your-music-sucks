@@ -3,6 +3,7 @@ import {
   Image,
   Languages,
   Leaf,
+  Mic,
   Palette,
   Shield,
   Sliders,
@@ -26,6 +27,7 @@ const LANGUAGES: [Language, string][] = [
 export function SettingsModal() {
   const settingsOpen = useRoomStore((s) => s.settingsOpen);
   const setSettingsOpen = useRoomStore((s) => s.setSettingsOpen);
+  const setAudioPanel = useRoomStore((s) => s.setAudioPanel);
   const settings = useRoomStore((s) => s.settings);
   const setSettings = useRoomStore((s) => s.setSettings);
   const showToast = useRoomStore((s) => s.showToast);
@@ -204,6 +206,24 @@ export function SettingsModal() {
               label={t("Connexion protégée")}
               onToggle={() => void toggleSetting("privacy_relay_only")}
             />
+          </div>
+
+          {/* Entrée et sortie son */}
+          <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-ground p-3.5">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-white">
+              <Mic decor className="h-4 w-4 text-indigo-400" />
+              <span>{t("Entrée et sortie son")}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsOpen(false);
+                setAudioPanel("input");
+              }}
+              className="btn shrink-0 cursor-pointer rounded-md border border-white/[0.08] px-2.5 py-1 text-small text-zinc-200 transition hover:border-white/[0.16]"
+            >
+              {t("Régler")}
+            </button>
           </div>
 
           {/* Normalisation audio */}

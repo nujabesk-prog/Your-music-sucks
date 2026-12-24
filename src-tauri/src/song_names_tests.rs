@@ -16,6 +16,7 @@ fn track(source: TrackSource, title: &str, artist: &str) -> Track {
         cover_ext: None,
         blob_hash: None,
         file_ext: None,
+        live: None,
         added_by: "peer".to_string(),
         added_by_name: "Jules".to_string(),
     }

@@ -32,6 +32,7 @@ use crate::cover_art::{
     build_safe_cover_path, detect_cover_format, sanitize_cover_ext, MAX_COVER_SIZE_BYTES,
 };
 use crate::join_gate::{JOIN_ALPN, JoinGate, RoomSnapshot, request_join};
+use crate::live::{LIVE_ALPN, LiveBroadcaster};
 use crate::p2p_code::{DEFAULT_DIRECTORY, HostedRoom, OWN_ROOM_ERROR, RoomCode, RoomInvite};
 use crate::p2p_guards::MAX_GOSSIP_PAYLOAD_BYTES;
 use crate::p2p_sync::{MonotonicClockSync, RoomTicket, public_directory_topic_id};
@@ -579,6 +580,7 @@ impl BlobTransfers {
 pub struct P2pManager {
     status: P2pStatus,
     session: Option<P2pSession>,
+    live: LiveBroadcaster,
     /// Annuaire où sont publiées les fiches des tickets courts.
     directory: Url,
 }
@@ -588,6 +590,7 @@ impl Default for P2pManager {
         Self {
             status: P2pStatus::default(),
             session: None,
+            live: LiveBroadcaster::default(),
             directory: DEFAULT_DIRECTORY.parse().expect("URL valide"),
         }
     }
@@ -896,7 +899,8 @@ impl P2pManager {
 
         let mut router = Router::builder(endpoint.clone())
             .accept(iroh_gossip::ALPN, gossip.clone())
-            .accept(iroh_blobs::ALPN, blobs);
+            .accept(iroh_blobs::ALPN, blobs)
+            .accept(LIVE_ALPN, self.live.clone());
         if let Some(gate) = gate {
             router = router.accept(JOIN_ALPN, gate);
         }
@@ -981,6 +985,12 @@ impl P2pManager {
             endpoint: s.endpoint.clone(),
             ledger: s.ledger.clone(),
         })
+    }
+
+    /// De quoi écouter ou diffuser un live, sans garder le verrou `P2pManager`.
+    pub fn live_session(&self) -> Option<(Endpoint, LiveBroadcaster)> {
+        let endpoint = self.session.as_ref()?.endpoint.clone();
+        Some((endpoint, self.live.clone()))
     }
 
     /// Ferme proprement le routeur Iroh, les tâches de fond et le store temporaire.

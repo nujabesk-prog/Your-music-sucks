@@ -1,20 +1,49 @@
 import {
   Check,
-  ChevronDown,
   Copy,
   Disc3,
   Globe,
   Lock,
   LogOut,
+  Mic,
   Shield,
   Sliders,
   Speaker,
 } from "./icons";
 import { useState } from "react";
-import { errorText, t, tBackend } from "../lib/i18n";
-import { apiLeaveRoom, apiSelectAudioDevice } from "../lib/tauri";
+import { t, tBackend } from "../lib/i18n";
+import { apiLeaveRoom } from "../lib/tauri";
 import { useIsRetro } from "../lib/theme";
+import { useLive } from "../lib/useLive";
 import { useRoomStore } from "../store/useRoomStore";
+
+/** Ouvre les réglages du son. Étroit, il ne reste que l'icône. */
+function AudioButton({
+  icon: Icon,
+  label,
+  title,
+  onAir = false,
+  onClick,
+}: {
+  icon: typeof Mic;
+  label: string;
+  title: string;
+  onAir?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      aria-label={title}
+      className={`btn flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.08] px-2 text-small text-zinc-300 transition hover:border-white/[0.16] hover:text-white ${onAir ? "on-air" : ""}`}
+    >
+      <Icon className="h-3.5 w-3.5 retro:min-[800px]:hidden" />
+      <span className="max-[800px]:hidden">{label}</span>
+    </button>
+  );
+}
 
 export function TopBar() {
   const retro = useIsRetro();
@@ -24,12 +53,17 @@ export function TopBar() {
   const settings = useRoomStore((s) => s.settings);
   const devices = useRoomStore((s) => s.devices);
   const selectedDeviceId = useRoomStore((s) => s.selectedDeviceId);
-  const setSelectedDeviceId = useRoomStore((s) => s.setSelectedDeviceId);
+  const setAudioPanel = useRoomStore((s) => s.setAudioPanel);
   const setSettingsOpen = useRoomStore((s) => s.setSettingsOpen);
   const showToast = useRoomStore((s) => s.showToast);
   const resetSession = useRoomStore((s) => s.resetSession);
 
   const [copied, setCopied] = useState(false);
+
+  const live = useLive();
+  const isOnAir = live?.isOwn === true && live.startsIn === 0;
+  const output = devices.find((d) => d.id === selectedDeviceId);
+  const outputName = output ? tBackend(output.name) : t("Par défaut");
 
   if (!room) return null;
 
@@ -54,22 +88,6 @@ export function TopBar() {
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
       showToast(t("Impossible d'accéder au presse-papiers"), "error");
-    }
-  };
-
-  const handleDeviceChange = async (deviceId: string) => {
-    setSelectedDeviceId(deviceId);
-    try {
-      await apiSelectAudioDevice(deviceId);
-      const chosen = devices.find((d) => d.id === deviceId);
-      if (chosen) {
-        showToast(
-          t("Sortie audio : {device}", { device: tBackend(chosen.name) }),
-          "info",
-        );
-      }
-    } catch (err) {
-      showToast(errorText(err), "error");
     }
   };
 
@@ -132,33 +150,21 @@ export function TopBar() {
         </button>
       </div>
 
-      {/* Droite : sélecteur audio + statut + icône confidentialité + réglages + quitter */}
+      {/* Droite : entrée et sortie son + statut + icône confidentialité + réglages + quitter */}
       <div className="flex shrink-0 items-center gap-2 max-[800px]:gap-1.5">
-        {/* Étroit : il ne reste que l'icône, et la liste, invisible, la recouvre. */}
-        <div className="btn relative flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-ground px-2 py-1 focus-within:border-white/[0.3] max-[800px]:h-7">
-          <Speaker className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-          <div className="relative flex items-center max-[800px]:absolute max-[800px]:inset-0 max-[800px]:opacity-0">
-            <select
-              aria-label={t("Périphérique de sortie audio")}
-              value={selectedDeviceId}
-              onChange={(e) => void handleDeviceChange(e.target.value)}
-              className="max-w-40 max-[800px]:h-full max-[800px]:w-full cursor-pointer appearance-none truncate bg-transparent pr-5 text-small text-zinc-200 outline-none"
-            >
-              {devices.length === 0 ? (
-                <option value="default" className="bg-panel">
-                  {t("Sortie par défaut")}
-                </option>
-              ) : (
-                devices.map((dev) => (
-                  <option key={dev.id} value={dev.id} className="bg-panel">
-                    {tBackend(dev.name)}
-                  </option>
-                ))
-              )}
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-0 h-3.5 w-3.5 text-zinc-400" />
-          </div>
-        </div>
+        <AudioButton
+          icon={Mic}
+          label={isOnAir ? t("En direct") : t("Entrée")}
+          title={isOnAir ? t("Vous êtes en direct") : t("Régler l'entrée son")}
+          onAir={isOnAir}
+          onClick={() => setAudioPanel("input")}
+        />
+        <AudioButton
+          icon={Speaker}
+          label={t("Sortie")}
+          title={t("Sortie audio : {device}", { device: outputName })}
+          onClick={() => setAudioPanel("output")}
+        />
 
         <div
           className="status flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-ground px-2.5 py-1 max-[800px]:h-7"

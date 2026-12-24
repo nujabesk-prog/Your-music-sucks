@@ -1,13 +1,15 @@
 import { t, tExact } from "./i18n";
 import { useRoomStore } from "../store/useRoomStore";
 import {
-  formatDuration,
-  formatQualityBadge,
+  formatBadge,
+  formatLength,
   formatSourceLabel,
   type ChatEntry,
 } from "../types/room";
 import {
+  apiEndLive,
   apiPausePlayback,
+  apiRequestLive,
   apiRequestPlay,
   apiRequestSkip,
   apiResumePlayback,
@@ -42,6 +44,20 @@ export function parseChatCommand(raw: string): ParsedCommand | null {
   };
 }
 
+/** Attente maximale entre le tour d'une personne et son live (`MAX_LIVE_DELAY_SECS`). */
+const MAX_LIVE_DELAY_SECS = 60;
+
+/**
+ * Délai de `!live --20`, en secondes ; `null` si ce n'est pas un délai valable.
+ * Certains systèmes remplacent « -- » par un tiret long pendant la saisie.
+ */
+export function parseLiveDelay(args: string): number | null {
+  if (!args) return 0;
+  const digits = /^(?:--|[—–-])?\s*(\d+)\s*s?$/i.exec(args)?.[1];
+  const delay = Number(digits ?? NaN);
+  return delay <= MAX_LIVE_DELAY_SECS ? delay : null;
+}
+
 function pushLocalCard(
   kind: ChatEntry["kind"],
   content: string,
@@ -59,7 +75,7 @@ function pushLocalCard(
 /**
  * Exécute une saisie de chat :
  * - `!help`, `!queue`, `!np` : traités localement (non diffusés sur le réseau)
- * - `!play`, `!skip`, `!pause`, `!resume` : envoyés au backend Rust autoritaire
+ * - `!play`, `!live`, `!endlive`, `!skip`, `!pause`, `!resume` : envoyés au backend Rust autoritaire
  * - Texte normal : diffusé dans le chat du salon
  */
 export async function executeChatInput(rawInput: string): Promise<void> {
@@ -83,6 +99,15 @@ export async function executeChatInput(rawInput: string): Promise<void> {
           t(
             "!play <URL ou recherche> — Ajoute YouTube, SoundCloud ou lien Spotify",
           ),
+          t(
+            "!live — Votre tour venu, tout le monde entend votre entrée son (instrument, Ableton...)",
+          ),
+          t(
+            "!live --20 — Pareil, avec 20 secondes pour vous préparer (60 au maximum)",
+          ),
+          t(
+            "!endlive — Termine le live (hôte et personne en live), sinon il s'arrête après 60 secondes sans son",
+          ),
           t("!skip — Passe votre morceau ou lance un vote de majorité stricte"),
           t("!pause / !resume — Met en pause ou reprend pour tout le salon"),
           t("!queue — Affiche la queue (local)"),
@@ -102,7 +127,7 @@ export async function executeChatInput(rawInput: string): Promise<void> {
         const cur = room.playback.current_track;
         lines.push(
           t("▶ En cours : {track}", {
-            track: `${cur.title} — ${tExact(cur.artist)} [${formatQualityBadge(cur.quality, cur.source)}]`,
+            track: `${cur.title} — ${tExact(cur.artist)} [${formatBadge(cur)}]`,
           }),
         );
       }
@@ -111,7 +136,7 @@ export async function executeChatInput(rawInput: string): Promise<void> {
       } else {
         room.queue.forEach((track, idx) => {
           lines.push(
-            `${idx + 1}. ${track.title} — ${tExact(track.artist)} (${formatDuration(track.duration_ms)}) · ${track.added_by_name}`,
+            `${idx + 1}. ${track.title} — ${tExact(track.artist)} (${formatLength(track)}) · ${track.added_by_name}`,
           );
         });
       }
@@ -129,8 +154,8 @@ export async function executeChatInput(rawInput: string): Promise<void> {
         pushLocalCard("np_local", t("Aucun morceau en cours de lecture."));
         return;
       }
-      const badge = formatQualityBadge(current.quality, current.source);
-      const src = tExact(formatSourceLabel(current.source));
+      const badge = formatBadge(current);
+      const src = tExact(formatSourceLabel(current));
       pushLocalCard(
         "np_local",
         `${current.title} — ${tExact(current.artist)}`,
@@ -150,6 +175,26 @@ export async function executeChatInput(rawInput: string): Promise<void> {
       }
       await apiSendChatMessage(trimmed);
       await apiRequestPlay(cmd.args);
+      return;
+    }
+
+    case "live": {
+      const delay = parseLiveDelay(cmd.args);
+      if (delay === null) {
+        store.showToast(
+          t("Usage : !live, ou !live --20 (60 secondes au maximum)"),
+          "error",
+        );
+        return;
+      }
+      await apiSendChatMessage(trimmed);
+      await apiRequestLive(delay);
+      return;
+    }
+
+    case "endlive": {
+      await apiSendChatMessage(trimmed);
+      await apiEndLive();
       return;
     }
 

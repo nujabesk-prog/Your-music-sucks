@@ -43,11 +43,15 @@
       }
     },
     "linux": {
-      "deb": { "depends": ["libasound2 | libasound2t64"] },
-      "rpm": { "depends": ["alsa-lib"] }
+      "deb": {
+        "depends": ["libasound2 | libasound2t64"],
+        "recommends": ["pulseaudio-utils"]
+      },
+      "rpm": { "depends": ["alsa-lib"], "recommends": ["pulseaudio-utils"] }
     },
     "macOS": {
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "entitlements": "./Entitlements.plist"
     }
   }
 }

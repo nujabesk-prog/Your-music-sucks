@@ -32,8 +32,9 @@ import { apiToggleFavorite } from "../lib/tauri";
 import { useIsRetro } from "../lib/theme";
 import { useRoomStore } from "../store/useRoomStore";
 import {
+  formatBadge,
   formatDuration,
-  formatQualityBadge,
+  formatLength,
   type ChatEntry,
   type FavoriteTrack,
   type Track,
@@ -145,7 +146,7 @@ function RetroChatItem({ entry }: { entry: ChatEntry }) {
 }
 
 function QueueTrackItem({ track, index }: { track: Track; index: number }) {
-  const badge = formatQualityBadge(track.quality, track.source);
+  const badge = formatBadge(track);
   const retro = useIsRetro();
   const safeCoverUrl = useTrackCover(track);
   const { title, artist, original } = useShownNames()(track);
@@ -170,7 +171,7 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
             {artist} · {track.added_by_name}
           </div>
           <div className="text-zinc-400">
-            {badge} · {formatDuration(track.duration_ms)}
+            {track.live ? badge : `${badge} · ${formatLength(track)}`}
           </div>
         </div>
         <QueueTrackActions track={track} index={index} />
@@ -205,9 +206,9 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
         </div>
         <div className="mt-1 flex items-center gap-2">
           <span className="label whitespace-nowrap">{badge}</span>
-          <span className="text-xs text-zinc-500">
-            {formatDuration(track.duration_ms)}
-          </span>
+          {!track.live && (
+            <span className="text-xs text-zinc-500">{formatLength(track)}</span>
+          )}
         </div>
       </div>
       <QueueTrackActions track={track} index={index} />
@@ -383,7 +384,7 @@ export function RightPanel({ shown }: { shown: boolean }) {
                 <Terminal className="mb-2 h-5 w-5 text-zinc-600" />
                 <p>{t("Tapez un message ou une commande.")}</p>
                 <p className="mt-1 text-small text-zinc-600">
-                  !help · !play · !skip · !np · !queue
+                  !help · !play · !live · !skip · !np · !queue
                 </p>
               </div>
             ) : (
@@ -516,23 +517,29 @@ export function RightPanel({ shown }: { shown: boolean }) {
                         </div>
                         <div className="mt-1 flex items-center gap-2 text-tiny text-zinc-500">
                           <span>{item.quality_badge}</span>
-                          <span>{formatDuration(item.duration_ms)}</span>
+                          {!item.track.live && (
+                            <span>{formatDuration(item.duration_ms)}</span>
+                          )}
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
-                        <ReplayButton
-                          title={item.title}
-                          onReplay={() => replayHistoryItem(item)}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => void saveTrack(item)}
-                          title={t("Enregistrer ce morceau sur cet ordinateur")}
-                          aria-label={t("Enregistrer {title}", { title: item.title })}
-                          className="cursor-pointer rounded-md p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                        </button>
+                        {!item.track.live && (
+                          <>
+                            <ReplayButton
+                              title={item.title}
+                              onReplay={() => replayHistoryItem(item)}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void saveTrack(item)}
+                              title={t("Enregistrer ce morceau sur cet ordinateur")}
+                              aria-label={t("Enregistrer {title}", { title: item.title })}
+                              className="cursor-pointer rounded-md p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
                         <button
                           type="button"
                           onClick={() =>
@@ -543,28 +550,30 @@ export function RightPanel({ shown }: { shown: boolean }) {
                         >
                           <Copy className="h-3.5 w-3.5" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleToggleFav(favorite ?? favPayload)
-                          }
-                          title={
-                            isFav
-                              ? t("Retirer des favoris")
-                              : t("Sauvegarder en favoris")
-                          }
-                          className={`cursor-pointer rounded-md p-1.5 transition ${
-                            isFav
-                              ? "text-rose-400 hover:bg-rose-500/15"
-                              : "text-zinc-500 hover:bg-white/[0.06] hover:text-rose-300"
-                          }`}
-                        >
-                          {isFav ? (
-                            <HeartFilled className="h-3.5 w-3.5 fill-current" />
-                          ) : (
-                            <Heart className="h-3.5 w-3.5" />
-                          )}
-                        </button>
+                        {!item.track.live && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleToggleFav(favorite ?? favPayload)
+                            }
+                            title={
+                              isFav
+                                ? t("Retirer des favoris")
+                                : t("Sauvegarder en favoris")
+                            }
+                            className={`cursor-pointer rounded-md p-1.5 transition ${
+                              isFav
+                                ? "text-rose-400 hover:bg-rose-500/15"
+                                : "text-zinc-500 hover:bg-white/[0.06] hover:text-rose-300"
+                            }`}
+                          >
+                            {isFav ? (
+                              <HeartFilled className="h-3.5 w-3.5 fill-current" />
+                            ) : (
+                              <Heart className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        )}
                       </div>
                     </div>
                   );

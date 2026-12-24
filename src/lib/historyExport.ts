@@ -3,7 +3,7 @@ import { chooseSaveFolder } from "./saveTrack";
 import { apiSaveHistory, type HistoryFormat } from "./tauri";
 import { useRoomStore } from "../store/useRoomStore";
 import {
-  formatDuration,
+  formatLength,
   formatSourceLabel,
   type SessionHistoryItem,
 } from "../types/room";
@@ -35,7 +35,7 @@ function describe(item: SessionHistoryItem) {
     artist: oneLine(tExact(item.artist)),
     title: oneLine(item.title),
     addedBy: oneLine(item.added_by_name),
-    source: tExact(formatSourceLabel(item.track.source)),
+    source: tExact(formatSourceLabel(item.track)),
     link: safeLink(item),
   };
 }
@@ -44,7 +44,7 @@ function describe(item: SessionHistoryItem) {
 function toMessage(heading: string, played: SessionHistoryItem[]): string {
   const lines = played.map((item, index) => {
     const { time, artist, title, addedBy, source, link } = describe(item);
-    return `${index + 1}. [${time}] ${artist} - ${title} (${formatDuration(item.duration_ms)}) · ${addedBy}\n   ${link ?? source}`;
+    return `${index + 1}. [${time}] ${artist} - ${title} (${formatLength(item.track)}) · ${addedBy}\n   ${link ?? source}`;
   });
   return `${heading}\n\n${lines.join("\n")}\n`;
 }
@@ -77,7 +77,7 @@ function toJson(room: string, played: SessionHistoryItem[]): string {
       title,
       duration_ms: item.duration_ms,
       added_by: addedBy,
-      source: item.track.source,
+      source: item.track.live ? "live" : item.track.source,
       url: link,
     };
   });

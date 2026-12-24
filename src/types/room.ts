@@ -39,6 +39,8 @@ export interface Track {
   cover_ext?: string | null;
   blob_hash: string | null;
   file_ext: string | null;
+  /** Direct de `added_by`, sans fichier. */
+  live?: { delay_secs: number } | null;
   added_by: string;
   added_by_name: string;
 }
@@ -78,6 +80,8 @@ export interface PlaybackState {
   ready_peers: string[];
   /** Membres qui reçoivent encore le morceau actif. */
   downloads: Record<string, DownloadProgress>;
+  /** Temps restant avant le début d'un live. */
+  starts_in_ms: number;
 }
 
 export interface DownloadProgress {
@@ -110,6 +114,8 @@ export interface RoomState {
 
 export type Language = "fr" | "en";
 export type Theme = "modern" | "retro";
+/** Voies gardées de l'entrée son. */
+export type InputChannels = "stereo" | "left" | "right";
 
 export interface UserSettings {
   privacy_relay_only: boolean;
@@ -127,6 +133,13 @@ export interface UserSettings {
   theme: Theme;
   /** Dernier volume choisi, de 1 à 100 (le mode muet n'est pas retenu). */
   volume_percent: number;
+  /** `null` : entrée du système. */
+  input_device: string | null;
+  input_channels: InputChannels;
+  /** « M'entendre » : rejoue l'entrée ici pendant un live ou un test. */
+  monitor_input: boolean;
+  /** `null` : sortie du système. */
+  output_device: string | null;
   ytdlp_notice_hidden: boolean;
 }
 
@@ -258,10 +271,8 @@ export function isTrackLossless(quality: AudioQuality): boolean {
   return quality.is_lossless && LOSSLESS_FORMATS.has(quality.format);
 }
 
-export function formatQualityBadge(
-  quality: AudioQuality,
-  source: TrackSource,
-): string {
+export function formatBadge({ quality, source, live }: Track): string {
+  if (live) return "LIVE";
   if (isTrackLossless(quality)) {
     let label = `LOSSLESS ${FORMAT_LABELS[quality.format]}`;
     if (quality.sample_rate_hz) {
@@ -288,7 +299,8 @@ export function formatQualityBadge(
   }
 }
 
-export function formatSourceLabel(source: TrackSource): string {
+export function formatSourceLabel({ source, live }: Track): string {
+  if (live) return "Live";
   switch (source) {
     case "local_file":
       return "Fichier local";
@@ -299,6 +311,11 @@ export function formatSourceLabel(source: TrackSource): string {
     case "spotify_resolved":
       return "Spotify (résolu via yt-dlp)";
   }
+}
+
+/** Un live n'a pas de durée. */
+export function formatLength(track: Track): string {
+  return track.live ? "LIVE" : formatDuration(track.duration_ms);
 }
 
 export function formatDuration(ms: number): string {

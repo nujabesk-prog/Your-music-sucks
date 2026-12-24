@@ -2,8 +2,10 @@ import { useEffect, useRef } from "react";
 import { useRoomStore } from "../store/useRoomStore";
 import { formatDuration } from "../types/room";
 import { errorText, t } from "./i18n";
+import { useLive } from "./useLive";
 import {
   apiAddLocalFile,
+  apiEndLive,
   apiSeekTrack,
   apiSetVolume,
   apiUpdateUserSettings,
@@ -32,17 +34,19 @@ export function useStage() {
   const isPlaying = playback?.status === "playing";
   const isBuffering = playback?.status === "buffering";
   const durationMs = track?.duration_ms ?? 0;
+  const isLive = Boolean(track?.live);
 
   // Mise à jour de la barre de progression sans re-render React.
   useEffect(() => {
     const syncDom = (posMs: number) => {
-      const clamped = durationMs > 0 ? Math.min(posMs, durationMs) : 0;
+      const longest = isLive ? Infinity : durationMs;
+      const clamped = Math.max(0, Math.min(posMs, longest));
       const pct = durationMs > 0 ? (clamped / durationMs) * 100 : 0;
       if (fillRef.current) {
         fillRef.current.style.width = `${pct}%`;
       }
       if (scrubberRef.current) {
-        scrubberRef.current.value = String(Math.round(clamped));
+        scrubberRef.current.value = String(isLive ? 0 : Math.round(clamped));
         scrubberRef.current.style.setProperty("--pos", String(pct / 100));
       }
       if (elapsedRef.current) {
@@ -53,7 +57,7 @@ export function useStage() {
     const { positionAnchorMs, positionSyncedAt } = useRoomStore.getState();
     syncDom(positionAnchorMs);
 
-    if (!isPlaying || durationMs <= 0) {
+    if (!isPlaying || (durationMs <= 0 && !isLive)) {
       return;
     }
 
@@ -62,15 +66,28 @@ export function useStage() {
     const tick = () => {
       const posMs = positionAnchorMs + performance.now() - positionSyncedAt;
       syncDom(posMs);
-      timer = window.setTimeout(tick, 1000 - (posMs % 1000));
+      timer = window.setTimeout(tick, 1000 - (Math.max(0, posMs) % 1000));
     };
     tick();
     return () => window.clearTimeout(timer);
-  }, [isPlaying, durationMs, playback?.position_ms, track?.id]);
+  }, [
+    isPlaying,
+    durationMs,
+    isLive,
+    playback?.position_ms,
+    playback?.starts_in_ms,
+    track?.id,
+  ]);
 
   const peerCount = room ? Object.keys(room.peers).length : 0;
   const skipRequired = peerCount > 0 ? Math.floor(peerCount / 2) + 1 : 1;
   const skipVotes = room?.skip_votes.length ?? 0;
+
+  const live = useLive();
+  /** Termine le live ; `null` pour les autres membres, qui votent avec Skip. */
+  const endLive = live?.canEnd
+    ? () => apiEndLive().catch((err) => showToast(errorText(err), "error"))
+    : null;
 
   const coverUrl = useTrackCover(track);
   const statusLabel = isBuffering
@@ -134,6 +151,8 @@ export function useStage() {
     coverUrl,
     isPlaying,
     statusLabel,
+    live,
+    endLive,
     durationMs,
     skipVotes,
     skipRequired,

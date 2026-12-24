@@ -11,6 +11,7 @@ import {
   VolumeX,
 } from "./icons";
 import { DownloadStatus } from "./DownloadStatus";
+import { LiveStatus } from "./LiveStatus";
 import { PanelToggles } from "./PanelToggles";
 import { currentLanguage, t, tExact } from "../lib/i18n";
 import { saveTrack } from "../lib/saveTrack";
@@ -21,6 +22,7 @@ import { useTrackCover } from "../lib/useTrackCover";
 import {
   FORMAT_LABELS,
   formatDuration,
+  formatLength,
   formatSourceLabel,
   isTrackLossless,
   type AudioQuality,
@@ -58,7 +60,7 @@ function UpcomingRow({ track }: { track: Track }) {
       </td>
       <td>{artist}</td>
       <td>{track.added_by_name}</td>
-      <td>{formatDuration(track.duration_ms)}</td>
+      <td>{formatLength(track)}</td>
     </tr>
   );
 }
@@ -106,6 +108,8 @@ export function ModernStage() {
     coverUrl,
     isPlaying,
     statusLabel,
+    live,
+    endLive,
     durationMs,
     skipVotes,
     skipRequired,
@@ -135,7 +139,7 @@ export function ModernStage() {
           <FolderPlus />
           <span>{t("Ajouter un fichier")}</span>
         </button>
-        {track && (
+        {track && !live && (
           <button
             type="button"
             onClick={() => void saveTrack(track)}
@@ -147,7 +151,7 @@ export function ModernStage() {
           </button>
         )}
         <div className="stage-state">
-          <span>{statusLabel}</span>
+          <span>{live ? <LiveStatus live={live} /> : statusLabel}</span>
           {room && <DownloadStatus room={room} />}
         </div>
       </div>
@@ -194,7 +198,7 @@ export function ModernStage() {
                   </>
                 )}
                 <dt>{t("Source")}</dt>
-                <dd>{tExact(formatSourceLabel(track.source))}</dd>
+                <dd>{tExact(formatSourceLabel(track))}</dd>
               </dl>
             )}
           </div>
@@ -206,7 +210,7 @@ export function ModernStage() {
       <div className="player">
         <button
           type="button"
-          disabled={!track}
+          disabled={!track || live !== null}
           onClick={() => void apiTogglePlayPause()}
           className="btn btn-primary player-play"
           aria-label={isPlaying ? t("Mettre en pause") : t("Lire")}
@@ -220,13 +224,13 @@ export function ModernStage() {
         <button
           type="button"
           disabled={!track}
-          onClick={() => void apiRequestSkip()}
-          title={t("Voter pour passer (!skip)")}
+          onClick={() => void (endLive ?? apiRequestSkip)()}
+          title={endLive ? t("Terminer le live (!endlive)") : t("Voter pour passer (!skip)")}
           className="btn player-skip"
         >
           <SkipForward />
-          <span>Skip</span>
-          {track && (
+          <span>{endLive ? t("Terminer le live") : "Skip"}</span>
+          {track && !endLive && (
             <span>
               {skipVotes}/{skipRequired}
             </span>
@@ -242,11 +246,11 @@ export function ModernStage() {
             min={0}
             max={Math.max(1, durationMs)}
             defaultValue={0}
-            disabled={!track}
+            disabled={!track || live !== null}
             onChange={(e) => handleSeek(Number(e.target.value))}
             className="slider"
           />
-          <span>{formatDuration(durationMs)}</span>
+          <span>{live ? "LIVE" : formatDuration(durationMs)}</span>
         </div>
 
         <div className="player-volume">

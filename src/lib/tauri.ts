@@ -192,6 +192,15 @@ export async function apiRequestSkip(): Promise<void> {
   return invoke("request_skip");
 }
 
+/** Met un live dans la queue ; il commence `delaySecs` secondes après le début de son tour. */
+export async function apiRequestLive(delaySecs: number): Promise<void> {
+  return invoke("request_live", { delaySecs });
+}
+
+export async function apiEndLive(): Promise<void> {
+  return invoke("end_live");
+}
+
 /** Sans effet si l'utilisateur n'est pas l'hôte. */
 export async function apiSetQueueMode(mode: QueueMode): Promise<void> {
   return invoke("set_queue_mode", { mode });
@@ -218,6 +227,25 @@ export async function apiListAudioDevices(): Promise<AudioDeviceInfo[]> {
 
 export async function apiSelectAudioDevice(deviceId: string): Promise<void> {
   return invoke("select_audio_device", { deviceId });
+}
+
+/** Entrées son utilisables pour un live. */
+export async function apiListInputDevices(): Promise<AudioDeviceInfo[]> {
+  return invoke<AudioDeviceInfo[]>("list_input_devices");
+}
+
+/** Ouvre l'entrée choisie pour en lire le niveau. S'arrête seul si plus personne ne le lit. */
+export async function apiStartInputTest(): Promise<void> {
+  return invoke("start_input_test");
+}
+
+export async function apiStopInputTest(): Promise<void> {
+  return invoke("stop_input_test");
+}
+
+/** Niveau de l'entrée depuis la lecture précédente, de 0 à 1. */
+export async function apiGetInputLevel(): Promise<number> {
+  return invoke<number>("get_input_level");
 }
 
 export async function apiGetYtDlpStatus(): Promise<YtDlpStatus> {

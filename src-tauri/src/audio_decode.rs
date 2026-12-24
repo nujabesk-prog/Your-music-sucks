@@ -66,6 +66,10 @@ pub struct DecodeSignals {
     pub flush_to: AtomicU64,
     /// Tous les échantillons du morceau ont été poussés dans le ringbuf.
     pub finished: AtomicBool,
+    /// Direct seulement : le callback se tait le temps de faire une réserve de son.
+    pub buffering: AtomicBool,
+    /// La sortie son a commencé à demander des échantillons.
+    pub output_started: AtomicBool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -231,7 +235,7 @@ impl ProbedAudioMetadata {
 }
 
 /// Convertit un bloc entrelacé `src` (`src_ch` canaux) en `dst_ch` canaux vers `out`.
-fn remap_channels(src: &[f32], src_ch: usize, dst_ch: usize, out: &mut Vec<f32>) {
+pub fn remap_channels(src: &[f32], src_ch: usize, dst_ch: usize, out: &mut Vec<f32>) {
     out.clear();
     if src_ch == 0 || dst_ch == 0 {
         return;
@@ -341,6 +345,25 @@ fn seek_reader(
     }
 }
 
+/// Rééchantillonneur de haute qualité, par blocs de `chunk_frames` échantillons par canal.
+pub fn new_resampler(
+    from_rate: u32,
+    to_rate: u32,
+    chunk_frames: usize,
+    channels: usize,
+) -> Result<SincFixedIn<f32>> {
+    let params = SincInterpolationParameters {
+        sinc_len: 128,
+        f_cutoff: 0.95,
+        interpolation: SincInterpolationType::Linear,
+        oversampling_factor: 128,
+        window: WindowFunction::BlackmanHarris2,
+    };
+    let ratio = f64::from(to_rate) / f64::from(from_rate);
+    SincFixedIn::<f32>::new(ratio, 1.1, params, chunk_frames, channels)
+        .map_err(|e| anyhow!("Initialisation resampler rubato échouée: {e}"))
+}
+
 /// Lance la boucle de décodage `symphonia` (+ rééchantillonnage `rubato` si nécessaire)
 /// qui alimente le `HeapProd<f32>` consommé par le callback temps réel `cpal`.
 pub fn run_decode_loop(
@@ -398,18 +421,7 @@ pub fn run_decode_loop(
     let needs_resample = src_sr != target_sample_rate && src_sr > 0 && target_sample_rate > 0;
     let chunk_size: usize = 1024;
     let mut resampler = if needs_resample {
-        let params = SincInterpolationParameters {
-            sinc_len: 128,
-            f_cutoff: 0.95,
-            interpolation: SincInterpolationType::Linear,
-            oversampling_factor: 128,
-            window: WindowFunction::BlackmanHarris2,
-        };
-        let ratio = target_sample_rate as f64 / src_sr as f64;
-        Some(
-            SincFixedIn::<f32>::new(ratio, 1.1, params, chunk_size, target_channels)
-                .map_err(|e| anyhow!("Initialisation resampler rubato échouée: {e}"))?,
-        )
+        Some(new_resampler(src_sr, target_sample_rate, chunk_size, target_channels)?)
     } else {
         None
     };

@@ -62,11 +62,31 @@ Pour ajouter vos écoutes à votre profil last.fm, ouvrez les **Réglages** et c
 | Commande | Effet |
 | :--- | :--- |
 | `!play <lien ou recherche>` | Ajoute un morceau à la queue |
+| `!live` / `!live --20` | Joue votre entrée son en direct à votre tour, avec 20 secondes pour vous préparer |
+| `!endlive` | Termine le live (hôte et personne en live) |
 | `!skip` | Passe votre morceau, ou vote pour passer celui d'un autre |
 | `!pause` / `!resume` | Met en pause ou reprend pour tout le salon |
 | `!queue` | Affiche la queue |
 | `!np` | Affiche le morceau en cours et son format |
 | `!help` | Affiche l'aide |
+
+### Jouer en live
+
+Tapez `!live` pour prendre un tour dans la queue. Quand il arrive, tout le salon entend votre entrée son : une guitare branchée à une carte son, un micro, Ableton... `!live --20` vous laisse 20 secondes pour vous préparer, à partir du début de votre tour (60 au maximum).
+
+Préparez-vous quand vous voulez, même pendant le morceau de quelqu'un d'autre : cliquez sur **Entrée**, en haut de la fenêtre, choisissez l'entrée et vérifiez son niveau avec **Tester le niveau**. Un appareil branché apparaît tout seul dans la liste. Pour une guitare ou un micro, choisissez sa prise sur la carte son (**Prise 1** ou **Prise 2**) : le son sortira des deux côtés.
+
+Le live s'arrête avec `!endlive`, tapé par vous ou par l'hôte, ou après 60 secondes sans son. L'entrée n'est écoutée que pendant vos lives et vos tests, et un signe rouge vous le rappelle.
+
+Activez **M'entendre** pour vous écouter dans l'app, pendant le test et pendant vos lives. Avec un micro, mettez un casque pour éviter le sifflement. Le son passe par l'ordinateur, donc avec un léger retard : si votre carte son a une écoute directe (« Direct Monitor »), elle restera plus rapide.
+
+Pour envoyer ce que joue un logiciel, comme Ableton :
+
+- **Windows** : choisissez **Son de l'ordinateur**. Tout ce que joue votre ordinateur part alors dans le salon, notifications comprises. Un logiciel réglé en ASIO contourne Windows : réglez-le sur **MME/DirectX** ou **WASAPI**, ou passez par un câble audio virtuel comme [VB-CABLE](https://vb-audio.com/Cable/).
+- **Linux** : choisissez **Son de l'ordinateur**. Il faut PipeWire ou PulseAudio, avec les commandes `pactl` et `parec` (paquet `pulseaudio-utils`, ou `libpulse` sous Arch).
+- **macOS** : installez un câble audio virtuel comme [BlackHole](https://github.com/ExistentialAudio/BlackHole), envoyez-y le son du logiciel, puis choisissez-le comme entrée.
+
+Le son part en FLAC, sans perte, directement vers chaque auditeur : comptez environ 1 Mbit/s d'envoi par personne. Une source de 24 bits demande près de 3 Mbit/s ; si la connexion d'un auditeur ne suit pas, il reçoit une version 16 bits. Le retard est d'environ une demi-seconde, plus le temps de trajet par Internet.
 
 ## Compiler soi-même
 

@@ -1,11 +1,17 @@
 pub mod audio;
 pub mod audio_decode;
+pub mod audio_input;
 pub mod commands;
 pub mod cover_art;
 pub mod cover_lookup;
 pub mod folder_browser;
 pub mod join_gate;
 pub mod lastfm;
+pub mod input_monitor;
+pub mod live;
+pub mod live_codec;
+pub mod live_playback;
+pub mod live_runtime;
 pub mod media_keys;
 pub mod media_tools;
 pub mod p2p;
@@ -87,6 +93,10 @@ pub fn run() {
             commands::get_ytdlp_status,
             commands::list_audio_devices,
             commands::select_audio_device,
+            commands::list_input_devices,
+            commands::start_input_test,
+            commands::stop_input_test,
+            commands::get_input_level,
             commands::set_volume,
             commands::create_room,
             commands::join_room,
@@ -103,6 +113,8 @@ pub fn run() {
             commands::toggle_play_pause,
             commands::pause_playback,
             commands::resume_playback,
+            commands::request_live,
+            commands::end_live,
             commands::request_skip,
             commands::set_queue_mode,
             commands::edit_queue,

@@ -297,6 +297,35 @@ button.w-7:has(> .ascii-icon) {
   color: var(--color-zinc-400);
 }
 
+/* L'entrée son est ouverte et tout le salon l'entend : à voir au premier coup d'œil. */
+.on-air::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #e5484d;
+}
+.on-air.btn::before {
+  margin-right: 0;
+}
+html[data-theme="modern"] .on-air {
+  color: #fff;
+}
+html[data-theme="modern"] .app-header button.on-air {
+  border-color: #e5484d;
+}
+html[data-theme="retro"] .on-air {
+  padding-inline: 0.5ch;
+  background: #fcfcfc;
+  color: #232627;
+}
+html[data-theme="retro"] .on-air::before {
+  display: none;
+}
+
 /* Choix de dossier */
 .folder-picker[open] {
   display: flex;
