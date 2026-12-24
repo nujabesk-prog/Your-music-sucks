@@ -4,6 +4,7 @@ import {
   type AudioDeviceInfo,
   type ChatEntry,
   type FavoriteTrack,
+  type FolderRequest,
   type P2pStatus,
   type PublicRoomAnnouncement,
   type RoomState,
@@ -41,6 +42,7 @@ interface RoomStoreState {
   panelOpen: boolean;
   isDraggingFile: boolean;
   settingsOpen: boolean;
+  folderRequest: FolderRequest | null;
   toast: ToastMessage | null;
   positionAnchorMs: number;
   positionSyncedAt: number;
@@ -63,6 +65,8 @@ interface RoomStoreState {
   setPanelOpen: (open: boolean) => void;
   setIsDraggingFile: (dragging: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  /** Ouvre la fenêtre de choix de dossier, ou la ferme avec `null`. */
+  setFolderRequest: (request: FolderRequest | null) => void;
   showToast: (text: string, tone?: "info" | "success" | "error") => void;
   clearToast: () => void;
   markCoverReady: (trackId: string) => void;
@@ -89,6 +93,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
     online_cover_lookup: false,
     keep_tracks: false,
     save_folder: null,
+    pinned_folders: [],
     plain_mode: false,
     username: null,
     language: null,
@@ -105,6 +110,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   panelOpen: false,
   isDraggingFile: false,
   settingsOpen: false,
+  folderRequest: null,
   toast: null,
   positionAnchorMs: 0,
   positionSyncedAt: 0,
@@ -181,6 +187,8 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   setPanelOpen: (panelOpen) => set({ panelOpen }),
   setIsDraggingFile: (isDraggingFile) => set({ isDraggingFile }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+
+  setFolderRequest: (folderRequest) => set({ folderRequest }),
 
   showToast: (text, tone = "info") => {
     toastCounter += 1;

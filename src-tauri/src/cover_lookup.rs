@@ -23,6 +23,7 @@ use url::{Host, Url};
 use uuid::Uuid;
 
 use crate::cover_art::{validate_cover_bytes, ValidatedCover, MAX_COVER_SIZE_BYTES};
+use crate::song_names::{without_brackets, without_guests, KnownRecording, Song};
 
 /// User-Agent descriptif envoyé à MusicBrainz / Cover Art Archive.
 pub const LOOKUP_USER_AGENT: &str = "YourMusicSucks/0.2";
@@ -33,11 +34,26 @@ pub const MAX_FIELD_LEN: usize = 120;
 /// Plafond strict de lecture JSON pour la réponse MusicBrainz (256 Ko).
 pub const MAX_MB_JSON_BYTES: usize = 256 * 1024;
 
+/// Même plafond pour une recherche d'enregistrements, qui liste aussi leurs albums (4 Mo).
+pub const MAX_RECORDINGS_JSON_BYTES: usize = 4 * 1024 * 1024;
+
 /// Nombre maximal de redirections HTTP autorisées.
 pub const MAX_REDIRECTS: usize = 4;
 
 /// Cadence minimale entre deux requêtes MusicBrainz.
 pub const MIN_MB_REQUEST_INTERVAL: Duration = Duration::from_millis(1_100);
+
+/// Attentes entre deux essais d'une recherche d'enregistrements.
+const RECORDING_RETRY_WAITS: &[Duration] = &[
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(20),
+    Duration::from_secs(40),
+    Duration::from_secs(60),
+];
+/// Essais accordés quand une lecture par défaut existe déjà.
+const RECORDING_QUICK_RETRIES: usize = 3;
 
 /// Timeouts réseau courts.
 pub const LOOKUP_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -541,6 +557,56 @@ struct MbRelease {
     id: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct MbRecordings {
+    #[serde(default)]
+    recordings: Vec<MbRecording>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbRecording {
+    title: String,
+    #[serde(default, rename = "artist-credit")]
+    artist_credit: Vec<MbCredit>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbCredit {
+    name: String,
+    #[serde(default)]
+    joinphrase: String,
+}
+
+/// Requête Lucene couvrant toutes les lectures possibles d'un titre.
+fn recording_query(songs: &[Song]) -> Option<String> {
+    let clauses: Vec<String> = songs
+        .iter()
+        .map(|song| {
+            format!(
+                "(recording:\"{}\" AND artist:\"{}\")",
+                escape_lucene_phrase(&without_brackets(&song.title)),
+                escape_lucene_phrase(&without_guests(&song.artist))
+            )
+        })
+        .collect();
+    (!clauses.is_empty()).then(|| clauses.join(" OR "))
+}
+
+fn parse_recordings(json: &[u8]) -> Option<Vec<KnownRecording>> {
+    let found: MbRecordings = serde_json::from_slice(json).ok()?;
+    let recordings = found.recordings.into_iter().map(|recording| {
+        let credit = &recording.artist_credit;
+        let whole = credit.iter().map(|c| format!("{}{}", c.name, c.joinphrase)).collect();
+        KnownRecording {
+            title: recording.title,
+            artists: std::iter::once(whole)
+                .chain(credit.iter().map(|c| c.name.clone()))
+                .collect(),
+        }
+    });
+    Some(recordings.collect())
+}
+
 /// Service asynchrone de recherche de pochettes MusicBrainz / Cover Art Archive.
 pub struct CoverLookupService {
     client: Option<reqwest::Client>,
@@ -609,16 +675,7 @@ impl CoverLookupService {
             }
         }
 
-        {
-            let mut last_call = self.last_mb_call.lock().await;
-            if let Some(prev) = *last_call {
-                let elapsed = prev.elapsed();
-                if elapsed < MIN_MB_REQUEST_INTERVAL {
-                    tokio::time::sleep(MIN_MB_REQUEST_INTERVAL - elapsed).await;
-                }
-            }
-            *last_call = Some(Instant::now());
-        }
+        self.wait_for_mb_turn().await;
 
         let result = self.fetch_validated_cover(client, query).await;
         if result.is_none() {
@@ -628,6 +685,56 @@ impl CoverLookupService {
                 .record_miss(query.cache_key.clone(), Instant::now());
         }
         result
+    }
+
+    async fn wait_for_mb_turn(&self) {
+        let mut last_call = self.last_mb_call.lock().await;
+        if let Some(prev) = *last_call {
+            let elapsed = prev.elapsed();
+            if elapsed < MIN_MB_REQUEST_INTERVAL {
+                tokio::time::sleep(MIN_MB_REQUEST_INTERVAL - elapsed).await;
+            }
+        }
+        *last_call = Some(Instant::now());
+    }
+
+    /// Cherche en une requête les enregistrements qui correspondent à l'une des lectures d'un
+    /// titre. Liste vide si MusicBrainz n'en connaît aucun ou ne répond toujours pas après
+    /// plusieurs essais : il se dit souvent occupé, et rien ne presse avant la moitié du morceau.
+    ///
+    /// `patient` prolonge les essais, quand rien ne sera envoyé sans cette confirmation.
+    pub async fn find_recordings(&self, songs: &[Song], patient: bool) -> Vec<KnownRecording> {
+        let Some(query) = recording_query(songs) else {
+            return Vec::new();
+        };
+        let retries = if patient { RECORDING_RETRY_WAITS.len() } else { RECORDING_QUICK_RETRIES };
+        for wait in &RECORDING_RETRY_WAITS[..retries] {
+            if let Some(found) = self.fetch_recordings(&query).await {
+                return found;
+            }
+            tokio::time::sleep(*wait).await;
+        }
+        self.fetch_recordings(&query).await.unwrap_or_default()
+    }
+
+    async fn fetch_recordings(&self, query: &str) -> Option<Vec<KnownRecording>> {
+        let client = self.client.as_ref()?;
+        let _permit = self.in_flight.acquire().await.ok()?;
+        self.wait_for_mb_turn().await;
+        let response = client
+            .get("https://musicbrainz.org/ws/2/recording/")
+            .header(reqwest::header::ACCEPT, "application/json")
+            .query(&[("fmt", "json"), ("limit", "8"), ("query", query)])
+            .send()
+            .await
+            .ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let json = read_response_bounded(response, MAX_RECORDINGS_JSON_BYTES)
+            .await
+            .ok()?;
+        parse_recordings(&json)
     }
 
     async fn fetch_validated_cover(

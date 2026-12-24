@@ -7,9 +7,11 @@ import {
   HeartFilled,
   HelpCircle,
   History,
+  Info,
   ListMusic,
   MessageSquare,
   Music2,
+  Plus,
   Replay,
   Send,
   SkipForward,
@@ -31,95 +33,86 @@ import { useRoomStore } from "../store/useRoomStore";
 import {
   formatDuration,
   formatQualityBadge,
-  isTrackLossless,
   type ChatEntry,
   type FavoriteTrack,
   type Track,
 } from "../types/room";
 
-function ChatItem({ entry }: { entry: ChatEntry }) {
-  if (entry.kind === "help_local") {
-    return (
-      <div className="rounded-xl border border-indigo-400/25 bg-indigo-500/10 p-3">
-        <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-indigo-300">
-          <HelpCircle className="h-3.5 w-3.5" />
-          <span>{entry.content}</span>
-        </div>
-        {entry.meta && (
-          <pre className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-zinc-300">
-            {entry.meta}
-          </pre>
-        )}
-      </div>
-    );
-  }
-
-  if (entry.kind === "queue_local" || entry.kind === "np_local") {
-    return (
-      <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-3">
-        <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-zinc-200">
-          <Music2 className="h-3.5 w-3.5 text-indigo-400" />
-          <span>{entry.content}</span>
-        </div>
-        {entry.meta && (
-          <pre className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-zinc-400">
-            {entry.meta}
-          </pre>
-        )}
-      </div>
-    );
-  }
-
-  if (entry.kind === "vote_skip") {
-    return (
-      <div className="flex items-start gap-2 rounded-lg border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
-        <SkipForward className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
-        <span>{tBackend(entry.content)}</span>
-      </div>
-    );
-  }
-
-  if (entry.kind === "track_added") {
-    return (
-      <div className="rounded-lg border border-emerald-400/20 bg-emerald-400/10 px-3 py-2 text-xs text-emerald-200">
-        <div className="font-medium">{tBackend(entry.content)}</div>
-        {entry.meta && (
-          <div className="mt-0.5 font-mono text-[10px] text-emerald-300/80">
-            {tBackend(entry.meta)}
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  if (entry.kind === "system") {
-    return (
-      <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-xs text-zinc-400">
-        <div>{tBackend(entry.content)}</div>
-        {entry.meta && (
-          <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
-            {tBackend(entry.meta)}
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  const isCommand = entry.kind === "command";
+/** Événement du salon, à la manière d'une chronologie : une pastille, puis une phrase. */
+function ChatEvent({
+  entry,
+  icon: Icon,
+}: {
+  entry: ChatEntry;
+  icon: typeof Music2;
+}) {
   return (
-    <div className="text-xs leading-relaxed">
-      <span className="mr-1.5 font-medium text-indigo-300">
-        {entry.sender_name}
+    <div className="flex items-start gap-2 text-xs text-zinc-400">
+      <span className="chat-event-icon flex h-5 w-5 shrink-0 items-center justify-center">
+        <Icon className="h-3 w-3" />
       </span>
-      {isCommand ? (
-        <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-zinc-200">
-          {entry.content}
-        </code>
-      ) : (
-        <span className="text-zinc-200">{entry.content}</span>
+      <p className="min-w-0 pt-0.5">
+        {tBackend(entry.content)}
+        {entry.meta && (
+          <span className="block text-zinc-500">{tBackend(entry.meta)}</span>
+        )}
+      </p>
+    </div>
+  );
+}
+
+/** Réponse à une commande, visible seulement par l'utilisateur. */
+function ChatReply({
+  entry,
+  icon: Icon,
+}: {
+  entry: ChatEntry;
+  icon: typeof Music2;
+}) {
+  return (
+    <div className="overflow-hidden rounded-md border border-white/[0.08]">
+      <div className="flex items-center gap-2 border-b border-white/[0.08] bg-panel px-3 py-1.5 text-xs font-semibold text-zinc-100">
+        <Icon className="h-3.5 w-3.5 text-zinc-400" />
+        <span>{entry.content}</span>
+      </div>
+      {entry.meta && (
+        <pre className="whitespace-pre-wrap px-3 py-2 font-mono text-xs leading-relaxed text-zinc-300">
+          {entry.meta}
+        </pre>
       )}
     </div>
   );
+}
+
+function ChatItem({ entry }: { entry: ChatEntry }) {
+  switch (entry.kind) {
+    case "help_local":
+      return <ChatReply entry={entry} icon={HelpCircle} />;
+    case "queue_local":
+    case "np_local":
+      return <ChatReply entry={entry} icon={Music2} />;
+    case "vote_skip":
+      return <ChatEvent entry={entry} icon={SkipForward} />;
+    case "track_added":
+      return <ChatEvent entry={entry} icon={Plus} />;
+    case "system":
+      return <ChatEvent entry={entry} icon={Info} />;
+    default:
+      return (
+        <p className="text-sm text-zinc-200">
+          <span className="mr-1.5 font-semibold text-white">
+            {entry.sender_name}
+          </span>
+          {entry.kind === "command" ? (
+            <code className="rounded-md bg-raised px-1.5 py-0.5 font-mono text-xs">
+              {entry.content}
+            </code>
+          ) : (
+            entry.content
+          )}
+        </p>
+      );
+  }
 }
 
 /** Ce qui précède une ligne du chat rétro, à la manière d'IRC. */
@@ -152,7 +145,6 @@ function RetroChatItem({ entry }: { entry: ChatEntry }) {
 
 function QueueTrackItem({ track, index }: { track: Track; index: number }) {
   const badge = formatQualityBadge(track.quality, track.source);
-  const lossless = isTrackLossless(track.quality);
   const retro = useIsRetro();
   const safeCoverUrl = useTrackCover(track);
 
@@ -185,8 +177,8 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
   }
 
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-ground/70 p-2.5 transition hover:border-white/[0.12]">
-      <div className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-raised">
+    <div className="flex items-center gap-3 p-3 hover:bg-panel">
+      <div className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-raised">
         {safeCoverUrl ? (
           <img
             src={safeCoverUrl}
@@ -197,7 +189,7 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
         ) : (
           <Music2 className="h-4 w-4 text-zinc-600" />
         )}
-        <span className="absolute bottom-0.5 right-0.5 rounded bg-black/75 px-1 font-mono text-[9px] text-zinc-300">
+        <span className="absolute bottom-0.5 right-0.5 rounded bg-black/75 px-1 text-[9px] text-zinc-300">
           {index + 1}
         </span>
       </div>
@@ -206,20 +198,12 @@ function QueueTrackItem({ track, index }: { track: Track; index: number }) {
         <div className="truncate text-xs font-medium text-zinc-100">
           {track.title}
         </div>
-        <div className="mt-0.5 truncate text-[11px] text-zinc-400">
+        <div className="mt-0.5 truncate text-small text-zinc-400">
           {tExact(track.artist)} · {track.added_by_name}
         </div>
         <div className="mt-1 flex items-center gap-2">
-          <span
-            className={`whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[9px] ${
-              lossless
-                ? "bg-amber-400/15 text-amber-300"
-                : "bg-white/[0.06] text-zinc-400"
-            }`}
-          >
-            {badge}
-          </span>
-          <span className="font-mono text-[10px] text-zinc-500">
+          <span className="label whitespace-nowrap">{badge}</span>
+          <span className="text-xs text-zinc-500">
             {formatDuration(track.duration_ms)}
           </span>
         </div>
@@ -313,14 +297,15 @@ export function RightPanel({ shown }: { shown: boolean }) {
 
   return (
     <aside
-      className={`${shown ? "flex" : "hidden"} w-80 shrink-0 flex-col border-l border-white/[0.08] bg-panel/90 max-[960px]:w-[22rem] max-[760px]:w-full max-[760px]:border-l-0 xl:w-96`}
+      className={`side-panel ${shown ? "flex" : "hidden"} w-80 shrink-0 flex-col border-l border-white/[0.08] bg-panel/90 max-[960px]:w-[22rem] max-[760px]:w-full max-[760px]:border-l-0 xl:w-96`}
     >
       {/* Onglets Chat / Queue / Historique */}
-      <div className="flex h-11 shrink-0 border-b border-white/[0.08] px-1.5">
+      <div className="tabs flex h-11 shrink-0 border-b border-white/[0.08] px-1.5">
         <button
           type="button"
           onClick={() => setActiveTab("chat")}
-          className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 border-b-2 text-xs font-medium transition ${
+          aria-current={activeTab === "chat" || undefined}
+          className={`tab flex flex-1 cursor-pointer items-center justify-center gap-1.5 border-b-2 text-xs font-medium transition ${
             activeTab === "chat"
               ? "border-indigo-400 text-white"
               : "border-transparent text-zinc-400 hover:text-zinc-200"
@@ -333,7 +318,8 @@ export function RightPanel({ shown }: { shown: boolean }) {
         <button
           type="button"
           onClick={() => setActiveTab("queue")}
-          className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 border-b-2 text-xs font-medium transition ${
+          aria-current={activeTab === "queue" || undefined}
+          className={`tab flex flex-1 cursor-pointer items-center justify-center gap-1.5 border-b-2 text-xs font-medium transition ${
             activeTab === "queue"
               ? "border-indigo-400 text-white"
               : "border-transparent text-zinc-400 hover:text-zinc-200"
@@ -341,7 +327,7 @@ export function RightPanel({ shown }: { shown: boolean }) {
         >
           <ListMusic className="h-3.5 w-3.5" />
           <span>{t("Queue")}</span>
-          <span className="rounded-full bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+          <span className="counter rounded-full bg-white/[0.08] px-1.5 py-0.5 text-tiny text-zinc-300">
             {queue.length}
           </span>
         </button>
@@ -349,7 +335,8 @@ export function RightPanel({ shown }: { shown: boolean }) {
         <button
           type="button"
           onClick={() => setActiveTab("history")}
-          className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 border-b-2 text-xs font-medium transition ${
+          aria-current={activeTab === "history" || undefined}
+          className={`tab flex flex-1 cursor-pointer items-center justify-center gap-1.5 border-b-2 text-xs font-medium transition ${
             activeTab === "history"
               ? "border-indigo-400 text-white"
               : "border-transparent text-zinc-400 hover:text-zinc-200"
@@ -389,10 +376,10 @@ export function RightPanel({ shown }: { shown: boolean }) {
             className="relative flex-1 space-y-2.5 overflow-y-auto px-3.5 py-3 [overflow-anchor:none]"
           >
             {messages.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
+              <div className="empty flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
                 <Terminal className="mb-2 h-5 w-5 text-zinc-600" />
                 <p>{t("Tapez un message ou une commande.")}</p>
-                <p className="mt-1 font-mono text-[11px] text-zinc-600">
+                <p className="mt-1 text-small text-zinc-600">
                   !help · !play · !skip · !np · !queue
                 </p>
               </div>
@@ -424,7 +411,7 @@ export function RightPanel({ shown }: { shown: boolean }) {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder={t("Message ou !play, !skip, !help...")}
-                className="w-full bg-transparent font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none"
+                className="w-full bg-transparent text-xs text-zinc-100 placeholder-zinc-600 outline-none"
               />
               <button
                 type="submit"
@@ -440,12 +427,12 @@ export function RightPanel({ shown }: { shown: boolean }) {
 
       {activeTab === "queue" && <QueueModePicker />}
       {activeTab === "queue" && (
-        <div className="flex-1 space-y-2 overflow-y-auto px-3.5 py-3">
+        <div className="list flex-1 space-y-2 overflow-y-auto px-3.5 py-3">
           {queue.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
+            <div className="empty flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
               <ListMusic className="mb-2 h-5 w-5 text-zinc-600" />
               <p>{t("La queue est vide.")}</p>
-              <p className="mt-1 font-mono text-[11px] text-zinc-600">
+              <p className="mt-1 text-small text-zinc-600">
                 {t("Glissez un fichier audio ou utilisez !play")}
               </p>
             </div>
@@ -459,37 +446,41 @@ export function RightPanel({ shown }: { shown: boolean }) {
 
       {activeTab === "history" && (
         <div className="flex flex-1 flex-col overflow-hidden">
-          <div className="flex gap-1.5 border-b border-white/[0.06] px-3.5 py-2">
-            <button
-              type="button"
-              onClick={() => setHistoryFilter("session")}
-              className={`flex-1 cursor-pointer rounded-md py-1 font-mono text-[11px] transition ${
-                historyFilter === "session"
-                  ? "bg-white/[0.1] text-white"
-                  : "text-zinc-500 hover:text-zinc-300"
-              }`}
-            >
-              {t("Session ({count})", { count: sessionHistory.length })}
-            </button>
-            <button
-              type="button"
-              onClick={() => setHistoryFilter("favorites")}
-              className={`flex-1 cursor-pointer rounded-md py-1 font-mono text-[11px] transition ${
-                historyFilter === "favorites"
-                  ? "bg-rose-500/20 text-rose-200"
-                  : "text-zinc-500 hover:text-zinc-300"
-              }`}
-            >
-              {t("Favoris ({count})", { count: favorites.length })}
-            </button>
+          <div className="border-b border-white/[0.06] px-3.5 py-2">
+            <div className="segmented flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setHistoryFilter("session")}
+                data-selected={historyFilter === "session" || undefined}
+                className={`flex-1 cursor-pointer rounded-md py-1 text-small transition ${
+                  historyFilter === "session"
+                    ? "bg-white/[0.1] text-white"
+                    : "text-zinc-500 hover:text-zinc-300"
+                }`}
+              >
+                {t("Session ({count})", { count: sessionHistory.length })}
+              </button>
+              <button
+                type="button"
+                onClick={() => setHistoryFilter("favorites")}
+                data-selected={historyFilter === "favorites" || undefined}
+                className={`flex-1 cursor-pointer rounded-md py-1 text-small transition ${
+                  historyFilter === "favorites"
+                    ? "bg-white/[0.1] text-white"
+                    : "text-zinc-500 hover:text-zinc-300"
+                }`}
+              >
+                {t("Favoris ({count})", { count: favorites.length })}
+              </button>
+            </div>
           </div>
 
           {historyFilter === "session" && <HistoryExport />}
 
-          <div className="flex-1 space-y-2 overflow-y-auto px-3.5 py-3">
+          <div className="list flex-1 space-y-2 overflow-y-auto px-3.5 py-3">
             {historyFilter === "session" ? (
               sessionHistory.length === 0 ? (
-                <div className="flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
+                <div className="empty flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
                   <History className="mb-2 h-5 w-5 text-zinc-600" />
                   <p>{t("Aucun morceau joué dans cette session.")}</p>
                 </div>
@@ -516,10 +507,10 @@ export function RightPanel({ shown }: { shown: boolean }) {
                         <div className="truncate text-xs font-medium text-zinc-100">
                           {item.title}
                         </div>
-                        <div className="mt-0.5 truncate text-[11px] text-zinc-400">
+                        <div className="mt-0.5 truncate text-small text-zinc-400">
                           {tExact(item.artist)} · {item.added_by_name}
                         </div>
-                        <div className="mt-1 flex items-center gap-2 font-mono text-[10px] text-zinc-500">
+                        <div className="mt-1 flex items-center gap-2 text-tiny text-zinc-500">
                           <span>{item.quality_badge}</span>
                           <span>{formatDuration(item.duration_ms)}</span>
                         </div>
@@ -576,10 +567,10 @@ export function RightPanel({ shown }: { shown: boolean }) {
                 })
               )
             ) : favorites.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
+              <div className="empty flex h-full flex-col items-center justify-center text-center text-xs text-zinc-500">
                 <Heart className="mb-2 h-5 w-5 text-zinc-600" />
                 <p>{t("Aucun favori enregistré.")}</p>
-                <p className="mt-1 font-mono text-[11px] text-zinc-600">
+                <p className="mt-1 text-small text-zinc-600">
                   {t("Cliquez sur le cœur dans l'historique")}
                 </p>
               </div>
@@ -593,10 +584,10 @@ export function RightPanel({ shown }: { shown: boolean }) {
                     <div className="truncate text-xs font-medium text-zinc-100">
                       {fav.title}
                     </div>
-                    <div className="mt-0.5 truncate text-[11px] text-zinc-400">
+                    <div className="mt-0.5 truncate text-small text-zinc-400">
                       {tExact(fav.artist)} · {fav.added_by_name}
                     </div>
-                    <div className="mt-1 flex items-center gap-2 font-mono text-[10px] text-zinc-500">
+                    <div className="mt-1 flex items-center gap-2 text-tiny text-zinc-500">
                       <span>{fav.quality_badge}</span>
                       <span>{formatDuration(fav.duration_ms)}</span>
                     </div>

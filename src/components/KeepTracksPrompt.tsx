@@ -28,7 +28,7 @@ export function KeepTracksPrompt() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4">
       <div
         role="dialog"
         aria-modal="true"
@@ -39,7 +39,7 @@ export function KeepTracksPrompt() {
           id="keep-tracks-title"
           className="flex items-center gap-2 text-sm font-semibold text-white"
         >
-          <Download decor className="h-4 w-4 text-indigo-400" />
+          <Download decor className="h-4 w-4 text-zinc-400" />
           {t("Garder les morceaux écoutés ?")}
         </h2>
         <div className="mt-4 space-y-2.5">
@@ -48,12 +48,12 @@ export function KeepTracksPrompt() {
             onClick={() => void answer(true)}
             className="flex w-full cursor-pointer items-start gap-3 rounded-xl border border-white/[0.08] bg-ground p-3.5 text-left transition hover:border-indigo-400/50"
           >
-            <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-indigo-400" />
+            <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
             <span>
               <span className="block text-xs font-medium text-white">
                 {t("Oui, choisir un dossier")}
               </span>
-              <span className="mt-1 block text-[11px] leading-relaxed text-zinc-400">
+              <span className="mt-1 block text-small leading-relaxed text-zinc-400">
                 {t("Chaque morceau joué y est copié automatiquement.")}
               </span>
             </span>
@@ -68,7 +68,7 @@ export function KeepTracksPrompt() {
               <span className="block text-xs font-medium text-white">
                 {t("Non, les effacer")}
               </span>
-              <span className="mt-1 block text-[11px] leading-relaxed text-zinc-400">
+              <span className="mt-1 block text-small leading-relaxed text-zinc-400">
                 {t(
                   "Les morceaux reçus sont effacés à la sortie du salon. Le bouton « Enregistrer » permet de garder ceux qui vous plaisent.",
                 )}
@@ -76,7 +76,7 @@ export function KeepTracksPrompt() {
             </span>
           </button>
         </div>
-        <p className="mt-3 text-[11px] text-zinc-500">
+        <p className="mt-3 text-small text-zinc-500">
           {t("Vous pourrez changer d'avis dans les réglages.")}
         </p>
       </div>

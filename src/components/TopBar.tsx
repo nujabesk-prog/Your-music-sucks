@@ -37,7 +37,7 @@ export function TopBar() {
     p2pStatus === "connected_direct" || p2pStatus === "connected_relay";
   const statusLabel = isConnected ? t("Connecté") : t("En attente");
   const statusDotClass = isConnected
-    ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]"
+    ? "bg-emerald-400"
     : p2pStatus === "connecting"
       ? "bg-amber-400 animate-pulse"
       : "bg-zinc-500";
@@ -84,25 +84,31 @@ export function TopBar() {
   return (
     <header
       data-tauri-drag-region
-      className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-panel/90 px-4 max-[800px]:h-10 max-[800px]:px-2.5 [@media(height<240px)]:hidden"
+      className="app-header flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-panel/90 px-4 max-[800px]:h-10 max-[800px]:px-2.5 [@media(height<240px)]:hidden"
     >
       {/* Gauche : identité du salon + visibilité + bouton ticket */}
       <div className="flex min-w-0 items-center gap-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <Disc3 className="h-4 w-4 shrink-0 text-indigo-400" />
+          <Disc3 className="h-4 w-4 shrink-0 text-zinc-400 retro:text-white" />
           <span className="truncate text-sm font-medium text-white">
             {room.room_name}
           </span>
           <span
-            className="hidden items-center gap-1 rounded border border-white/[0.08] bg-ground px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 min-[800px]:inline-flex"
+            className="label hidden items-center gap-1 rounded border border-white/[0.08] bg-ground px-1.5 py-0.5 text-tiny text-zinc-400 min-[800px]:inline-flex"
             title={room.is_public ? t("Salon public") : t("Salon privé")}
           >
             {room.is_public ? (
-              <Globe className="h-2.5 w-2.5 text-indigo-400" />
+              <Globe className="h-3 w-3 text-zinc-400 retro:h-2.5 retro:w-2.5 retro:text-white" />
             ) : (
-              <Lock className="h-2.5 w-2.5 text-zinc-500" />
+              <Lock className="h-3 w-3 text-zinc-500 retro:h-2.5 retro:w-2.5" />
             )}
-            {room.is_public ? t("PUBLIC") : t("PRIVÉ")}
+            {retro
+              ? room.is_public
+                ? t("PUBLIC")
+                : t("PRIVÉ")
+              : room.is_public
+                ? t("Public")
+                : t("Privé")}
           </span>
         </div>
 
@@ -111,7 +117,7 @@ export function TopBar() {
           onClick={handleCopyTicket}
           title={t("Copier le ticket")}
           aria-label={t("Copier le ticket")}
-          className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 font-mono text-[11px] text-zinc-300 transition hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white"
+          className="btn flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-small text-zinc-300 transition hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white"
         >
           {copied ? (
             <Check decor className="h-3.5 w-3.5 text-emerald-400" />
@@ -129,14 +135,14 @@ export function TopBar() {
       {/* Droite : sélecteur audio + statut + icône confidentialité + réglages + quitter */}
       <div className="flex shrink-0 items-center gap-2 max-[800px]:gap-1.5">
         {/* Étroit : il ne reste que l'icône, et la liste, invisible, la recouvre. */}
-        <div className="relative flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-ground px-2 py-1 focus-within:border-white/[0.3] max-[800px]:h-7">
+        <div className="btn relative flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-ground px-2 py-1 focus-within:border-white/[0.3] max-[800px]:h-7">
           <Speaker className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
           <div className="relative flex items-center max-[800px]:absolute max-[800px]:inset-0 max-[800px]:opacity-0">
             <select
               aria-label={t("Périphérique de sortie audio")}
               value={selectedDeviceId}
               onChange={(e) => void handleDeviceChange(e.target.value)}
-              className="max-w-40 max-[800px]:h-full max-[800px]:w-full cursor-pointer appearance-none truncate bg-transparent pr-5 font-mono text-[11px] text-zinc-200 outline-none"
+              className="max-w-40 max-[800px]:h-full max-[800px]:w-full cursor-pointer appearance-none truncate bg-transparent pr-5 text-small text-zinc-200 outline-none"
             >
               {devices.length === 0 ? (
                 <option value="default" className="bg-panel">
@@ -155,11 +161,11 @@ export function TopBar() {
         </div>
 
         <div
-          className="flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-ground px-2.5 py-1 max-[800px]:h-7"
+          className="status flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-ground px-2.5 py-1 max-[800px]:h-7"
           title={statusLabel}
         >
           <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
-          <span className="font-mono text-[11px] text-zinc-200 max-[800px]:sr-only">
+          <span className="text-small text-zinc-200 max-[800px]:sr-only">
             {statusLabel}
           </span>
         </div>
@@ -170,7 +176,7 @@ export function TopBar() {
             onClick={() => setSettingsOpen(true)}
             title={t("Connexion protégée")}
             aria-label={t("Connexion protégée")}
-            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/[0.08] text-emerald-400 max-[440px]:hidden transition hover:border-white/[0.16] hover:text-emerald-300"
+            className="btn flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/[0.08] text-emerald-400 max-[440px]:hidden transition hover:border-white/[0.16] hover:text-emerald-300"
           >
             <Shield className="h-3.5 w-3.5" />
           </button>
@@ -180,7 +186,7 @@ export function TopBar() {
           type="button"
           onClick={() => setSettingsOpen(true)}
           title={t("Réglages")}
-          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/[0.08] text-zinc-400 transition hover:border-white/[0.16] hover:text-white"
+          className="btn flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/[0.08] text-zinc-400 transition hover:border-white/[0.16] hover:text-white"
         >
           <Sliders className="h-3.5 w-3.5" />
         </button>
@@ -189,7 +195,7 @@ export function TopBar() {
           type="button"
           onClick={() => void handleLeave()}
           title={t("Quitter le salon")}
-          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/[0.08] text-zinc-400 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
+          className="btn flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/[0.08] text-zinc-400 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
         >
           <LogOut className="h-3.5 w-3.5" />
         </button>

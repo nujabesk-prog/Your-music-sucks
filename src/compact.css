@@ -1,5 +1,6 @@
 /*
  * Petit lecteur : la platine s'adapte à sa propre taille, pas à celle de la fenêtre.
+ * Ici, celle du thème rétro ; celle du thème Moderne est dans modern-stage.css.
  * Au-delà des seuils ci-dessous (fenêtre de 960 × 640), aucune de ces règles ne s'applique.
  */
 .stage-frame {
@@ -54,18 +55,9 @@
   .stage-center {
     display: contents;
   }
-  .stage-disc,
   .stage .ascii-vinyl {
     grid-area: disc;
     align-self: center;
-  }
-  .stage-disc {
-    width: var(--disc);
-    height: var(--disc);
-  }
-  .stage-label {
-    width: 39%;
-    height: 39%;
   }
   .stage .ascii-vinyl {
     height: 27em;

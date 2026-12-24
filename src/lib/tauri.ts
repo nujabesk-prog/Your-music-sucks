@@ -7,7 +7,9 @@ import type {
   AudioDeviceInfo,
   ChatEntry,
   FavoriteTrack,
+  FolderListing,
   P2pStatus,
+  Place,
   PublicRoomAnnouncement,
   QueueEdit,
   QueueMode,
@@ -15,6 +17,7 @@ import type {
   RoomState,
   SavedChannel,
   Track,
+  LastfmStatus,
   UserSettings,
   YtDlpStatus,
 } from "../types/room";
@@ -240,6 +243,35 @@ export async function apiToggleFavorite(
   return invoke<[boolean, FavoriteTrack[]]>("toggle_favorite", { track });
 }
 
+export async function apiGetLastfmStatus(): Promise<LastfmStatus> {
+  return invoke<LastfmStatus>("get_lastfm_status");
+}
+
+/** Ouvre la page d'autorisation de last.fm ; la suite arrive par `onLastfmStatus`. */
+export async function apiConnectLastfm(): Promise<LastfmStatus> {
+  return invoke<LastfmStatus>("connect_lastfm");
+}
+
+export async function apiCancelLastfmConnection(): Promise<LastfmStatus> {
+  return invoke<LastfmStatus>("cancel_lastfm_connection");
+}
+
+export async function apiDisconnectLastfm(): Promise<LastfmStatus> {
+  return invoke<LastfmStatus>("disconnect_lastfm");
+}
+
+/** Suit l'état de last.fm. Retourne la fonction de désabonnement. */
+export function onLastfmStatus(
+  handler: (status: LastfmStatus) => void,
+): () => void {
+  const listening = listen<LastfmStatus>("lastfm:status-updated", (event) =>
+    handler(event.payload),
+  );
+  return () => {
+    void listening.then((unlisten) => unlisten()).catch(() => {});
+  };
+}
+
 export async function apiGetUserSettings(): Promise<UserSettings> {
   return invoke<UserSettings>("get_user_settings");
 }
@@ -280,7 +312,27 @@ export async function openAudioFileDialog(): Promise<string[] | null> {
   return Array.isArray(selected) ? selected : [selected];
 }
 
-export async function openSaveFolderDialog(): Promise<string | null> {
+/** Sous-dossiers de `path`, ou du dossier de départ par défaut avec `null`. */
+export async function apiListFolders(
+  path: string | null,
+): Promise<FolderListing> {
+  return invoke<FolderListing>("list_folders", { path });
+}
+
+export async function apiListPlaces(): Promise<Place[]> {
+  return invoke<Place[]>("list_places");
+}
+
+/** Crée un dossier et retourne son chemin. */
+export async function apiCreateFolder(
+  parent: string,
+  name: string,
+): Promise<string> {
+  return invoke<string>("create_folder", { parent, name });
+}
+
+/** Fenêtre de choix de dossier du système, proposée depuis celle de l'application. */
+export async function openSystemFolderDialog(): Promise<string | null> {
   return open({
     directory: true,
     title: t("Choisir le dossier où enregistrer les morceaux"),

@@ -11,6 +11,7 @@ use std::time::Duration;
 use anyhow::{anyhow, Context, Result};
 use bytes::Bytes;
 use futures_lite::{Stream, StreamExt};
+use iroh::address_lookup::PkarrPublisher;
 use iroh::endpoint::presets;
 use iroh::protocol::Router;
 use iroh::{Endpoint, EndpointId, RelayMode, SecretKey};
@@ -23,6 +24,7 @@ use iroh_blobs::{BlobsProtocol, Hash};
 use iroh_gossip::{Gossip, GossipReceiver, GossipSender, TopicId};
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::JoinHandle;
+use url::Url;
 use uuid::Uuid;
 
 use crate::audio_decode::verify_audio_content;
@@ -30,6 +32,7 @@ use crate::cover_art::{
     build_safe_cover_path, detect_cover_format, sanitize_cover_ext, MAX_COVER_SIZE_BYTES,
 };
 use crate::join_gate::{JOIN_ALPN, JoinGate, RoomSnapshot, request_join};
+use crate::p2p_code::{DEFAULT_DIRECTORY, HostedRoom, OWN_ROOM_ERROR, RoomCode, RoomInvite};
 use crate::p2p_guards::MAX_GOSSIP_PAYLOAD_BYTES;
 use crate::p2p_sync::{MonotonicClockSync, RoomTicket, public_directory_topic_id};
 use crate::room::{GossipMessage, PeerId, RoomState};
@@ -129,10 +132,18 @@ pub struct P2pSession {
     /// Identifiant public du salon, celui qui figure dans le ticket.
     pub room_id: TopicId,
     pub host_endpoint_id: EndpointId,
+    /// Invitation publiée par l'hôte, `None` chez un invité.
+    invite: Option<HostInvite>,
     pub privacy_relay_only: bool,
     pub clock: Arc<Mutex<MonotonicClockSync>>,
     pub peer_rtts_ms: Arc<Mutex<HashMap<PeerId, u64>>>,
     pub tasks: Vec<JoinHandle<()>>,
+}
+
+struct HostInvite {
+    ticket: String,
+    /// Garde la fiche du ticket court dans l'annuaire tant que le salon est ouvert.
+    _publisher: PkarrPublisher,
 }
 
 /// Paramètres d'ouverture d'un salon côté hôte.
@@ -186,7 +197,14 @@ pub async fn bind_iroh_endpoint(
 }
 
 /// Durée sans aucun octet reçu au-delà de laquelle un téléchargement est abandonné.
-const TRANSFER_STALL_TIMEOUT: Duration = Duration::from_secs(30);
+const TRANSFER_STALL_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Attentes avant chaque nouvel essai d'un transfert coupé. Ce qui est déjà reçu est gardé.
+const TRANSFER_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_millis(500),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+];
 
 /// Prochain événement de téléchargement, ou une erreur si le transfert est bloqué.
 async fn next_progress<S>(progress: &mut S) -> Result<Option<DownloadProgressItem>>
@@ -232,6 +250,16 @@ async fn open_session_store(store_dir: &Path, ledger: SharedLedger) -> Result<Fs
     FsStore::load_with_opts(store_dir.join("blobs.db"), options)
         .await
         .map_err(|e| anyhow!("{e}"))
+}
+
+/// Suit la réception d'un fichier, pour l'annoncer aux autres membres.
+pub type ProgressSender = tokio::sync::watch::Sender<crate::room::DownloadProgress>;
+
+/// Échec d'un essai de transfert.
+enum FetchError {
+    /// Coupure : un nouvel essai peut réussir.
+    Interrupted(anyhow::Error),
+    TooLarge(anyhow::Error),
 }
 
 /// Partage et téléchargement de fichiers via `iroh-blobs`, indépendants du verrou `P2pManager`.
@@ -283,9 +311,58 @@ impl BlobTransfers {
         Ok(tag.hash().to_string())
     }
 
+    /// Reçoit `hash` dans le stockage de session, en reprenant ce qui s'y trouve déjà.
+    async fn fetch_blob(
+        &self,
+        hash: Hash,
+        providers: Vec<EndpointId>,
+        progress: Option<&ProgressSender>,
+    ) -> Result<(), FetchError> {
+        let interrupted = |reason: String| FetchError::Interrupted(anyhow!(reason));
+        // Un nouveau `downloader` à chaque essai : il ne réutilise pas une connexion morte.
+        let mut events = self
+            .store
+            .downloader(&self.endpoint)
+            .download(hash, providers)
+            .stream()
+            .await
+            .map_err(|e| interrupted(e.to_string()))?;
+
+        let mut total_bytes = 0;
+        while let Some(item) = next_progress(&mut events)
+            .await
+            .map_err(FetchError::Interrupted)?
+        {
+            match item {
+                DownloadProgressItem::Progress(received_bytes) => {
+                    ensure_blob_size_within_limit(received_bytes).map_err(FetchError::TooLarge)?;
+                    let Some(progress) = progress else {
+                        continue;
+                    };
+                    if total_bytes == 0 {
+                        // Taille annoncée par l'expéditeur, affichée mais jamais utilisée ailleurs.
+                        total_bytes = self.store.blobs().observe(hash).await.map_or(0, |b| b.size());
+                    }
+                    progress.send_replace(crate::room::DownloadProgress {
+                        received_bytes,
+                        total_bytes,
+                    });
+                }
+                DownloadProgressItem::Error(e) => return Err(interrupted(e.to_string())),
+                DownloadProgressItem::DownloadError => {
+                    return Err(interrupted("aucun membre n'a pu l'envoyer".to_string()));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Télécharge un blob bit-exact depuis les pairs fournisseurs et l'exporte dans `cache_dir`
     /// après validation stricte de `file_ext`, confinement dans le dossier de cache et vérification
     /// que le contenu est réellement de l'audio.
+    ///
+    /// `progress` suit la réception, pour l'annoncer aux autres membres.
     pub async fn download_blob_to_file(
         &self,
         hash_str: &str,
@@ -293,6 +370,7 @@ impl BlobTransfers {
         cache_dir: &Path,
         track_id: Uuid,
         file_ext: Option<&str>,
+        progress: Option<&ProgressSender>,
     ) -> Result<PathBuf> {
         let hash = Hash::from_str(hash_str).map_err(|e| {
             tracing::warn!("Hash BLAKE3 invalide ({hash_str}): {e}");
@@ -312,36 +390,17 @@ impl BlobTransfers {
         }
         self.keep(hash)?;
 
-        let downloader = self.store.downloader(&self.endpoint);
-        let mut progress = downloader
-            .download(hash, providers)
-            .stream()
-            .await
-            .map_err(|e| {
-                tracing::warn!("Téléchargement iroh-blobs échoué: {e}");
-                anyhow!("Impossible de télécharger le fichier audio.")
-            })?;
-
-        while let Some(item) = next_progress(&mut progress).await? {
-            match item {
-                DownloadProgressItem::Progress(bytes) => {
-                    if let Err(err) = ensure_blob_size_within_limit(bytes) {
-                        drop(progress);
-                        let _ = tokio::fs::remove_file(&verified_dest).await;
-                        return Err(err);
-                    }
+        let mut delays = TRANSFER_RETRY_DELAYS.iter();
+        while let Err(err) = self.fetch_blob(hash, providers.clone(), progress).await {
+            let _ = tokio::fs::remove_file(&verified_dest).await;
+            let delay = match err {
+                FetchError::TooLarge(err) => return Err(err),
+                FetchError::Interrupted(err) => {
+                    tracing::warn!("Transfert interrompu ({hash_str}) : {err:#}");
+                    delays.next().ok_or(err)?
                 }
-                DownloadProgressItem::Error(e) => {
-                    let _ = tokio::fs::remove_file(&verified_dest).await;
-                    tracing::warn!("Téléchargement iroh-blobs échoué: {e}");
-                    return Err(anyhow!("Impossible de télécharger le fichier audio."));
-                }
-                DownloadProgressItem::DownloadError => {
-                    let _ = tokio::fs::remove_file(&verified_dest).await;
-                    return Err(anyhow!("Téléchargement interrompu."));
-                }
-                _ => {}
-            }
+            };
+            tokio::time::sleep(*delay).await;
         }
 
         // Vérification stricte de la taille du blob complet avant tout export sur disque.
@@ -517,10 +576,21 @@ impl BlobTransfers {
 }
 
 /// Gestionnaire P2P Iroh (`iroh` + `iroh-gossip` + `iroh-blobs`).
-#[derive(Default)]
 pub struct P2pManager {
     status: P2pStatus,
     session: Option<P2pSession>,
+    /// Annuaire où sont publiées les fiches des tickets courts.
+    directory: Url,
+}
+
+impl Default for P2pManager {
+    fn default() -> Self {
+        Self {
+            status: P2pStatus::default(),
+            session: None,
+            directory: DEFAULT_DIRECTORY.parse().expect("URL valide"),
+        }
+    }
 }
 
 impl P2pManager {
@@ -575,6 +645,12 @@ impl P2pManager {
         self.session.as_ref().map(|s| s.room_id)
     }
 
+    /// Ticket complet du salon hébergé ici, pour l'annuaire des salons publics.
+    pub fn hosted_ticket(&self) -> Option<String> {
+        let invite = self.session.as_ref()?.invite.as_ref()?;
+        Some(invite.ticket.clone())
+    }
+
     pub fn gossip_clone(&self) -> Option<Gossip> {
         self.session.as_ref().map(|s| s.gossip.clone())
     }
@@ -593,9 +669,9 @@ impl P2pManager {
         }
     }
 
-    /// Démarre un nœud Iroh en tant qu'hôte et retourne le ticket de salon.
+    /// Démarre un nœud Iroh en tant qu'hôte et retourne ses tickets.
     ///
-    /// Le ticket contient un identifiant public de salon, jamais le topic Gossip réel : celui-ci
+    /// Un ticket mène à un identifiant public de salon, jamais le topic Gossip réel : celui-ci
     /// n'est remis qu'aux invités admis par la [`JoinGate`].
     pub async fn start_host(
         &mut self,
@@ -603,7 +679,7 @@ impl P2pManager {
         privacy_relay_only: bool,
         options: HostOptions,
         sessions_root_dir: &Path,
-    ) -> Result<(EndpointId, TopicId, String, GossipReceiver)> {
+    ) -> Result<HostedRoom> {
         self.shutdown().await;
         self.status = P2pStatus::Connecting;
         let result = match bind_iroh_endpoint(secret_key, privacy_relay_only).await {
@@ -625,7 +701,7 @@ impl P2pManager {
         privacy_relay_only: bool,
         options: HostOptions,
         sessions_root_dir: &Path,
-    ) -> Result<(EndpointId, TopicId, String, GossipReceiver)> {
+    ) -> Result<HostedRoom> {
         let host_id = endpoint.id();
         let relay_url = endpoint.addr().relay_urls().next().map(|u| u.to_string());
         let room_id = options.room_id.unwrap_or_else(random_topic_id);
@@ -641,7 +717,16 @@ impl P2pManager {
         )
         .encode()?;
 
-        let gate = JoinGate::new(topic_id, options.password_hash, options.snapshot);
+        let code = RoomCode::for_room(host_id, room_id).await?;
+        let publisher = code.publish(&endpoint, &self.directory, room_id).await?;
+
+        let gate = JoinGate::new(
+            room_id,
+            options.is_public,
+            topic_id,
+            options.password_hash,
+            options.snapshot,
+        );
         let receiver = self
             .open_session(
                 endpoint,
@@ -655,32 +740,43 @@ impl P2pManager {
                 sessions_root_dir,
             )
             .await?;
+        if let Some(ref mut sess) = self.session {
+            sess.invite = Some(HostInvite {
+                ticket: ticket.clone(),
+                _publisher: publisher,
+            });
+        }
         self.status = if privacy_relay_only {
             P2pStatus::ConnectedRelay
         } else {
             P2pStatus::ConnectedDirect
         };
-        Ok((host_id, room_id, ticket, receiver))
+        Ok(HostedRoom {
+            host_id,
+            room_id,
+            code,
+            ticket,
+            receiver,
+        })
     }
 
-    /// Rejoint un salon à partir d'un ticket `vinyl1:...` : l'hôte vérifie le mot de passe
+    /// Rejoint un salon à partir d'une invitation : l'hôte vérifie le mot de passe
     /// avant de remettre le topic du salon et son état complet.
-    pub async fn join_with_ticket(
+    pub async fn join_with_invite(
         &mut self,
-        raw_ticket: &str,
+        invite: RoomInvite,
         secret_key: SecretKey,
         privacy_relay_only: bool,
         password: Option<String>,
         sessions_root_dir: &Path,
     ) -> Result<JoinedRoom> {
         self.shutdown().await;
-        let ticket = RoomTicket::decode(raw_ticket)?;
         self.status = P2pStatus::Connecting;
         let result = match bind_iroh_endpoint(secret_key, privacy_relay_only).await {
             Ok(endpoint) => {
                 self.join_on(
                     endpoint,
-                    ticket,
+                    invite,
                     privacy_relay_only,
                     password,
                     sessions_root_dir,
@@ -698,20 +794,21 @@ impl P2pManager {
     async fn join_on(
         &mut self,
         endpoint: Endpoint,
-        ticket: RoomTicket,
+        invite: RoomInvite,
         privacy_relay_only: bool,
         password: Option<String>,
         sessions_root_dir: &Path,
     ) -> Result<JoinedRoom> {
-        let host_id = ticket.host_endpoint_id()?;
         let local_id = endpoint.id();
-        let (topic_id, state) = match request_join(&endpoint, host_id, password).await {
+        let admitted = Self::request_entry(&endpoint, invite, &self.directory, password).await;
+        let (ticket, topic_id, state) = match admitted {
             Ok(admitted) => admitted,
             Err(err) => {
                 endpoint.close().await;
                 return Err(err);
             }
         };
+        let host_id = ticket.host_endpoint_id()?;
         let receiver = self
             .open_session(
                 endpoint,
@@ -732,6 +829,38 @@ impl P2pManager {
             state,
             receiver,
         })
+    }
+
+    /// Trouve l'hôte puis lui demande l'entrée. Retourne le ticket complet du salon.
+    async fn request_entry(
+        endpoint: &Endpoint,
+        invite: RoomInvite,
+        directory: &Url,
+        password: Option<String>,
+    ) -> Result<(RoomTicket, TopicId, RoomState)> {
+        match invite {
+            RoomInvite::Ticket(ticket) => {
+                let host_id = ticket.host_endpoint_id()?;
+                let (topic_id, state) = request_join(endpoint, host_id, Some(ticket.topic_id()), password).await?;
+                Ok((ticket, topic_id, state))
+            }
+            RoomInvite::Code(code) => {
+                let (host_id, room_id) = code.resolve(endpoint, directory).await?;
+                if host_id == endpoint.id() {
+                    return Err(anyhow!(OWN_ROOM_ERROR));
+                }
+                let (topic_id, state) = request_join(endpoint, host_id, Some(room_id), password).await?;
+                let ticket = RoomTicket::with_options(
+                    room_id,
+                    host_id,
+                    state.room_name.clone(),
+                    state.is_public,
+                    state.requires_password,
+                    None,
+                );
+                Ok((ticket, topic_id, state))
+            }
+        }
     }
 
     /// Ouvre le stockage, les protocoles et l'abonnement Gossip d'une session (hôte ou invité).
@@ -801,6 +930,7 @@ impl P2pManager {
             topic_id: ids.topic_id,
             room_id: ids.room_id,
             host_endpoint_id: ids.host_id,
+            invite: None,
             privacy_relay_only,
             clock: Arc::new(Mutex::new(MonotonicClockSync::new())),
             peer_rtts_ms: Arc::new(Mutex::new(HashMap::new())),

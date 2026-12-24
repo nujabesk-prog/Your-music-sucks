@@ -5,6 +5,32 @@
 
 /** Textes écrits dans l'interface : `t()` refuse à la compilation une clé absente d'ici. */
 export const interfaceEn = {
+  // last.fm
+  "last.fm : {name}":
+    "last.fm: {name}",
+  "Se connecter":
+    "Connect",
+  "Déconnecter":
+    "Disconnect",
+  "Annuler":
+    "Cancel",
+  "Cette version de l'app a été compilée sans clé last.fm.":
+    "This version of the app was built without a last.fm key.",
+  "Autorisez l'app dans votre navigateur, puis revenez ici.":
+    "Allow the app in your browser, then come back here.",
+  "last.fm n'accepte plus la connexion de {name}. Reconnectez-vous pour envoyer vos écoutes.":
+    "last.fm no longer accepts {name}'s connection. Reconnect to send your listens.",
+  "Ajoute à votre profil les morceaux que vous écoutez ici. En cas de doute, l'artiste et le titre sont vérifiés auprès de MusicBrainz.":
+    "Adds the tracks you listen to here to your profile. When in doubt, the artist and title are checked with MusicBrainz.",
+  "Rien ne s'est ouvert ? Copier le lien":
+    "Nothing opened? Copy the link",
+  "En cours : {artist} — {title}":
+    "Now playing: {artist} — {title}",
+  "Non reconnu, donc pas envoyé : {title}":
+    "Not recognized, so not sent: {title}",
+  "Écoutes en attente d'envoi : {count}":
+    "Listens waiting to be sent: {count}",
+
   // Réglages
   Réglages: "Settings",
   "Réglages — Your music sucks": "Settings — Your music sucks",
@@ -45,6 +71,30 @@ export const interfaceEn = {
     "Removes animations and decorative effects to go easy on the processor. The sound stays the same.",
   "Mode sobre activé": "Plain mode on",
   "Mode sobre désactivé": "Plain mode off",
+
+  // Choix de dossier
+  "Choisir un dossier": "Choose a folder",
+  "Annuler le choix": "Cancel",
+  Épinglés: "Pinned",
+  "Aucun dossier épinglé": "No pinned folders",
+  Emplacements: "Places",
+  "Dossier personnel": "Home",
+  Musique: "Music",
+  Téléchargements: "Downloads",
+  Documents: "Documents",
+  Bureau: "Desktop",
+  "Dossier parent": "Parent folder",
+  "Chemin du dossier": "Folder path",
+  "Épingler {folder}": "Pin {folder}",
+  "Détacher {folder}": "Unpin {folder}",
+  "Aucun sous-dossier": "No subfolders",
+  "Seuls les 1000 premiers dossiers sont affichés. Saisissez le chemin pour ouvrir les autres.":
+    "Only the first 1000 folders are shown. Type the path to open the others.",
+  "Nouveau dossier": "New folder",
+  "Nom du nouveau dossier": "New folder name",
+  Créer: "Create",
+  "Fenêtre du système": "System dialog",
+  "Choisir ce dossier": "Choose this folder",
 
   // Question du premier lancement
   "Garder les morceaux écoutés ?": "Keep the tracks you listen to?",
@@ -117,6 +167,9 @@ export const interfaceEn = {
 
   // Platine
   "Synchronisation…": "Syncing…",
+  Vous: "You",
+  "Réception du morceau : {members}": "Receiving the track: {members}",
+  "Lancer sans attendre": "Start now",
   "Lecture synchronisée": "Playing in sync",
   "En pause": "Paused",
   "Platine en attente": "Turntable idle",
@@ -222,6 +275,15 @@ export const interfaceEn = {
   "▶ En cours : {track}": "▶ Now playing: {track}",
   "Aucun morceau en attente dans la queue.": "No tracks waiting in the queue.",
   "Queue ({count} à venir)": "Queue ({count} up next)",
+  "À suivre": "Up next",
+  Artiste: "Artist",
+  "Ajouté par": "Added by",
+  Durée: "Length",
+  Format: "Format",
+  Source: "Source",
+  "sans perte": "lossless",
+  "1 morceau, {duration}": "1 track, {duration}",
+  "{count} morceaux, {duration}": "{count} tracks, {duration}",
   "Aucun morceau en cours de lecture.": "Nothing is playing.",
   "Format : {format} · Source : {source} · Ajouté par {name}":
     "Format: {format} · Source: {source} · Added by {name}",
@@ -237,6 +299,12 @@ export const interfaceEn = {
  * correspond l'emporte : ceux qui commencent par une valeur insérée vont à la fin.
  */
 export const backendEn: Record<string, string> = {
+  // last.fm
+  "Impossible de joindre last.fm. Réessayez dans un instant.":
+    "Couldn't reach last.fm. Try again in a moment.",
+  "last.fm n'est pas disponible dans cette version.":
+    "last.fm isn't available in this version.",
+
   // Salon
   "Le nom du salon et le pseudo sont requis.":
     "A room name and a nickname are required.",
@@ -255,8 +323,14 @@ export const backendEn: Record<string, string> = {
   "Impossible de générer le ticket du salon.":
     "Couldn't create the room ticket.",
   "Ticket de salon invalide.": "Invalid room ticket.",
+  "Salon introuvable : vérifiez le ticket, votre connexion, et que le salon est ouvert.":
+    "Room not found: check the ticket, your connection, and that the room is open.",
   "Ce salon est protégé par un mot de passe.":
     "This room is password protected.",
+  "Ce ticket est celui d'un autre salon de cet hôte.":
+    "This ticket is for another of this host's rooms.",
+  "Mettez l'app à jour pour entrer dans ce salon.":
+    "Update the app to join this room.",
   "Mot de passe incorrect.": "Wrong password.",
   "Trop d'essais, réessayez dans une minute.":
     "Too many attempts, try again in a minute.",
@@ -335,6 +409,15 @@ export const backendEn: Record<string, string> = {
   "Artiste inconnu": "Unknown artist",
   "Source Web": "Web source",
 
+  // Choix de dossier
+  "Dossier introuvable.": "Folder not found.",
+  "Accès à ce dossier refusé.": "Access to this folder was denied.",
+  "Impossible d'ouvrir ce dossier.": "Couldn't open this folder.",
+  "Indiquez le chemin complet du dossier.": "Enter the folder's full path.",
+  "Ce nom de dossier n'est pas valide.": "This folder name isn't valid.",
+  "Ce nom est déjà pris.": "This name is already taken.",
+  "Impossible de créer un dossier ici.": "Couldn't create a folder here.",
+
   // Votes
   "Morceau passé par son auteur : {title}":
     "Skipped by the person who added it: {title}",
@@ -345,6 +428,9 @@ export const backendEn: Record<string, string> = {
     "You already voted to skip ({votes}).",
 
   // Sorties audio
+  "Aucun son : la sortie audio ne répond pas. Vérifiez les réglages de son de l'ordinateur, l'application réessaie toute seule.":
+    "No sound: the audio output isn't responding. Check this computer's sound settings; the app keeps retrying.",
+  "Sortie audio rétablie.": "Audio output is back.",
   "Par défaut ({device})": "Default ({device})",
   "Sortie système par défaut": "System default output",
 

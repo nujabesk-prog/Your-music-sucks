@@ -202,46 +202,47 @@ export function Lobby() {
     await joinWithTicket(room.ticket);
   };
 
+  const settingsButton = (
+    <button
+      type="button"
+      onClick={() => setSettingsOpen(true)}
+      className="btn retro:absolute retro:right-0 retro:top-0 flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-panel px-2.5 py-1.5 text-small text-zinc-300 transition hover:border-white/[0.16] hover:text-white"
+    >
+      {settings.privacy_relay_only && (
+        <Shield className="h-3.5 w-3.5 text-emerald-400" />
+      )}
+      <Sliders decor className="h-3.5 w-3.5 text-zinc-400" />
+      <span>{t("Réglages")}</span>
+    </button>
+  );
+
   return (
-    <div className="relative flex h-screen w-screen flex-col items-center overflow-y-auto bg-ground px-6 py-8 text-zinc-100">
-      <div className="decor pointer-events-none fixed -top-40 left-1/2 h-96 w-[38rem] -translate-x-1/2 rounded-full bg-indigo-500/10 blur-[120px]" />
+    <div className="lobby relative flex h-screen w-screen flex-col items-center overflow-y-auto bg-ground px-6 py-8 text-zinc-100">
+      {!retro && (
+        <header className="app-header flex w-full shrink-0 items-center gap-2">
+          <Disc3 className="h-5 w-5 text-white" />
+          <h1 className="mr-auto text-sm font-semibold text-white">
+            Your music sucks
+          </h1>
+          {settingsButton}
+        </header>
+      )}
 
       <div className="relative z-10 w-full max-w-3xl space-y-5">
-        {/* En-tête + bouton réglages */}
-        <div className="relative flex flex-col items-center text-center">
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="absolute right-0 top-0 flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-panel px-2.5 py-1.5 font-mono text-[11px] text-zinc-300 transition hover:border-white/[0.16] hover:text-white"
-          >
-            {settings.privacy_relay_only && (
-              <Shield className="h-3.5 w-3.5 text-emerald-400" />
-            )}
-            <Sliders decor className="h-3.5 w-3.5 text-zinc-400" />
-            <span>{t("Réglages")}</span>
-          </button>
-
-          {retro ? (
+        {retro && (
+          <div className="relative flex flex-col items-center text-center">
+            {settingsButton}
             <h1 aria-label="Your music sucks" className="mt-9">
               <pre aria-hidden="true" className="ascii-banner">
                 {BANNER}
               </pre>
             </h1>
-          ) : (
-            <>
-              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-panel shadow-lg">
-                <Disc3 className="h-6 w-6 text-indigo-400" />
-              </div>
-              <h1 className="text-2xl font-semibold tracking-tight text-white">
-                Your music sucks
-              </h1>
-            </>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* yt-dlp sera téléchargé au premier lien */}
         {ytdlpStatus && !ytdlpStatus.available && !settings.ytdlp_notice_hidden && (
-          <div className="flex items-center gap-3 rounded-xl border border-white/[0.08] bg-panel/90 px-4 py-2.5 text-xs text-zinc-400">
+          <div className="box flex items-center gap-3 rounded-xl border border-white/[0.08] bg-panel/90 px-4 py-2.5 text-xs text-zinc-400">
             <Download decor className="h-4 w-4 shrink-0 text-zinc-500" />
             <span>
               {t("Au premier lien YouTube, SoundCloud ou Spotify, l'app téléchargera yt-dlp (environ 40 Mo), une seule fois.")}
@@ -259,10 +260,10 @@ export function Lobby() {
         )}
 
         {/* Champ Pseudo */}
-        <div className="rounded-xl border border-white/[0.08] bg-panel/90 p-3.5 backdrop-blur-md">
+        <div className="lobby-field rounded-xl border border-white/[0.08] bg-panel/90 p-3.5">
           <label
             htmlFor="lobby-username"
-            className="mb-1.5 flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-zinc-400"
+            className="mb-1.5 flex items-center gap-2 text-small text-zinc-400 retro:uppercase"
           >
             <User className="h-3.5 w-3.5 text-zinc-500" />
             {t("Votre pseudo")}
@@ -282,15 +283,15 @@ export function Lobby() {
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <form
             onSubmit={handleCreate}
-            className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-panel/90 p-4 backdrop-blur-md transition hover:border-white/[0.14]"
+            className="box flex flex-col justify-between rounded-xl border border-white/[0.08] bg-panel/90 p-4 transition hover:border-white/[0.14]"
           >
             <div className="space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="box-head flex items-center justify-between">
                 <div className="flex items-center gap-2 text-sm font-medium text-white">
-                  <Plus className="h-4 w-4 text-indigo-400" />
+                  <Plus className="h-4 w-4 text-zinc-400" />
                   {t("Créer un salon")}
                 </div>
-                <div className="flex rounded-lg border border-white/[0.08] bg-ground p-0.5 font-mono text-[10px]">
+                <div className="segmented flex rounded-lg border border-white/[0.08] bg-ground p-0.5 text-tiny">
                   <button
                     type="button"
                     aria-pressed={!isPublic}
@@ -310,7 +311,7 @@ export function Lobby() {
                     onClick={() => setIsPublic(true)}
                     className={`flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 transition ${
                       isPublic
-                        ? "bg-indigo-500/25 text-indigo-200"
+                        ? "bg-white/[0.1] text-white"
                         : "text-zinc-500 hover:text-zinc-300"
                     }`}
                   >
@@ -335,7 +336,7 @@ export function Lobby() {
                   value={createPassword}
                   onChange={(e) => setCreatePassword(e.target.value)}
                   placeholder={t("Mot de passe (optionnel)")}
-                  className="w-full rounded-lg border border-white/[0.08] bg-ground px-3 py-1.5 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
+                  className="w-full rounded-lg border border-white/[0.08] bg-ground px-3 py-1.5 text-xs text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
                 />
               )}
             </div>
@@ -343,7 +344,7 @@ export function Lobby() {
             <button
               type="submit"
               disabled={busyMode !== null}
-              className="mt-4 w-full cursor-pointer rounded-lg bg-indigo-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-50"
+              className="btn btn-primary mt-4 w-full cursor-pointer rounded-lg bg-indigo-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {busyMode === "create"
                 ? t("Initialisation...")
@@ -355,11 +356,11 @@ export function Lobby() {
 
           <form
             onSubmit={handleJoinSubmit}
-            className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-panel/90 p-4 backdrop-blur-md transition hover:border-white/[0.14]"
+            className="box flex flex-col justify-between rounded-xl border border-white/[0.08] bg-panel/90 p-4 transition hover:border-white/[0.14]"
           >
             <div className="space-y-3">
-              <div className="flex items-center gap-2 text-sm font-medium text-white">
-                <Ticket className="h-4 w-4 text-emerald-400" />
+              <div className="box-head flex items-center gap-2 text-sm font-medium text-white">
+                <Ticket className="h-4 w-4 text-zinc-400" />
                 {t("Rejoindre avec un ticket")}
               </div>
               <input
@@ -367,21 +368,21 @@ export function Lobby() {
                 value={ticketInput}
                 onChange={(e) => setTicketInput(e.target.value)}
                 placeholder={t("Collez le ticket reçu")}
-                className="w-full rounded-lg border border-white/[0.08] bg-ground px-3 py-2 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-emerald-500/60"
+                className="w-full rounded-lg border border-white/[0.08] bg-ground px-3 py-2 text-xs text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
               />
               <input
                 type="password"
                 value={joinPassword}
                 onChange={(e) => setJoinPassword(e.target.value)}
                 placeholder={t("Mot de passe du salon (si privé protégé)")}
-                className="w-full rounded-lg border border-white/[0.08] bg-ground px-3 py-1.5 font-mono text-xs text-white placeholder-zinc-600 outline-none transition focus:border-emerald-500/60"
+                className="w-full rounded-lg border border-white/[0.08] bg-ground px-3 py-1.5 text-xs text-white placeholder-zinc-600 outline-none transition focus:border-indigo-500/60"
               />
             </div>
 
             <button
               type="submit"
               disabled={busyMode !== null}
-              className="mt-4 w-full cursor-pointer rounded-lg border border-white/[0.12] bg-white/[0.05] px-4 py-2 text-sm font-medium text-zinc-100 transition hover:bg-white/[0.1] disabled:cursor-not-allowed disabled:opacity-50"
+              className="btn mt-4 w-full cursor-pointer rounded-lg border border-white/[0.12] bg-white/[0.05] px-4 py-2 text-sm font-medium text-zinc-100 transition hover:bg-white/[0.1] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {busyMode === "join" ? t("Connexion...") : t("Rejoindre")}
             </button>
@@ -395,20 +396,21 @@ export function Lobby() {
         )}
 
         {/* Salons Publics en direct & Mes Salons */}
-        <div className="rounded-xl border border-white/[0.08] bg-panel/90 backdrop-blur-md">
-          <div className="flex flex-wrap border-b border-white/[0.08] px-3">
+        <div className="box rounded-xl border border-white/[0.08] bg-panel/90">
+          <div className="tabs flex flex-wrap border-b border-white/[0.08] px-3">
             <button
               type="button"
               onClick={() => setDirectoryTab("public")}
-              className={`flex cursor-pointer items-center gap-2 border-b-2 px-3 py-2.5 text-xs font-medium transition ${
+              aria-current={directoryTab === "public" || undefined}
+              className={`tab flex cursor-pointer items-center gap-2 border-b-2 px-3 py-2.5 text-xs font-medium transition ${
                 directoryTab === "public"
                   ? "border-indigo-400 text-white"
                   : "border-transparent text-zinc-400 hover:text-zinc-200"
               }`}
             >
-              <Radio className="h-3.5 w-3.5 text-emerald-400" />
+              <Radio className="h-3.5 w-3.5 text-zinc-400" />
               <span>{t("Salons Publics en direct")}</span>
-              <span className="rounded-full bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px]">
+              <span className="counter rounded-full bg-white/[0.08] px-1.5 py-0.5 text-tiny">
                 {publicRooms.length}
               </span>
             </button>
@@ -416,24 +418,25 @@ export function Lobby() {
             <button
               type="button"
               onClick={() => setDirectoryTab("saved")}
-              className={`flex cursor-pointer items-center gap-2 border-b-2 px-3 py-2.5 text-xs font-medium transition ${
+              aria-current={directoryTab === "saved" || undefined}
+              className={`tab flex cursor-pointer items-center gap-2 border-b-2 px-3 py-2.5 text-xs font-medium transition ${
                 directoryTab === "saved"
                   ? "border-indigo-400 text-white"
                   : "border-transparent text-zinc-400 hover:text-zinc-200"
               }`}
             >
-              <Bookmark className="h-3.5 w-3.5 text-indigo-400" />
+              <Bookmark className="h-3.5 w-3.5 text-zinc-400" />
               <span>{t("Mes Salons")}</span>
-              <span className="rounded-full bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px]">
+              <span className="counter rounded-full bg-white/[0.08] px-1.5 py-0.5 text-tiny">
                 {savedChannels.length}
               </span>
             </button>
           </div>
 
-          <div className="max-h-52 overflow-y-auto p-3">
+          <div className="list max-h-52 overflow-y-auto p-3">
             {directoryTab === "public" ? (
               publicRooms.length === 0 ? (
-                <p className="py-6 text-center font-mono text-xs text-zinc-500">
+                <p className="py-6 text-center text-xs text-zinc-500">
                   {t("Recherche de salons publics en cours… Aucun salon public détecté pour l'instant.")}
                 </p>
               ) : (
@@ -448,12 +451,12 @@ export function Lobby() {
                           <span className="truncate text-xs font-medium text-white">
                             {r.name}
                           </span>
-                          <span className="flex items-center gap-1 font-mono text-[10px] text-emerald-300">
+                          <span className="flex items-center gap-1 text-tiny text-zinc-400 retro:text-emerald-300">
                             <Users className="h-3 w-3" />
                             {r.peer_count}
                           </span>
                         </div>
-                        <div className="truncate font-mono text-[11px] text-zinc-500">
+                        <div className="truncate text-small text-zinc-500">
                           {r.current_track_title || t("En attente de lecture")}
                         </div>
                       </div>
@@ -461,7 +464,7 @@ export function Lobby() {
                         type="button"
                         disabled={busyMode !== null}
                         onClick={() => void handleJoinPublic(r)}
-                        className="shrink-0 cursor-pointer rounded-md bg-indigo-500/20 px-3 py-1.5 text-xs font-medium text-indigo-200 transition hover:bg-indigo-500/35"
+                        className="btn shrink-0 cursor-pointer rounded-md bg-indigo-500/20 px-3 py-1.5 text-xs font-medium text-indigo-200 transition hover:bg-indigo-500/35"
                       >
                         {t("Rejoindre")}
                       </button>
@@ -470,7 +473,7 @@ export function Lobby() {
                 </div>
               )
             ) : savedChannels.length === 0 ? (
-              <p className="py-6 text-center font-mono text-xs text-zinc-500">
+              <p className="py-6 text-center text-xs text-zinc-500">
                 {t("Aucun salon enregistré dans votre carnet. Créez ou rejoignez un salon pour le retrouver ici.")}
               </p>
             ) : (
@@ -486,7 +489,7 @@ export function Lobby() {
                           <span className="truncate text-xs font-medium text-white">
                             {ch.name}
                           </span>
-                          <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9px] text-zinc-400">
+                          <span className="label rounded bg-white/[0.06] px-1.5 py-0.5 text-[9px] text-zinc-400">
                             {ch.is_public ? t("PUBLIC") : t("PRIVÉ")} ·{" "}
                             {ch.is_host ? t("HÔTE") : t("INVITÉ")}
                           </span>
@@ -497,7 +500,7 @@ export function Lobby() {
                           type="button"
                           disabled={busyMode !== null}
                           onClick={() => void handleLaunchSavedChannel(ch)}
-                          className="cursor-pointer rounded-md bg-white/[0.07] px-2.5 py-1 text-xs text-zinc-200 transition hover:bg-white/[0.14]"
+                          className="btn cursor-pointer rounded-md bg-white/[0.07] px-2.5 py-1 text-xs text-zinc-200 transition hover:bg-white/[0.14]"
                         >
                           {ch.is_host ? t("Relancer") : t("Rejoindre")}
                         </button>

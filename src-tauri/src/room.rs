@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::p2p_guards::sanitize_cover_url_option;
+use crate::song_names::Song;
 use crate::ytdlp::is_media_url;
 
 /// Identifiant de pair logique (adossé à l'`EndpointId` Iroh).
@@ -156,6 +157,9 @@ pub struct Track {
     pub duration_ms: u64,
     pub source: TrackSource,
     pub quality: AudioQuality,
+    /// Artiste, titre et album donnés par YouTube Music ou le fichier. Absent dans le doute.
+    #[serde(default)]
+    pub song: Option<Song>,
     /// Lien YouTube, SoundCloud ou Spotify d'origine, pour pouvoir remettre le morceau.
     #[serde(default)]
     pub source_url: Option<String>,
@@ -173,7 +177,11 @@ pub struct Track {
 impl Track {
     /// Borne les textes affichés, pour qu'une file pleine tienne toujours dans un message Gossip.
     pub fn clamp_text(&mut self) {
-        for text in [&mut self.title, &mut self.artist, &mut self.added_by_name] {
+        let song = self.song.as_mut();
+        let song = song.into_iter().flat_map(|song| {
+            [&mut song.artist, &mut song.title].into_iter().chain(&mut song.album)
+        });
+        for text in [&mut self.title, &mut self.artist, &mut self.added_by_name].into_iter().chain(song) {
             if text.chars().count() > MAX_TRACK_TEXT_CHARS || text.contains(char::is_control) {
                 *text = text
                     .chars()
@@ -248,6 +256,17 @@ pub struct PlaybackState {
     pub position_ms: u64,
     pub host_start_at_ms: Option<u64>,
     pub ready_peers: HashSet<PeerId>,
+    /// Membres qui reçoivent encore le morceau actif.
+    #[serde(default)]
+    pub downloads: BTreeMap<PeerId, DownloadProgress>,
+}
+
+/// Avancement de la réception d'un morceau.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct DownloadProgress {
+    pub received_bytes: u64,
+    /// 0 tant que la taille du fichier n'est pas connue.
+    pub total_bytes: u64,
 }
 
 /// Ordre de passage des morceaux, choisi par l'hôte.
@@ -432,6 +451,12 @@ pub enum GossipMessage {
     ReadyForTrack {
         peer_id: PeerId,
         track_id: TrackId,
+    },
+    /// Envoyé chaque seconde par un membre qui reçoit le morceau actif : l'hôte l'attend.
+    TrackProgress {
+        peer_id: PeerId,
+        track_id: TrackId,
+        progress: DownloadProgress,
     },
     StartPlayback {
         track_id: TrackId,
@@ -750,7 +775,26 @@ impl RoomManager {
             return false;
         }
         self.state.playback.ready_peers.insert(peer_id.clone());
+        self.state.playback.downloads.remove(peer_id);
         true
+    }
+
+    /// Note l'avancement d'un membre qui reçoit le morceau actif. Retourne `true` s'il a changé.
+    pub fn note_download(
+        &mut self,
+        peer_id: &PeerId,
+        track_id: TrackId,
+        progress: DownloadProgress,
+    ) -> bool {
+        let playback = &mut self.state.playback;
+        let is_current = playback.current_track.as_ref().is_some_and(|t| t.id == track_id);
+        if !is_current
+            || !self.state.peers.contains_key(peer_id)
+            || playback.ready_peers.contains(peer_id)
+        {
+            return false;
+        }
+        playback.downloads.insert(peer_id.clone(), progress) != Some(progress)
     }
 
     /// Passe le morceau actif en lecture planifiée.
@@ -871,6 +915,7 @@ impl RoomManager {
 
         self.state.skip_votes.remove(peer_id);
         self.state.playback.ready_peers.remove(peer_id);
+        self.state.playback.downloads.remove(peer_id);
         self.arrange_queue();
 
         // Migration d'hôte déterministe si l'hôte vient de quitter
@@ -923,6 +968,7 @@ impl RoomManager {
             position_ms: 0,
             host_start_at_ms: None,
             ready_peers: HashSet::new(),
+            downloads: BTreeMap::new(),
         };
         self.state.skip_vote_track_id = Some(track_id);
         self.state.skip_votes.clear();

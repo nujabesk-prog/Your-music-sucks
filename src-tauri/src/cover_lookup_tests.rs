@@ -176,3 +176,28 @@ fn negative_lookup_cache_blocks_immediate_retry_expires_and_stays_bounded() {
     assert!(cache.is_cached_miss("b", t0 + Duration::from_secs(4)));
     assert!(cache.is_cached_miss("d", t0 + Duration::from_secs(4)));
 }
+
+#[test]
+fn recording_search_covers_every_reading_and_reads_the_credits() {
+    let song = |artist: &str, title: &str| Song {
+        artist: artist.to_string(),
+        title: title.to_string(),
+        album: None,
+    };
+    let songs = [song("A \"B\"", "C (feat. D)"), song("C", "A")];
+    assert_eq!(
+        recording_query(&songs).as_deref(),
+        Some(
+            r#"(recording:"C" AND artist:"A \"B\"") OR (recording:"A" AND artist:"C")"#
+        )
+    );
+    assert_eq!(recording_query(&[]), None);
+
+    let json = br#"{"count":1,"recordings":[{"id":"x","score":100,"title":"Still D.R.E.",
+        "artist-credit":[{"name":"Dr. Dre","joinphrase":" feat. ","artist":{"id":"y"}},
+        {"name":"Snoop Dogg"}],"releases":[{"id":"z"}]}]}"#;
+    let found = parse_recordings(json).expect("réponse lisible");
+    assert_eq!(found[0].title, "Still D.R.E.");
+    assert_eq!(found[0].artists, ["Dr. Dre feat. Snoop Dogg", "Dr. Dre", "Snoop Dogg"]);
+    assert!(parse_recordings(b"<html>").is_none());
+}

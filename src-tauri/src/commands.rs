@@ -15,14 +15,16 @@ use crate::audio::{compute_normalization_gain, probe_audio_metadata, AudioDevice
 use crate::audio_decode::verify_audio_content;
 use crate::cover_art::{extract_embedded_cover, read_validated_cover, store_validated_cover};
 use crate::cover_lookup::{build_lookup_query, CoverLookupService};
+use crate::lastfm::{open_in_browser, Lastfm, LastfmStatus};
 use crate::media_keys::MediaKeysManager;
 use crate::p2p::{sanitize_audio_ext, BlobTransfers, HostOptions, JoinedRoom, P2pManager, P2pStatus};
 use crate::p2p_directory::{PublicDirectoryListener, spawn_public_room_announcer};
+use crate::p2p_code::{HostedRoom, OWN_ROOM_ERROR, RoomInvite};
 use crate::p2p_guards::{
     sanitize_cover_url_option, PlayRequestRateLimiter, MAX_CONCURRENT_YTDLP_DOWNLOADS,
 };
 use crate::p2p_runtime::{
-    self, broadcast_gossip, host_confirm_skip, host_now_ms, prefetch_next_queued_track, prepare_track_for_playback,
+    self, broadcast_gossip, host_confirm_skip, host_maybe_launch_track, host_now_ms, prefetch_next_queued_track, prepare_track_for_playback,
     schedule_local_play, spawn_gossip_loop, spawn_guest_clock_sync_loop, spawn_host_heartbeat_loop,
     spawn_host_track_end_loop, spawn_online_cover_lookup, sync_local_playback,
 };
@@ -31,6 +33,7 @@ use crate::room::{
     hash_room_password, GossipMessage, PeerInfo, PlaybackStatus, QueueEdit, QueueMode, RoomManager, RoomState,
     SkipOutcome, Track, TrackSource,
 };
+use crate::scrobbler::{emit_status, send_waiting};
 use crate::storage::{
     enforce_lru_cache_limit, now_unix_secs, FavoriteTrack, SavedChannel, StorageManager,
     UserSettings, COVER_CACHE_MAX_BYTES,
@@ -114,6 +117,7 @@ pub struct AppState {
     pub ytdlp_semaphore: Arc<tokio::sync::Semaphore>,
     /// Service de recherche en ligne asynchrone des pochettes manquantes.
     pub cover_lookup: CoverLookupService,
+    pub lastfm: Lastfm,
     /// Un seul enregistrement à la fois : deux copies du même morceau se gêneraient.
     save_lock: tokio::sync::Mutex<()>,
 }
@@ -135,6 +139,7 @@ impl AppState {
             play_epoch: AtomicU64::new(0),
             media,
             media_keys,
+            lastfm: Lastfm::new(storage.clone()),
             storage,
             ticket: tokio::sync::Mutex::default(),
             track_files: tokio::sync::Mutex::default(),
@@ -383,6 +388,19 @@ pub fn emit_system_chat(
     let _ = app.emit(EVENT_CHAT_MESSAGE, entry);
 }
 
+/// Prévient dans le chat quand la sortie audio tombe en panne, puis quand elle revient.
+async fn watch_audio_output(app: &AppHandle, state: &AppState) {
+    let app = app.clone();
+    state.audio.lock().await.on_output_change(move |ok| {
+        let text = if ok {
+            "Sortie audio rétablie."
+        } else {
+            "Aucun son : la sortie audio ne répond pas. Vérifiez les réglages de son de l'ordinateur, l'application réessaie toute seule."
+        };
+        emit_system_chat(&app, ChatEntryKind::System, text.to_string(), None);
+    });
+}
+
 async fn local_peer_identity(state: &AppState) -> (String, String, bool) {
     let room = state.room.lock().await;
     let rs = room.state();
@@ -571,7 +589,16 @@ pub async fn reopen_room(
         .ok_or("Ce salon n'est plus dans votre carnet.")?;
 
     if !channel.is_hosted_by(Some(load_identity(&state)?.public())) {
-        return enter_room(&channel.ticket, trimmed_user, password, &app, &state).await;
+        // Le ticket complet évite de repasser par l'annuaire.
+        return enter_room(
+            &channel.ticket,
+            channel.code,
+            trimmed_user,
+            password,
+            &app,
+            &state,
+        )
+        .await;
     }
 
     let ticket = RoomTicket::decode(&channel.ticket).map_err(|e| format!("{e:#}"))?;
@@ -609,6 +636,7 @@ async fn host_room(
 
     state.stop_playback().await;
     state.forget_session_tracks().await;
+    watch_audio_output(app, state).await;
     state.track_covers.lock().await.clear();
     state.in_flight_covers.lock().await.clear();
     state.play_request_limiter.lock().await.clear();
@@ -643,7 +671,13 @@ async fn host_room(
             &sessions_dir,
         )
         .await;
-    let (host_id, room_id, ticket, gossip_rx) = match hosted {
+    let HostedRoom {
+        host_id,
+        room_id,
+        code,
+        ticket: full_ticket,
+        receiver: gossip_rx,
+    } = match hosted {
         Ok(hosted) => hosted,
         Err(err) => {
             show_no_room(app, state).await;
@@ -651,11 +685,13 @@ async fn host_room(
         }
     };
 
+    let ticket = code.to_string();
     let _ = state.storage.upsert_channel(SavedChannel {
         id: room_id.to_string(),
         name: name.clone(),
         topic_id: room_id.to_string(),
-        ticket: ticket.clone(),
+        ticket: full_ticket,
+        code: Some(ticket.clone()),
         is_host: true,
         is_public,
         last_joined_at: now_unix_secs(),
@@ -725,26 +761,41 @@ pub async fn join_room(
     if trimmed_ticket.is_empty() || trimmed_user.is_empty() {
         return Err("Le ticket de salon et le pseudo sont requis.".to_string());
     }
-    enter_room(trimmed_ticket, trimmed_user, password, &app, &state).await
+    enter_room(trimmed_ticket, None, trimmed_user, password, &app, &state).await
 }
 
+/// `code` : ticket court déjà connu d'un salon du carnet, rejoint avec son ticket complet.
 async fn enter_room(
     ticket: &str,
+    code: Option<String>,
     username: &str,
     password: Option<String>,
     app: &AppHandle,
     state: &AppState,
 ) -> Result<RoomSessionSnapshot, String> {
     let secret_key = load_identity(state)?;
-    let own_ticket = RoomTicket::decode(ticket)
-        .and_then(|t| t.host_endpoint_id())
-        .is_ok_and(|host_id| host_id == secret_key.public());
-    if own_ticket {
-        return Err("Ce salon est le vôtre : relancez-le depuis « Mes Salons ».".to_string());
+    // Vérifié avant de quitter le salon en cours.
+    let invite = RoomInvite::parse(ticket).map_err(|e| format!("{e:#}"))?;
+    let (code, own_room) = match &invite {
+        RoomInvite::Code(typed) => {
+            let typed = typed.to_string();
+            let own = state.storage.load_channels().iter().any(|c| {
+                c.code.as_ref() == Some(&typed) && c.is_hosted_by(Some(secret_key.public()))
+            });
+            (Some(typed), own)
+        }
+        RoomInvite::Ticket(t) => (
+            code,
+            t.host_endpoint_id().ok() == Some(secret_key.public()),
+        ),
+    };
+    if own_room {
+        return Err(OWN_ROOM_ERROR.to_string());
     }
 
     state.stop_playback().await;
     state.forget_session_tracks().await;
+    watch_audio_output(app, state).await;
     state.track_covers.lock().await.clear();
     state.in_flight_covers.lock().await.clear();
     state.play_request_limiter.lock().await.clear();
@@ -756,8 +807,8 @@ async fn enter_room(
         .p2p
         .lock()
         .await
-        .join_with_ticket(
-            ticket,
+        .join_with_invite(
+            invite,
             secret_key,
             settings.privacy_relay_only,
             clean_password(password),
@@ -779,11 +830,14 @@ async fn enter_room(
 
     let topic_hex = parsed_ticket.topic_id().to_string();
 
+    let full_ticket = parsed_ticket.encode().map_err(|e| format!("{e:#}"))?;
+    let shared_ticket = code.clone().unwrap_or_else(|| full_ticket.clone());
     let _ = state.storage.upsert_channel(SavedChannel {
         id: topic_hex,
         name: parsed_ticket.room_name.clone(),
         topic_id: parsed_ticket.topic_id().to_string(),
-        ticket: ticket.to_string(),
+        ticket: full_ticket,
+        code,
         is_host: false,
         is_public: parsed_ticket.is_public,
         last_joined_at: now_unix_secs(),
@@ -802,7 +856,7 @@ async fn enter_room(
 
     let snapshot_state = manager.state().clone();
     *state.room.lock().await = manager;
-    *state.ticket.lock().await = Some(ticket.to_string());
+    *state.ticket.lock().await = Some(shared_ticket.clone());
 
     let gossip_task = spawn_gossip_loop(app.clone(), gossip_rx);
     let clock_task = spawn_guest_clock_sync_loop(app.clone());
@@ -817,7 +871,7 @@ async fn enter_room(
 
     let p2p_status = state.p2p.lock().await.status();
     let snapshot_state = emit_room_state(app, &snapshot_state).await;
-    let _ = app.emit(EVENT_ROOM_TICKET, Some(ticket.to_string()));
+    let _ = app.emit(EVENT_ROOM_TICKET, Some(shared_ticket.clone()));
     let _ = app.emit(EVENT_P2P_STATUS, p2p_status);
     emit_system_chat(
         app,
@@ -828,7 +882,7 @@ async fn enter_room(
 
     Ok(RoomSessionSnapshot {
         state: snapshot_state,
-        ticket: Some(ticket.to_string()),
+        ticket: Some(shared_ticket),
         p2p_status,
     })
 }
@@ -961,6 +1015,7 @@ pub async fn request_play(
         duration_ms: resolved.duration_ms,
         source: resolved.source,
         quality: resolved.quality,
+        song: resolved.song,
         source_url: resolved.source_url,
         cover_url: sanitize_cover_url_option(resolved.cover_url),
         cover_hash: None,
@@ -1054,6 +1109,7 @@ pub async fn add_local_file(
     let lookup_artist = probed.artist.clone();
     let lookup_title = probed.title.clone();
     let lookup_album = probed.album.clone();
+    let song = probed.tagged_song();
 
     let track = Track {
         id: track_id,
@@ -1062,6 +1118,7 @@ pub async fn add_local_file(
         duration_ms: probed.duration_ms,
         source: TrackSource::LocalFile,
         quality: probed.quality,
+        song,
         source_url: None,
         cover_url: None,
         cover_hash,
@@ -1230,8 +1287,15 @@ pub async fn toggle_play_pause(app: AppHandle, state: State<'_, AppState>) -> Re
     match status {
         PlaybackStatus::Playing => pause_playback(app, state).await,
         PlaybackStatus::Paused => resume_playback(app, state).await,
-        // En préparation : le départ commun est déjà planifié.
-        PlaybackStatus::Buffering | PlaybackStatus::Idle => Ok(()),
+        // En préparation : l'hôte peut lancer sans attendre les membres qui reçoivent encore.
+        PlaybackStatus::Buffering => {
+            let current = state.room.lock().await.state().playback.current_track.clone();
+            if let Some(track) = current {
+                host_maybe_launch_track(&app, track.id, true).await;
+            }
+            Ok(())
+        }
+        PlaybackStatus::Idle => Ok(()),
     }
 }
 
@@ -1484,9 +1548,9 @@ fn view_channels(state: &AppState, channels: Vec<SavedChannel>) -> Vec<SavedChan
         .map(|channel| SavedChannelView {
             is_host: channel.is_hosted_by(local_id),
             needs_password: channel.needs_password(),
+            ticket: channel.shared_ticket().to_string(),
             id: channel.id,
             name: channel.name,
-            ticket: channel.ticket,
             is_public: channel.is_public,
         })
         .collect()
@@ -1562,6 +1626,42 @@ pub async fn update_user_settings(
     }
 
     Ok(settings)
+}
+
+#[tauri::command]
+pub async fn get_lastfm_status(state: State<'_, AppState>) -> Result<LastfmStatus, String> {
+    Ok(state.lastfm.status())
+}
+
+/// Ouvre la page d'autorisation de last.fm, puis attend l'accord de l'utilisateur en tâche de fond.
+#[tauri::command]
+pub async fn connect_lastfm(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<LastfmStatus, String> {
+    let (page, token, attempt) = state.lastfm.start_connection().await?;
+    if let Err(err) = open_in_browser(&page) {
+        // Les réglages proposent aussi de copier le lien.
+        tracing::warn!("Ouverture du navigateur impossible: {err}");
+    }
+    tauri::async_runtime::spawn(async move {
+        app.state::<AppState>().lastfm.finish_connection(&token, attempt).await;
+        emit_status(&app);
+        send_waiting(&app);
+    });
+    Ok(state.lastfm.status())
+}
+
+#[tauri::command]
+pub async fn cancel_lastfm_connection(state: State<'_, AppState>) -> Result<LastfmStatus, String> {
+    state.lastfm.cancel_connection();
+    Ok(state.lastfm.status())
+}
+
+#[tauri::command]
+pub async fn disconnect_lastfm(state: State<'_, AppState>) -> Result<LastfmStatus, String> {
+    state.lastfm.disconnect();
+    Ok(state.lastfm.status())
 }
 
 #[tauri::command]

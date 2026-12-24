@@ -30,6 +30,8 @@ export interface Track {
   duration_ms: number;
   source: TrackSource;
   quality: AudioQuality;
+  /** Nom exact pour last.fm, donné par le fichier ou YouTube Music. */
+  song?: { artist: string; title: string; album?: string | null } | null;
   /** Lien d'origine ; absent si l'hôte a une ancienne version. */
   source_url?: string | null;
   cover_url: string | null;
@@ -39,6 +41,19 @@ export interface Track {
   file_ext: string | null;
   added_by: string;
   added_by_name: string;
+}
+
+/** Compte last.fm de l'utilisateur, tel que montré dans les réglages. */
+export interface LastfmStatus {
+  /** Faux si l'app a été compilée sans clé last.fm. */
+  available: boolean;
+  username: string | null;
+  needs_reconnect: boolean;
+  /** Page d'autorisation, pendant une connexion. */
+  auth_url: string | null;
+  waiting: number;
+  /** Morceau en cours ; sans artiste s'il n'a pas été reconnu. */
+  current: { title: string; artist: string | null } | null;
 }
 
 export interface PeerInfo {
@@ -55,6 +70,14 @@ export interface PlaybackState {
   position_ms: number;
   host_start_at_ms: number | null;
   ready_peers: string[];
+  /** Membres qui reçoivent encore le morceau actif. */
+  downloads: Record<string, DownloadProgress>;
+}
+
+export interface DownloadProgress {
+  received_bytes: number;
+  /** 0 tant que la taille du fichier n'est pas connue. */
+  total_bytes: number;
 }
 
 /** Ordre de passage des morceaux, choisi par l'hôte. */
@@ -89,6 +112,8 @@ export interface UserSettings {
   /** `null` tant que l'utilisateur n'a pas répondu à la question du premier lancement. */
   keep_tracks: boolean | null;
   save_folder: string | null;
+  /** Dossiers épinglés dans la fenêtre de choix de dossier. */
+  pinned_folders: string[];
   plain_mode: boolean;
   username: string | null;
   /** `null` : langue du système. */
@@ -97,6 +122,32 @@ export interface UserSettings {
   /** Dernier volume choisi, de 1 à 100 (le mode muet n'est pas retenu). */
   volume_percent: number;
   ytdlp_notice_hidden: boolean;
+}
+
+export interface Folder {
+  name: string;
+  path: string;
+}
+
+export interface FolderListing {
+  path: string;
+  parent: string | null;
+  folders: Folder[];
+  /** Vrai si le dossier en contient plus que la liste. */
+  truncated: boolean;
+}
+
+/** Raccourci de la fenêtre de choix de dossier. `name` ne sert qu'aux disques. */
+export interface Place {
+  kind: "home" | "music" | "downloads" | "documents" | "desktop" | "drive";
+  name: string;
+  path: string;
+}
+
+/** Choix de dossier en attente : `resolve` reçoit le chemin, ou `null` si annulé. */
+export interface FolderRequest {
+  start: string | null;
+  resolve: (folder: string | null) => void;
 }
 
 export interface SavedChannel {
@@ -185,7 +236,7 @@ export interface RoomSessionSnapshot {
 
 const LOSSLESS_FORMATS = new Set<AudioFormat>(["flac", "wav", "aiff", "alac"]);
 
-const FORMAT_LABELS: Record<AudioFormat, string> = {
+export const FORMAT_LABELS: Record<AudioFormat, string> = {
   flac: "FLAC",
   wav: "WAV",
   aiff: "AIFF",

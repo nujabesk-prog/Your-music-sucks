@@ -1,0 +1,377 @@
+/*
+ * Thème Moderne, inspiré de KDE Plasma (Breeze sombre, assombri) : barres d'outils plates,
+ * vues encadrées, sélection et contours bleus au survol.
+ * Ni flou, ni halo, ni ombre pendant la lecture : tout ce qui bouge est le vinyle.
+ */
+@font-face {
+  font-family: "Mona Sans";
+  src: url("./assets/fonts/mona-sans-latin-wght-normal.woff2") format("woff2");
+  font-weight: 200 900;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
+    U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Mona Sans";
+  src: url("./assets/fonts/mona-sans-latin-ext-wght-normal.woff2") format("woff2");
+  font-weight: 200 900;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF,
+    U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+html[data-theme="modern"] {
+  --header: #1c1f22;
+  --line: #2c3034;
+  --line-strong: #454a4f;
+  --accent: var(--color-indigo-500);
+  /* Bleu posé sur le fond des panneaux, en couleurs pleines. */
+  --selection: #1e3c4c;
+  --selection-hover: #1a2a34;
+
+  [class*="border-white/"] {
+    border-color: var(--line);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-indigo-500);
+    outline-offset: -1px;
+  }
+  .app-header {
+    background: var(--header);
+  }
+  /* Boutons plats d'une barre d'outils ; le choix de la sortie audio reste encadré. */
+  .app-header button.btn {
+    border-color: transparent;
+    background: none;
+  }
+  .app-header button.btn:hover {
+    border-color: var(--accent);
+    background: var(--selection-hover);
+  }
+
+  .status {
+    border-color: transparent;
+    background: none;
+    padding-inline: 4px;
+  }
+
+  /* Boutons */
+  .btn {
+    border: 1px solid var(--line-strong);
+    border-radius: 5px;
+    background: var(--color-raised);
+    color: var(--color-zinc-100);
+    font-weight: 400;
+    transition: none;
+  }
+  .btn:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+  .btn-primary,
+  .btn[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--selection);
+    color: #fff;
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: #255068;
+  }
+
+  /* Champs */
+  input:is([type="text"], [type="password"]):not(.bg-transparent) {
+    border-color: var(--line-strong);
+    font-size: 14px;
+    line-height: 20px;
+    padding: 5px 12px;
+  }
+  input:is([type="text"], [type="password"])::placeholder {
+    color: var(--color-zinc-500);
+  }
+  input:is([type="text"], [type="password"]):not(.bg-transparent):focus,
+  :focus-within:has(> input.bg-transparent) {
+    border-color: var(--color-indigo-500);
+    outline: 1px solid var(--color-indigo-500);
+    outline-offset: -2px;
+  }
+  input.bg-transparent {
+    outline: none;
+  }
+
+  /* Encarts */
+  .box {
+    background: var(--color-panel);
+  }
+  .box-head {
+    min-height: 45px;
+    margin: -16px -16px 16px;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--line);
+    border-radius: 4px 4px 0 0;
+    background: var(--header);
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .box > .btn[type="submit"] {
+    align-self: flex-end;
+    width: auto;
+    padding: 5px 16px;
+    line-height: 20px;
+  }
+
+  /* Vues encadrées : liste du chat, queue, historique */
+  .side-panel .overflow-y-auto:not(ul) {
+    margin: 8px 8px 0;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--color-ground);
+  }
+  .side-panel .list.overflow-y-auto {
+    margin-bottom: 8px;
+  }
+  .side-panel > form {
+    padding: 8px;
+    border: 0;
+  }
+  .side-panel > form > div {
+    border-color: var(--line-strong);
+  }
+  .chat-event-icon {
+    background: none;
+    color: var(--accent);
+  }
+
+  /* Lignes alternées, comme dans un gestionnaire de fichiers */
+  .list {
+    padding: 0;
+  }
+  .list > .space-y-2 > *,
+  .list > :not(.space-y-2, .empty, p) {
+    margin: 0;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .list > .space-y-2 > :nth-child(even),
+  .list > :not(.space-y-2, .empty, p):nth-child(even) {
+    background: #121415;
+  }
+  .list > .space-y-2 > :hover,
+  .list > :not(.space-y-2, .empty, p):hover {
+    background: var(--selection-hover);
+  }
+
+  /* Onglets : l'onglet ouvert a la couleur du panneau et un trait bleu en haut */
+  .tabs {
+    padding: 0;
+    background: var(--header);
+  }
+  .tab {
+    border: 0;
+    border-right: 1px solid var(--line);
+    color: var(--color-zinc-300);
+    font-size: 13px;
+    font-weight: 400;
+    transition: none;
+  }
+  .tab:hover {
+    background: var(--selection-hover);
+  }
+  .tab[aria-current] {
+    background: var(--color-panel);
+    color: #fff;
+    box-shadow: inset 0 3px var(--accent);
+  }
+  .tab > svg {
+    color: var(--color-zinc-400);
+  }
+
+  /* Panneau de 320 px : les libellés seuls, sinon les onglets se chevauchent. */
+  @media (width < 1280px) {
+    .side-panel .tab > svg {
+      display: none;
+    }
+  }
+
+  /* Compteurs et étiquettes */
+  .counter {
+    min-width: 20px;
+    padding: 0 6px;
+    border-radius: 4px;
+    background: #3b4045;
+    font-size: 12px;
+    line-height: 18px;
+    text-align: center;
+  }
+  .label {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--color-zinc-400);
+    font-size: 12px;
+    line-height: 18px;
+  }
+
+  /* Choix entre deux options */
+  .segmented {
+    gap: 0;
+    padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: 5px;
+    background: var(--color-raised);
+    font-size: 12px;
+  }
+  .segmented > button {
+    margin: -1px;
+    padding: 3px 12px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    color: var(--color-zinc-200);
+    line-height: 20px;
+    transition: none;
+  }
+  .segmented > :is([aria-pressed="true"], [data-selected]) {
+    border-color: var(--accent);
+    background: var(--selection);
+    color: #fff;
+  }
+
+  .switch {
+    flex-shrink: 0;
+    width: 38px;
+    height: 20px;
+    padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    background: var(--color-raised);
+    cursor: pointer;
+  }
+  .switch-knob {
+    display: block;
+    width: 20px;
+    height: 20px;
+    margin: -1px;
+    border: 1px solid #7c848b;
+    border-radius: 50%;
+    background: var(--color-raised);
+  }
+  .switch[aria-checked="true"] {
+    border-color: var(--accent);
+    background: #2a6283;
+  }
+  .switch[aria-checked="true"] > .switch-knob {
+    margin-left: auto;
+    border-color: var(--accent);
+  }
+
+  /* Au-dessus du panneau de lecture */
+  .toast {
+    bottom: 88px;
+  }
+
+  /* Accueil */
+  .lobby {
+    padding: 0 0 32px;
+  }
+  .lobby > .app-header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    height: 48px;
+    margin-bottom: 24px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .lobby > .max-w-3xl {
+    padding: 0 16px;
+  }
+  .lobby .list {
+    border-radius: 0 0 4px 4px;
+    background: var(--color-ground);
+  }
+  .lobby-field {
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .lobby-field > label {
+    color: var(--color-zinc-100);
+    font-size: 14px;
+  }
+
+  /* Salons enregistrés */
+  .nav-item {
+    border-color: transparent;
+    color: var(--color-zinc-200);
+    font-size: 14px;
+    line-height: 20px;
+    padding-block: 5px;
+    transition: none;
+  }
+  .nav-item:hover {
+    background: var(--selection-hover);
+  }
+  .nav-item-current,
+  .nav-item-current:hover {
+    border-color: var(--accent);
+    background: var(--selection);
+    color: #fff;
+  }
+
+  /* Réglages : un seul encart, une ligne par réglage */
+  .dialog {
+    border-color: var(--line-strong);
+    padding: 0;
+  }
+  .dialog-head {
+    margin: 0;
+    padding: 10px 16px;
+    background: var(--header);
+  }
+  .settings-list {
+    margin: 0;
+  }
+  .settings-list > * {
+    margin: 0 16px;
+    padding: 14px 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .settings-list > :not(:last-child) {
+    border-bottom: 1px solid var(--line);
+  }
+  .settings-list .text-xs {
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .settings-list p {
+    font-size: 12px;
+  }
+  .dialog-head svg,
+  .settings-list svg {
+    color: var(--color-zinc-400);
+  }
+
+  .export-bar {
+    padding: 8px 8px 0;
+  }
+
+  /* Choix de dossier */
+  .folder-picker > :first-child {
+    background: var(--header);
+  }
+  .folder-list {
+    background: var(--color-ground);
+  }
+  .folder-list .folder-row {
+    border: 0;
+  }
+  .folder-list .folder-row:nth-child(even) {
+    background: #121415;
+  }
+  .folder-row:hover {
+    background: var(--selection-hover);
+  }
+  .folder-row:has([aria-current]) {
+    background: var(--selection);
+  }
+}

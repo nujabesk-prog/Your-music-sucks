@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -17,6 +18,7 @@ use cpal::{Device, SampleFormat, Stream, StreamConfig};
 use ringbuf::traits::{Consumer, Split};
 use ringbuf::{HeapCons, HeapRb};
 use serde::{Deserialize, Serialize};
+use tokio::sync::oneshot;
 
 use crate::audio_decode::{run_decode_loop, DecodeControl, DecodeSignals};
 pub use crate::audio_decode::{probe_audio_metadata, ProbedAudioMetadata};
@@ -47,13 +49,22 @@ enum EngineCmd {
         path: PathBuf,
         start_playing: bool,
         initial_pos_ms: u64,
+        /// Prévenu une fois la sortie ouverte, ou l'ouverture ratée.
+        opened: oneshot::Sender<()>,
     },
     Play,
     Pause,
     Seek(u64),
     Stop,
     SelectDevice(String),
+    OnOutputChange(OutputListener),
 }
+
+type OutputListener = Box<dyn Fn(bool) + Send>;
+
+/// Sous Windows, une sortie ouverte reste sur l'ancien périphérique quand l'utilisateur en choisit
+/// un autre dans le système. Ailleurs, le système déplace lui-même le son.
+const FOLLOW_SYSTEM_OUTPUT: bool = cfg!(windows);
 
 struct SharedAudioAtomics {
     is_playing: AtomicBool,
@@ -62,6 +73,8 @@ struct SharedAudioAtomics {
     played_frames: AtomicU64,
     sample_rate: AtomicU32,
     stream_failed: AtomicBool,
+    /// Nombre d'appels du callback audio : n'avance plus quand la sortie est morte.
+    callbacks: AtomicU64,
     /// Le morceau est terminé et tout son contenu a été joué.
     playback_ended: AtomicBool,
 }
@@ -75,6 +88,7 @@ impl SharedAudioAtomics {
             played_frames: AtomicU64::new(0),
             sample_rate: AtomicU32::new(48_000),
             stream_failed: AtomicBool::new(false),
+            callbacks: AtomicU64::new(0),
             playback_ended: AtomicBool::new(false),
         }
     }
@@ -112,6 +126,7 @@ impl OutputFeeder {
     /// Remplit `out` en convertissant chaque échantillon ; complète par `silence`.
     #[inline]
     fn fill<T: Copy>(&mut self, out: &mut [T], silence: T, convert: impl Fn(f32) -> T) {
+        self.atomics.callbacks.fetch_add(1, Ordering::Relaxed);
         let seeking = self.signals.seek_requested.load(Ordering::Acquire)
             != self.signals.seek_done.load(Ordering::Acquire);
         if seeking {
@@ -157,6 +172,10 @@ impl OutputFeeder {
             self.atomics.playback_ended.store(true, Ordering::Release);
         }
     }
+}
+
+fn default_output_name() -> Option<String> {
+    cpal::default_host().default_output_device()?.name().ok()
 }
 
 fn find_output_device(device_id: Option<&str>) -> Result<Device> {
@@ -250,7 +269,7 @@ struct ActivePipeline {
     decode_stop: Arc<AtomicBool>,
     signals: Arc<DecodeSignals>,
     decode_thread: Option<thread::JoinHandle<()>>,
-    path: PathBuf,
+    device_name: Option<String>,
 }
 
 impl ActivePipeline {
@@ -271,6 +290,7 @@ fn spawn_pipeline(
     atomics: &Arc<SharedAudioAtomics>,
 ) -> Result<ActivePipeline> {
     let device = find_output_device(device_id)?;
+    let device_name = device.name().ok();
     // ~1.5 seconde de tampon lock-free à 48kHz stéréo
     let rb = HeapRb::<f32>::new(48_000 * 2 * 2);
     let (prod, cons) = rb.split();
@@ -289,13 +309,12 @@ fn spawn_pipeline(
     let decode_stop = Arc::new(AtomicBool::new(false));
     let thread_stop = Arc::clone(&decode_stop);
     let thread_signals = Arc::clone(&signals);
-    let path_clone = path.clone();
 
     let handle = thread::Builder::new()
         .name("vinyl-audio-decode".to_string())
         .spawn(move || {
             let res = run_decode_loop(
-                &path_clone,
+                &path,
                 sample_rate,
                 channels,
                 initial_pos_ms,
@@ -320,118 +339,177 @@ fn spawn_pipeline(
         decode_stop,
         signals,
         decode_thread: Some(handle),
-        path,
+        device_name,
     })
 }
 
-fn audio_engine_thread(rx: mpsc::Receiver<EngineCmd>, atomics: Arc<SharedAudioAtomics>) {
-    let mut selected_device: Option<String> = None;
-    let mut active: Option<ActivePipeline> = None;
+/// Rythme de surveillance de la sortie audio.
+const OUTPUT_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
-    while let Ok(cmd) = rx.recv() {
-        // Reprise automatique si le périphérique actif s'est déconnecté de façon imprévue.
-        if atomics.stream_failed.swap(false, Ordering::Relaxed) {
-            if let Some(prev) = active.take() {
-                let path = prev.path.clone();
-                let was_playing = atomics.is_playing.load(Ordering::Relaxed);
-                let sr = atomics.sample_rate.load(Ordering::Relaxed).max(1);
-                let pos_ms = (atomics.played_frames.load(Ordering::Relaxed) * 1000) / u64::from(sr);
-                prev.shutdown();
-                selected_device = None;
-                match spawn_pipeline(path, None, pos_ms, was_playing, &atomics) {
-                    Ok(rebuilt) => {
-                        tracing::info!("Stream audio recréé sur le périphérique par défaut.");
-                        active = Some(rebuilt);
-                    }
-                    Err(err) => tracing::error!("Échec de reprise audio après déconnexion: {err}"),
-                }
+/// Moteur audio : le morceau demandé, et la sortie ouverte pour le jouer s'il y en a une.
+struct AudioEngine {
+    atomics: Arc<SharedAudioAtomics>,
+    selected_device: Option<String>,
+    /// Morceau à jouer, gardé même si la sortie est en panne pour pouvoir la rouvrir.
+    track: Option<PathBuf>,
+    active: Option<ActivePipeline>,
+    /// Prévient des pannes (`false`) et des rétablissements (`true`) de la sortie audio.
+    on_output_change: Option<OutputListener>,
+    output_ok: bool,
+    /// Appels du callback audio lors du dernier contrôle.
+    seen_callbacks: u64,
+}
+
+impl AudioEngine {
+    fn position_ms(&self) -> u64 {
+        let sr = self.atomics.sample_rate.load(Ordering::Relaxed).max(1);
+        self.atomics.played_frames.load(Ordering::Relaxed) * 1000 / u64::from(sr)
+    }
+
+    fn set_position_ms(&self, ms: u64) {
+        let sr = self.atomics.sample_rate.load(Ordering::Relaxed).max(1);
+        let frames = ms.saturating_mul(u64::from(sr)) / 1000;
+        self.atomics.played_frames.store(frames, Ordering::Relaxed);
+    }
+
+    fn close(&mut self) {
+        if let Some(prev) = self.active.take() {
+            prev.shutdown();
+        }
+    }
+
+    /// Ouvre la sortie choisie, ou celle par défaut si elle refuse, et y charge le morceau.
+    fn open(&mut self, position_ms: u64, playing: bool) {
+        self.close();
+        let Some(path) = self.track.clone() else {
+            return;
+        };
+        let selected = self.selected_device.clone();
+        let open = |device: Option<&str>| {
+            spawn_pipeline(path.clone(), device, position_ms, playing, &self.atomics)
+        };
+        let opened = open(selected.as_deref()).or_else(|err| {
+            if selected.is_none() {
+                return Err(err);
+            }
+            tracing::warn!("Sortie audio choisie inutilisable, repli sur défaut: {err}");
+            open(None)
+        });
+        match opened {
+            Ok(pipeline) => self.active = Some(pipeline),
+            Err(err) => {
+                tracing::warn!("Ouverture de la sortie audio échouée: {err}");
+                self.set_position_ms(position_ms);
+                self.atomics.is_playing.store(playing, Ordering::Relaxed);
             }
         }
+        self.seen_callbacks = self.atomics.callbacks.load(Ordering::Relaxed);
+        self.report_output(self.active.is_some());
+    }
 
+    fn reopen(&mut self) {
+        let playing = self.atomics.is_playing.load(Ordering::Relaxed);
+        self.open(self.position_ms(), playing);
+    }
+
+    fn report_output(&mut self, ok: bool) {
+        if ok != self.output_ok {
+            self.output_ok = ok;
+            if let Some(listener) = &self.on_output_change {
+                listener(ok);
+            }
+        }
+    }
+
+    /// Rouvre la sortie si elle est en panne, débranchée, ou remplacée dans le système.
+    fn check_output(&mut self) {
+        if self.track.is_none() {
+            return;
+        }
+        let callbacks = self.atomics.callbacks.load(Ordering::Relaxed);
+        // Une erreur passagère ne compte pas : seule une sortie qui ne demande plus de son.
+        let silent = callbacks == self.seen_callbacks;
+        self.seen_callbacks = callbacks;
+        let failed = self.atomics.stream_failed.load(Ordering::Relaxed) && silent;
+
+        let replaced = self.active.as_ref().is_some_and(|pipe| {
+            FOLLOW_SYSTEM_OUTPUT
+                && self.selected_device.is_none()
+                && default_output_name().is_some_and(|name| Some(name) != pipe.device_name)
+        });
+        if self.active.is_none() || failed || replaced {
+            tracing::info!("Réouverture de la sortie audio.");
+            self.reopen();
+        }
+    }
+
+    fn handle(&mut self, cmd: EngineCmd) {
         match cmd {
             EngineCmd::LoadFile {
                 path,
                 start_playing,
                 initial_pos_ms,
+                opened,
             } => {
-                if let Some(prev) = active.take() {
-                    prev.shutdown();
-                }
-                match spawn_pipeline(
-                    path,
-                    selected_device.as_deref(),
-                    initial_pos_ms,
-                    start_playing,
-                    &atomics,
-                ) {
-                    Ok(pipeline) => active = Some(pipeline),
-                    Err(err) => tracing::error!("Chargement fichier audio échoué: {err}"),
-                }
+                self.track = Some(path);
+                self.open(initial_pos_ms, start_playing);
+                let _ = opened.send(());
             }
-            EngineCmd::Play => {
-                atomics.is_playing.store(true, Ordering::Relaxed);
-            }
-            EngineCmd::Pause => {
-                atomics.is_playing.store(false, Ordering::Relaxed);
-            }
+            EngineCmd::Play => self.atomics.is_playing.store(true, Ordering::Relaxed),
+            EngineCmd::Pause => self.atomics.is_playing.store(false, Ordering::Relaxed),
             EngineCmd::Seek(ms) => {
-                if let Some(ref pipe) = active {
-                    let sr = atomics.sample_rate.load(Ordering::Relaxed).max(1);
-                    let frames = (ms.saturating_mul(u64::from(sr))) / 1000;
-                    // Le callback se tait dès cette ligne, jusqu'à l'acquittement du décodeur.
-                    let seq = pipe.signals.seek_requested.fetch_add(1, Ordering::AcqRel) + 1;
-                    atomics.played_frames.store(frames, Ordering::Relaxed);
-                    atomics.playback_ended.store(false, Ordering::Relaxed);
-                    let seek = DecodeControl::Seek {
-                        position_ms: ms,
-                        seq,
-                    };
-                    if pipe.decode_ctrl.send(seek).is_err() {
-                        // Décodeur arrêté (fichier illisible) : ne pas rester muet indéfiniment.
-                        pipe.signals.seek_done.store(seq, Ordering::Release);
-                    }
+                let Some(pipe) = &self.active else {
+                    self.set_position_ms(ms);
+                    return;
+                };
+                // Le callback se tait dès cette ligne, jusqu'à l'acquittement du décodeur.
+                let seq = pipe.signals.seek_requested.fetch_add(1, Ordering::AcqRel) + 1;
+                self.set_position_ms(ms);
+                self.atomics.playback_ended.store(false, Ordering::Relaxed);
+                let seek = DecodeControl::Seek {
+                    position_ms: ms,
+                    seq,
+                };
+                if pipe.decode_ctrl.send(seek).is_err() {
+                    // Décodeur arrêté (fichier illisible) : ne pas rester muet indéfiniment.
+                    pipe.signals.seek_done.store(seq, Ordering::Release);
                 }
             }
             EngineCmd::Stop => {
-                atomics.is_playing.store(false, Ordering::Relaxed);
-                if let Some(prev) = active.take() {
-                    prev.shutdown();
-                }
-                atomics.played_frames.store(0, Ordering::Relaxed);
+                self.atomics.is_playing.store(false, Ordering::Relaxed);
+                self.track = None;
+                self.close();
+                self.atomics.played_frames.store(0, Ordering::Relaxed);
             }
             EngineCmd::SelectDevice(device_id) => {
-                selected_device = if device_id == "default" {
-                    None
-                } else {
-                    Some(device_id)
-                };
+                self.selected_device = (device_id != "default").then_some(device_id);
                 // Changement à chaud sans redémarrer l'application
-                if let Some(prev) = active.take() {
-                    let path = prev.path.clone();
-                    let was_playing = atomics.is_playing.load(Ordering::Relaxed);
-                    let sr = atomics.sample_rate.load(Ordering::Relaxed).max(1);
-                    let pos_ms =
-                        (atomics.played_frames.load(Ordering::Relaxed) * 1000) / u64::from(sr);
-                    prev.shutdown();
-                    match spawn_pipeline(
-                        path,
-                        selected_device.as_deref(),
-                        pos_ms,
-                        was_playing,
-                        &atomics,
-                    ) {
-                        Ok(rebuilt) => active = Some(rebuilt),
-                        Err(err) => {
-                            tracing::error!("Changement de périphérique audio échoué: {err}")
-                        }
-                    }
-                }
+                self.reopen();
             }
+            EngineCmd::OnOutputChange(listener) => self.on_output_change = Some(listener),
         }
     }
 
-    if let Some(prev) = active.take() {
-        prev.shutdown();
+    fn run(mut self, rx: mpsc::Receiver<EngineCmd>) {
+        let mut last_check = Instant::now();
+        loop {
+            // Sans morceau, rien à surveiller : le fil dort jusqu'à la prochaine commande.
+            let received = if self.track.is_some() {
+                rx.recv_timeout(OUTPUT_CHECK_INTERVAL)
+            } else {
+                rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+            };
+            match received {
+                Ok(cmd) => self.handle(cmd),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            if last_check.elapsed() >= OUTPUT_CHECK_INTERVAL {
+                self.check_output();
+                last_check = Instant::now();
+            }
+        }
+        self.close();
     }
 }
 
@@ -455,7 +533,18 @@ impl AudioManager {
         let thread_atomics = Arc::clone(&atomics);
         let _ = thread::Builder::new()
             .name("vinyl-audio-engine".to_string())
-            .spawn(move || audio_engine_thread(rx, thread_atomics));
+            .spawn(move || {
+                let engine = AudioEngine {
+                    atomics: thread_atomics,
+                    selected_device: None,
+                    track: None,
+                    active: None,
+                    on_output_change: None,
+                    output_ok: true,
+                    seen_callbacks: 0,
+                };
+                engine.run(rx);
+            });
 
         Self {
             tx,
@@ -504,12 +593,26 @@ impl AudioManager {
         self.atomics.playback_ended.load(Ordering::Acquire)
     }
 
-    pub fn load_file(&self, path: PathBuf, start_playing: bool, initial_pos_ms: u64) {
+    /// Charge un fichier. Le récepteur retourné est prévenu quand la sortie audio est prête.
+    pub fn load_file(
+        &self,
+        path: PathBuf,
+        start_playing: bool,
+        initial_pos_ms: u64,
+    ) -> oneshot::Receiver<()> {
+        let (opened, ready) = oneshot::channel();
         let _ = self.tx.send(EngineCmd::LoadFile {
             path,
             start_playing,
             initial_pos_ms,
+            opened,
         });
+        ready
+    }
+
+    /// Appelle `listener` quand la sortie audio tombe en panne (`false`) ou revient (`true`).
+    pub fn on_output_change(&self, listener: impl Fn(bool) + Send + 'static) {
+        let _ = self.tx.send(EngineCmd::OnOutputChange(Box::new(listener)));
     }
 
     pub fn play(&self) {

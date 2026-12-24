@@ -36,7 +36,7 @@ export function MembersButton({ open, onToggle }: MembersButtonProps) {
       }`}
     >
       <Users className="h-4 w-4" />
-      <span className="font-mono text-[11px]">{count}</span>
+      <span className="text-small">{count}</span>
     </button>
   );
 }
@@ -76,7 +76,7 @@ export function MembersList() {
             <span className="shrink-0 text-zinc-500">{t("(vous)")}</span>
           )}
           {peer.is_host && (
-            <span className="ml-auto shrink-0 text-[11px] text-zinc-400">
+            <span className="label ml-auto shrink-0 text-small text-zinc-400">
               {t("hôte")}
             </span>
           )}

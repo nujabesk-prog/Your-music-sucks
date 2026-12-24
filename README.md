@@ -4,9 +4,9 @@
 
 Écoutez de la musique à plusieurs, en même temps. Partagez vos fichiers, sans perte de qualité, ou un lien YouTube, SoundCloud... et votez pour passer les morceaux des autres. Pas de serveur à héberger : par défaut, le chat et les morceaux partagés passent, chiffrés, par les relais publics d'[Iroh](https://www.iroh.computer).
 
-Application de bureau pour Linux, Windows et macOS. Version actuelle : 0.2.0.
+Application de bureau pour Linux, Windows et macOS. Version actuelle : 0.2.1.
 
-> Tous les membres d'un salon doivent utiliser la même version. La 0.1.0 ne peut pas rejoindre un salon ouvert avec la 0.2.0.
+> Tous les membres d'un salon doivent utiliser la même version. La 0.2.0 ne lit pas les tickets courts de la 0.2.1.
 
 ## Installer
 
@@ -45,8 +45,8 @@ Téléchargez le nouveau fichier et installez-le par-dessus l'ancien.
 L'interface existe en français et en anglais. Elle suit la langue de votre système ; pour en changer, ouvrez les **Réglages**, puis **Langue / Language**.
 
 1. **Créer un salon** : choisissez un pseudo et un nom de salon, laissez **Privé**, puis cliquez sur **Ouvrir en Privé**.
-2. **Inviter** : cliquez sur **Copier le ticket** et envoyez-le à vos amis.
-3. **Rejoindre** : collez le ticket dans **Rejoindre avec un ticket**, puis cliquez sur **Rejoindre**.
+2. **Inviter** : cliquez sur **Copier le ticket** et envoyez-le à vos amis. C'est un code court, comme `K7QX2-M9RT0`, que vous pouvez aussi dicter.
+3. **Rejoindre** : collez ou tapez le ticket dans **Rejoindre avec un ticket**, puis cliquez sur **Rejoindre**.
 4. **Ajouter de la musique** : glissez un fichier dans la fenêtre (FLAC, WAV, AIFF, ALAC, MP3, OGG, AAC) ou tapez `!play` dans le chat.
 
 Dans l'onglet **Queue**, l'hôte choisit l'ordre de passage : **Chacun son tour** (un morceau par personne, par défaut) ou **Libre** (ordre d'ajout, que l'hôte peut changer). Chacun peut retirer ses morceaux, et l'hôte tous.
@@ -56,6 +56,8 @@ Les morceaux reçus sont effacés à la sortie du salon, sauf si vous choisissez
 Sur un ordinateur modeste, activez **Mode sobre** dans les **Réglages** : il retire les animations et les effets décoratifs, sans toucher au son.
 
 Le réglage **Thème** change l'apparence : **Moderne**, ou **Rétro**, inspiré du terminal Konsole, sans effet graphique.
+
+Pour ajouter vos écoutes à votre profil last.fm, ouvrez les **Réglages** et cliquez sur **Se connecter** à côté de **last.fm**. Chacun relie son propre compte. Un morceau compte s'il dure plus de 30 secondes et que vous en avez écouté la moitié, ou 4 minutes.
 
 | Commande | Effet |
 | :--- | :--- |
@@ -137,6 +139,10 @@ Windows :
 ```powershell
 .\src-tauri\target\release\your-music-sucks.exe
 ```
+
+### last.fm (facultatif)
+
+Une app compilée soi-même n'envoie rien à last.fm, sauf si vous lui donnez une [clé d'API](https://www.last.fm/api/account/create) avec les variables `LASTFM_API_KEY` et `LASTFM_API_SECRET` au moment de compiler. Dans GitHub Actions, ce sont deux secrets du dépôt, aux mêmes noms.
 
 ## Développer
 

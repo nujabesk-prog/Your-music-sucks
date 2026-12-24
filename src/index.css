@@ -1,14 +1,53 @@
 @import "tailwindcss";
+@import "./modern.css";
+@import "./modern-stage.css";
 
+/* Utilitaires réservés au thème rétro : `retro:uppercase`. */
+@custom-variant retro (html[data-theme="retro"] &);
+
+/* Couleurs, tailles et arrondis du thème Moderne ; le thème rétro redéfinit les siens plus bas. */
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: "Mona Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --text-tiny: 12px;
+  --text-small: 12px;
+
+  --radius-md: 5px;
+  --radius-lg: 5px;
+  --radius-xl: 5px;
+  --radius-2xl: 8px;
 
   /* Fonds de l'application, du plus profond au plus proche. */
-  --color-ground: #0B0C10;
-  --color-sidebar: #101218;
-  --color-panel: #12141A;
-  --color-raised: #171A22;
+  --color-ground: #0b0c0d;
+  --color-sidebar: #141618;
+  --color-panel: #141618;
+  --color-raised: #2b2f33;
+
+  /* Gris de Breeze sombre, puis les teintes : bleu, vert, jaune, rouge. */
+  --color-zinc-100: #fcfcfc;
+  --color-zinc-200: #f2f3f4;
+  --color-zinc-300: #dfe2e4;
+  --color-zinc-400: #a9b1b8;
+  --color-zinc-500: #939ba2;
+  --color-zinc-600: #7c848b;
+  --color-indigo-200: #a5dcf7;
+  --color-indigo-300: #7cc9f2;
+  --color-indigo-400: #3daee9;
+  --color-indigo-500: #3daee9;
+  --color-emerald-100: #d5f5e1;
+  --color-emerald-300: #6fd598;
+  --color-emerald-400: #2ecc71;
+  --color-emerald-500: #27ae60;
+  --color-emerald-950: #10251a;
+  --color-amber-300: #fdbc4b;
+  --color-amber-400: #fdbc4b;
+  --color-rose-100: #fbdde0;
+  --color-rose-200: #f5a9b1;
+  --color-rose-300: #f0808a;
+  --color-rose-400: #ed5565;
+  --color-rose-500: #da4453;
+  --color-rose-950: #2a1316;
 }
 
 html,
@@ -19,68 +58,7 @@ body,
   padding: 0;
   overflow: hidden;
   background-color: var(--color-ground);
-  color: #f4f4f5;
-}
-
-@keyframes vinyl-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.vinyl-disc {
-  background: radial-gradient(
-    circle at center,
-    #14161d 0%,
-    #0e1015 38%,
-    #181b23 40%,
-    #0c0d12 72%,
-    #151821 100%
-  );
-  /* 540 pas par tour, soit 30 images par seconde au lieu de 60. */
-  animation: vinyl-spin 18s steps(540) infinite;
-  will-change: transform;
-}
-
-/* Halo sans pochette : dégradé qui reprend le rendu d'un cercle flouté sur 120 px. */
-.default-halo {
-  background: radial-gradient(
-    circle at center,
-    --alpha(var(--color-indigo-500) / 8.7%) 0px,
-    --alpha(var(--color-indigo-500) / 8.1%) 60px,
-    --alpha(var(--color-indigo-500) / 6.7%) 120px,
-    --alpha(var(--color-indigo-500) / 4.8%) 180px,
-    --alpha(var(--color-indigo-500) / 2.9%) 240px,
-    --alpha(var(--color-indigo-500) / 1.5%) 300px,
-    --alpha(var(--color-indigo-500) / 0.6%) 360px,
-    --alpha(var(--color-indigo-500) / 0.2%) 420px,
-    transparent 480px
-  );
-}
-
-.vinyl-grooves {
-  background: repeating-radial-gradient(
-    circle at center,
-    rgba(255, 255, 255, 0.03) 0px,
-    rgba(255, 255, 255, 0.03) 1px,
-    transparent 1px,
-    transparent 4px
-  );
-}
-
-.vinyl-sheen {
-  background: conic-gradient(
-    from 35deg,
-    transparent 0deg,
-    rgba(255, 255, 255, 0.07) 35deg,
-    transparent 75deg,
-    transparent 180deg,
-    rgba(255, 255, 255, 0.05) 215deg,
-    transparent 260deg
-  );
+  color: var(--color-zinc-100);
 }
 
 /* Scrollbar discrète pour le chat et la file d'attente */
@@ -99,10 +77,7 @@ body,
   background: rgba(255, 255, 255, 0.2);
 }
 
-/* Mode sobre : aucun effet décoratif, le vinyle reste fixe. */
-html[data-plain] .decor {
-  display: none;
-}
+/* Mode sobre : aucune animation, le vinyle reste fixe. */
 html[data-plain] *,
 html[data-plain] *::before,
 html[data-plain] *::after {
@@ -136,6 +111,8 @@ html[data-theme="retro"] {
   --font-mono: var(--font-sans);
   --font-weight-medium: 400;
   --font-weight-semibold: 700;
+  --text-tiny: 10px;
+  --text-small: 11px;
 
   /* Fond et texte du profil « Breeze » de Konsole. */
   --color-ground: #232627;
@@ -318,4 +295,51 @@ button.w-7:has(> .ascii-icon) {
   border-color: var(--retro-line);
   border-left-width: 22px;
   color: var(--color-zinc-400);
+}
+
+/* Choix de dossier */
+.folder-picker[open] {
+  display: flex;
+}
+html[data-theme] .folder-picker:focus-visible {
+  outline: none;
+}
+.folder-row:hover {
+  background: rgb(255 255 255 / 0.06);
+}
+html[data-theme="retro"] .folder-row:has([aria-current]) {
+  background: #fcfcfc;
+}
+html[data-theme="retro"] .folder-row:has([aria-current]) * {
+  color: #232627;
+}
+html[data-theme="retro"] .folder-picker .btn-primary {
+  background: #fcfcfc;
+  color: #232627;
+}
+/* Fenêtre étroite : les raccourcis passent au-dessus de la liste. */
+@media (width < 600px) {
+  .folder-body {
+    flex-direction: column;
+  }
+  .folder-sidebar {
+    width: auto;
+    max-height: 35%;
+    border-right: 0;
+    border-bottom: 1px solid var(--line, var(--retro-line));
+  }
+}
+/* Fenêtre basse : tout défile ensemble. */
+@media (height < 400px) {
+  .folder-picker[open] {
+    display: block;
+    overflow-y: auto;
+  }
+  .folder-sidebar {
+    max-height: none;
+  }
+  .folder-actions {
+    position: sticky;
+    bottom: 0;
+  }
 }

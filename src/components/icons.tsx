@@ -9,13 +9,13 @@ interface IconProps {
 }
 
 /**
- * Icônes de l'application : un dessin dans le thème moderne, quelques caractères
+ * Icônes de l'application : un dessin au trait fin dans le thème moderne, quelques caractères
  * dans le thème rétro. Un texte vide retire l'icône partout où elle passe.
  */
 function themed(Modern: LucideIcon, ascii: string) {
   return function Icon({ className = "", decor = false }: IconProps) {
     const retro = useIsRetro();
-    if (!retro) return <Modern className={className} />;
+    if (!retro) return <Modern className={className} strokeWidth={1.5} />;
     if (!ascii || decor) return null;
     return (
       <span aria-hidden="true" className={`ascii-icon ${className}`}>
@@ -38,16 +38,25 @@ export const Play = themed(Lucide.Play, "|>");
 export const Replay = themed(Lucide.RotateCcw, "play");
 export const Send = themed(Lucide.Send, "<-'");
 export const Shield = themed(Lucide.Shield, "[#]");
-export const Sliders = themed(Lucide.Sliders, "conf");
+export const Sliders = themed(Lucide.Settings, "conf");
 export const Trash2 = themed(Lucide.Trash2, "rm");
 export const Volume2 = themed(Lucide.Volume2, "vol");
 export const VolumeX = themed(Lucide.VolumeX, "off");
 export const X = themed(Lucide.X, "[x]");
 
-// Même dessin dans tous les thèmes : aucun texte court ne dit « membres » clairement.
-export const Users = Lucide.Users;
+/** Dessiné dans tous les thèmes : aucun texte court ne dit « membres » clairement. */
+export function Users({ className }: { className?: string }) {
+  return (
+    <Lucide.Users className={className} strokeWidth={useIsRetro() ? 2 : 1.5} />
+  );
+}
 
 // Repères
+export const Folder = themed(Lucide.Folder, "/");
+export const Pin = themed(Lucide.Pin, "pin");
+export const Unpin = themed(Lucide.PinOff, "[pin]");
+export const Drive = themed(Lucide.HardDrive, "");
+export const Home = themed(Lucide.House, "");
 export const Check = themed(Lucide.Check, "ok");
 export const ChevronDown = themed(Lucide.ChevronDown, "v");
 export const Globe = themed(Lucide.Globe, "*");
@@ -62,6 +71,7 @@ export const FolderOpen = themed(Lucide.FolderOpen, "");
 export const FolderPlus = themed(Lucide.FolderPlus, "+");
 export const HelpCircle = themed(Lucide.HelpCircle, "");
 export const History = themed(Lucide.History, "");
+export const Info = themed(Lucide.Info, "");
 export const Image = themed(Lucide.Image, "");
 export const Languages = themed(Lucide.Languages, "");
 export const Leaf = themed(Lucide.Leaf, "");

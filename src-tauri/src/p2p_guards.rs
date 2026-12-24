@@ -10,7 +10,17 @@ use std::time::{Duration, Instant};
 
 use url::{Host, Url};
 
-use crate::room::{GossipMessage, PeerId, PeerInfo};
+use crate::room::{GossipMessage, PeerId, PeerInfo, PlaybackState};
+
+/// Temps laissé à chacun pour se dire prêt ou annoncer qu'il reçoit le morceau.
+const READY_GRACE: Duration = Duration::from_secs(5);
+/// Attente maximale : une connexion bloquée ne doit pas figer tout le salon.
+const READY_MAX_WAIT: Duration = Duration::from_secs(15);
+
+/// Vrai si l'hôte, après `waited`, doit lancer le morceau sans attendre davantage.
+pub fn ready_wait_is_over(playback: &PlaybackState, waited: Duration) -> bool {
+    waited >= READY_MAX_WAIT || (waited >= READY_GRACE && playback.downloads.is_empty())
+}
 
 /// Longueur maximale autorisée pour une URL de pochette (`cover_url`).
 pub const MAX_COVER_URL_LEN: usize = 512;
@@ -187,6 +197,7 @@ impl PlayRequestRateLimiter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::room::DownloadProgress;
 
     #[test]
     fn oversized_gossip_payload_is_rejected_before_json_parsing() {
@@ -310,5 +321,21 @@ mod tests {
         for url in invalid_urls {
             assert_eq!(sanitize_cover_url(url), None, "should reject {url:?}");
         }
+    }
+
+    #[test]
+    fn host_waits_for_members_still_receiving_but_not_forever() {
+        let secs = Duration::from_secs;
+        // Personne ne reçoit : 5 secondes, comme avec un membre en 0.2.0.
+        let nobody = PlaybackState::default();
+        assert!(!ready_wait_is_over(&nobody, secs(4)));
+        assert!(ready_wait_is_over(&nobody, secs(5)));
+
+        let receiving = PlaybackState {
+            downloads: BTreeMap::from([("ami".to_string(), DownloadProgress::default())]),
+            ..PlaybackState::default()
+        };
+        assert!(!ready_wait_is_over(&receiving, secs(14)));
+        assert!(ready_wait_is_over(&receiving, secs(15)));
     }
 }

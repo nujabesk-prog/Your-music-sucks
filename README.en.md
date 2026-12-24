@@ -4,9 +4,9 @@
 
 Listen to music with friends, in sync. Share your own files, with no loss of quality, or a YouTube or SoundCloud link, and vote to skip other people's tracks. No server to host: by default, chat and shared tracks go, encrypted, through [Iroh](https://www.iroh.computer)'s public relays.
 
-Desktop app for Linux, Windows and macOS. Current version: 0.2.0.
+Desktop app for Linux, Windows and macOS. Current version: 0.2.1.
 
-> Everyone in a room must use the same version. 0.1.0 cannot join a room opened with 0.2.0.
+> Everyone in a room must use the same version. 0.2.0 cannot read the short tickets of 0.2.1.
 
 ## Install
 
@@ -45,8 +45,8 @@ Download the new file and install it over the old one.
 The interface comes in English and French. It follows your system language; to change it, open **Settings**, then **Langue / Language**.
 
 1. **Create a room**: pick a nickname and a room name, leave **Private** selected, then click **Open as private**.
-2. **Invite**: click **Copy ticket** and send it to your friends.
-3. **Join**: paste the ticket under **Join with a ticket**, then click **Join**.
+2. **Invite**: click **Copy ticket** and send it to your friends. It is a short code, like `K7QX2-M9RT0`, that you can also read out loud.
+3. **Join**: paste or type the ticket under **Join with a ticket**, then click **Join**.
 4. **Add music**: drop a file into the window (FLAC, WAV, AIFF, ALAC, MP3, OGG, AAC) or type `!play` in the chat.
 
 In the **Queue** tab, the host picks the playing order: **Take turns** (one track per person, the default) or **Free** (order of addition, which the host can change). You can remove your own tracks, and the host can remove any.
@@ -56,6 +56,8 @@ Received tracks are deleted when you leave the room, unless you choose to keep t
 On a modest computer, turn on **Plain mode** in **Settings**: it removes animations and decorative effects without touching the sound.
 
 The **Theme** setting changes the look: **Modern**, or **Retro**, inspired by the Konsole terminal, with no graphic effects.
+
+To add what you hear to your last.fm profile, open **Settings** and click **Connect** next to **last.fm**. Everyone links their own account. A track counts if it lasts more than 30 seconds and you listened to half of it, or 4 minutes.
 
 | Command | Effect |
 | :--- | :--- |
@@ -137,6 +139,10 @@ Windows:
 ```powershell
 .\src-tauri\target\release\your-music-sucks.exe
 ```
+
+### last.fm (optional)
+
+An app you build yourself sends nothing to last.fm, unless you give it an [API key](https://www.last.fm/api/account/create) through the `LASTFM_API_KEY` and `LASTFM_API_SECRET` variables at build time. In GitHub Actions, these are two repository secrets with the same names.
 
 ## Develop
 

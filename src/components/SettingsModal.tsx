@@ -15,6 +15,7 @@ import { apiUpdateUserSettings } from "../lib/tauri";
 import { useRoomStore } from "../store/useRoomStore";
 import { THEMES } from "../lib/theme";
 import type { Language, Theme } from "../types/room";
+import { LastfmSettings } from "./LastfmSettings";
 import { Switch } from "./Switch";
 
 const LANGUAGES: [Language, string][] = [
@@ -116,9 +117,9 @@ export function SettingsModal() {
       : pickFolder(true);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 backdrop-blur-sm">
-      <div className="max-h-[calc(100vh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-white/[0.1] bg-panel p-5 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between border-b border-white/[0.08] pb-3">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4">
+      <div className="dialog max-h-[calc(100vh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-white/[0.1] bg-panel p-5 shadow-2xl">
+        <div className="dialog-head mb-4 flex items-center justify-between border-b border-white/[0.08] pb-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
             <Sliders decor className="h-4 w-4 text-indigo-400" />
             <span>{t("Réglages — Your music sucks")}</span>
@@ -133,14 +134,14 @@ export function SettingsModal() {
           </button>
         </div>
 
-        <div className="space-y-4">
+        <div className="settings-list space-y-4">
           {/* Langue : libellé dans les deux langues pour rester trouvable */}
           <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-ground p-3.5">
             <div className="flex items-center gap-1.5 text-xs font-medium text-white">
               <Languages className="h-4 w-4 text-indigo-400" />
               <span>Langue / Language</span>
             </div>
-            <div className="flex rounded-lg border border-white/[0.08] p-0.5 text-[11px]">
+            <div className="segmented flex rounded-lg border border-white/[0.08] p-0.5 text-small">
               {LANGUAGES.map(([code, label]) => (
                 <button
                   key={code}
@@ -166,7 +167,7 @@ export function SettingsModal() {
               <Palette className="h-4 w-4 text-indigo-400" />
               <span>{t("Thème")}</span>
             </div>
-            <div className="flex rounded-lg border border-white/[0.08] p-0.5 text-[11px]">
+            <div className="segmented flex rounded-lg border border-white/[0.08] p-0.5 text-small">
               {THEMES.map(([id, label]) => (
                 <button
                   key={id}
@@ -192,7 +193,7 @@ export function SettingsModal() {
                 <Shield decor className="h-4 w-4 text-emerald-400" />
                 <span>{t("Connexion protégée")}</span>
               </div>
-              <p className="text-[11px] leading-relaxed text-zinc-400">
+              <p className="text-small leading-relaxed text-zinc-400">
                 {t(
                   "Masque votre adresse IP en passant par une connexion chiffrée avec les autres auditeurs du salon.",
                 )}
@@ -201,7 +202,6 @@ export function SettingsModal() {
             <Switch
               checked={settings.privacy_relay_only}
               label={t("Connexion protégée")}
-              tone="emerald"
               onToggle={() => void toggleSetting("privacy_relay_only")}
             />
           </div>
@@ -213,7 +213,7 @@ export function SettingsModal() {
                 <Volume2 decor className="h-4 w-4 text-indigo-400" />
                 <span>{t("Normalisation audio")}</span>
               </div>
-              <p className="text-[11px] leading-relaxed text-zinc-400">
+              <p className="text-small leading-relaxed text-zinc-400">
                 {t(
                   "Baisse d'environ 3 dB le volume des fichiers locaux (FLAC/WAV), souvent plus forts que les flux YouTube / SoundCloud. Le signal est donc modifié.",
                 )}
@@ -233,7 +233,7 @@ export function SettingsModal() {
                 <Image className="h-4 w-4 text-indigo-400" />
                 <span>{t("Rechercher les pochettes manquantes")}</span>
               </div>
-              <p className="text-[11px] leading-relaxed text-zinc-400">
+              <p className="text-small leading-relaxed text-zinc-400">
                 {t(
                   "Complète automatiquement la pochette des fichiers locaux qui n'en contiennent pas.",
                 )}
@@ -253,7 +253,7 @@ export function SettingsModal() {
                 <Download decor className="h-4 w-4 text-indigo-400" />
                 <span>{t("Garder les morceaux joués")}</span>
               </div>
-              <p className="text-[11px] leading-relaxed text-zinc-400">
+              <p className="text-small leading-relaxed text-zinc-400">
                 {t(
                   "Activé : chaque morceau joué est copié dans votre dossier. Désactivé : les morceaux reçus sont effacés à la sortie du salon, sauf ceux que vous enregistrez vous-même.",
                 )}
@@ -262,7 +262,7 @@ export function SettingsModal() {
                 type="button"
                 onClick={() => void pickFolder(settings.keep_tracks === true)}
                 title={settings.save_folder ?? undefined}
-                className="block max-w-full cursor-pointer truncate font-mono text-[11px] text-indigo-300 transition hover:text-indigo-200"
+                className="block max-w-full cursor-pointer truncate text-small text-indigo-300 transition hover:text-indigo-200"
               >
                 {settings.save_folder
                   ? t("Dossier : {folder}", { folder: settings.save_folder })
@@ -276,6 +276,8 @@ export function SettingsModal() {
             />
           </div>
 
+          <LastfmSettings />
+
           {/* Mode sobre */}
           <div className="flex items-start justify-between gap-4 rounded-xl border border-white/[0.08] bg-ground p-3.5">
             <div className="space-y-1">
@@ -283,7 +285,7 @@ export function SettingsModal() {
                 <Leaf className="h-4 w-4 text-indigo-400" />
                 <span>{t("Mode sobre")}</span>
               </div>
-              <p className="text-[11px] leading-relaxed text-zinc-400">
+              <p className="text-small leading-relaxed text-zinc-400">
                 {t(
                   "Retire les animations et les effets décoratifs pour ménager le processeur. Le son ne change pas.",
                 )}

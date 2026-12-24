@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { ChannelsRail } from "./components/ChannelsRail";
 import { DropOverlay } from "./components/DropOverlay";
+import { FolderPicker } from "./components/FolderPicker";
 import { KeepTracksPrompt } from "./components/KeepTracksPrompt";
 import { Lobby } from "./components/Lobby";
 import { RightPanel } from "./components/RightPanel";
@@ -44,9 +45,9 @@ function ToastBanner() {
         : "border-white/[0.12] bg-raised/95 text-zinc-100";
 
   return (
-    <div className="pointer-events-none fixed bottom-5 left-1/2 z-50 w-max max-w-[calc(100vw-1rem)] -translate-x-1/2">
+    <div className="toast pointer-events-none fixed bottom-5 left-1/2 z-50 w-max max-w-[calc(100vw-1rem)] -translate-x-1/2">
       <div
-        className={`rounded-lg border px-4 py-2 font-mono text-xs shadow-2xl backdrop-blur-md ${toneClass}`}
+        className={`rounded-lg border px-4 py-2 text-xs shadow-lg ${toneClass}`}
       >
         {toast.text}
       </div>
@@ -169,6 +170,7 @@ function App() {
       {isDraggingFile && <DropOverlay />}
       <SettingsModal />
       <KeepTracksPrompt />
+      <FolderPicker />
       <ToastBanner />
     </>
   );

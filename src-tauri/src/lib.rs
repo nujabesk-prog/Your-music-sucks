@@ -3,15 +3,20 @@ pub mod audio_decode;
 pub mod commands;
 pub mod cover_art;
 pub mod cover_lookup;
+pub mod folder_browser;
 pub mod join_gate;
+pub mod lastfm;
 pub mod media_keys;
 pub mod media_tools;
 pub mod p2p;
+pub mod p2p_code;
 pub mod p2p_directory;
 pub mod p2p_guards;
 pub mod p2p_runtime;
 pub mod p2p_sync;
 pub mod room;
+pub mod scrobbler;
+pub mod song_names;
 pub mod storage;
 pub mod track_budget;
 pub mod track_export;
@@ -74,6 +79,7 @@ pub fn run() {
             });
             let media_keys = MediaKeysManager::init(app.handle());
             app.manage(AppState::new(storage, media, media_keys));
+            scrobbler::spawn_scrobbler(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -107,9 +113,16 @@ pub fn run() {
             commands::toggle_favorite,
             commands::get_user_settings,
             commands::update_user_settings,
+            commands::get_lastfm_status,
+            commands::connect_lastfm,
+            commands::cancel_lastfm_connection,
+            commands::disconnect_lastfm,
             commands::start_public_directory,
             commands::stop_public_directory,
             commands::list_public_rooms,
+            folder_browser::list_folders,
+            folder_browser::list_places,
+            folder_browser::create_folder,
         ])
         .run(tauri::generate_context!());
 
