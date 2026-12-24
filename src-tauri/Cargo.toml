@@ -3,6 +3,8 @@ name = "your-music-sucks"
 version = "0.2.1"
 description = "Your music sucks — Application desktop d'écoute musicale P2P lossless (Tauri v2 + Rust + Iroh)"
 authors = ["nomaiden"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/nujabesk-prog/Your-music-sucks"
 edition = "2024"
 
 [lib]

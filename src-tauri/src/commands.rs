@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use iroh::SecretKey;
 use iroh_gossip::TopicId;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{path::BaseDirectory, AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
 use crate::audio::{
@@ -1775,6 +1775,8 @@ pub enum Page {
     Issues,
     PullRequests,
     LatestRelease,
+    License,
+    ThirdPartyLicenses,
     Kde,
 }
 
@@ -1787,15 +1789,33 @@ impl Page {
             Page::LatestRelease => {
                 "https://github.com/nujabesk-prog/Your-music-sucks/releases/latest"
             }
+            Page::License => "https://github.com/nujabesk-prog/Your-music-sucks/blob/main/LICENSE",
+            Page::ThirdPartyLicenses => {
+                "https://github.com/nujabesk-prog/Your-music-sucks/blob/main/THIRD-PARTY-LICENSES.txt"
+            }
             Page::Kde => "https://kde.org",
+        }
+    }
+
+    /// Fichier fourni avec l'app, qui remplace la page : il correspond à la version installée.
+    fn local_file(self) -> Option<&'static str> {
+        match self {
+            Page::License => Some("LICENSE.txt"),
+            Page::ThirdPartyLicenses => Some("THIRD-PARTY-LICENSES.txt"),
+            _ => None,
         }
     }
 }
 
 #[tauri::command]
-pub async fn open_page(page: Page) -> Result<(), String> {
+pub async fn open_page(app: AppHandle, page: Page) -> Result<(), String> {
     let url = page.url();
-    open_in_browser(url).map_err(|err| {
+    let file = page
+        .local_file()
+        .and_then(|name| app.path().resolve(name, BaseDirectory::Resource).ok())
+        .filter(|path| path.is_file());
+    let target = file.as_ref().and_then(|path| path.to_str()).unwrap_or(url);
+    open_in_browser(target).map_err(|err| {
         tracing::warn!("Ouverture du navigateur impossible: {err}");
         format!("Le navigateur ne s'ouvre pas. Adresse de la page : {url}")
     })

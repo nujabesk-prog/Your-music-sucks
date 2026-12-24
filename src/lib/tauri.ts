@@ -307,6 +307,8 @@ export type Page =
   | "issues"
   | "pull_requests"
   | "latest_release"
+  | "license"
+  | "third_party_licenses"
   | "kde";
 
 /** Ouvre une page dans le navigateur de l'utilisateur. */

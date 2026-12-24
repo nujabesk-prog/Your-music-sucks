@@ -43,6 +43,13 @@ export function CreditsDialog({ onClose }: { onClose: () => void }) {
         )}
       />
       <p>{t("Ce projet n'est ni affilié à KDE, ni approuvé par KDE.")}</p>
+
+      <Heading>{t("Licences")}</Heading>
+      <Paragraph
+        text={t(
+          "[Logiciel libre](license) sous licence AGPL-3.0, sans aucune garantie. © 2026 nujabesk-prog et Jouldi. L'app contient aussi [des bibliothèques et des polices](third_party_licenses) publiées sous leurs propres licences.",
+        )}
+      />
     </InfoDialog>
   );
 }

@@ -195,3 +195,17 @@ cargo test --lib --manifest-path src-tauri/Cargo.toml
 ```
 
 L'interface est dans `src/` (React, TypeScript). Le moteur audio et le réseau sont dans `src-tauri/src/` (Rust, Iroh).
+
+Après avoir ajouté ou mis à jour une dépendance, refaire le fichier des licences :
+
+```bash
+npm run licenses
+```
+
+## Licence
+
+© 2026 [nujabesk-prog](https://github.com/nujabesk-prog) et [Jouldi](https://github.com/Jouldi).
+
+Logiciel libre sous licence [GNU AGPL, version 3 ou ultérieure](LICENSE), sans aucune garantie. Vous pouvez l'utiliser, le modifier et le partager. Si vous distribuez une version modifiée, ou si vous la proposez en ligne, vous devez aussi en publier le code sous cette licence.
+
+Les bibliothèques et les polices fournies avec l'app gardent leurs propres licences, réunies dans [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).

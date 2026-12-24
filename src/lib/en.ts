@@ -64,6 +64,9 @@ export const interfaceEn = {
     "The Modern theme is closely inspired by KDE Plasma, and the Retro theme by Konsole, its terminal. All credit for the original designs goes to the KDE community, which makes them as free software. If you like how this app looks, go and try the real thing at [kde.org](kde), and support them if you can.",
   "Ce projet n'est ni affilié à KDE, ni approuvé par KDE.":
     "This project is not affiliated with or endorsed by KDE.",
+  Licences: "Licenses",
+  "[Logiciel libre](license) sous licence AGPL-3.0, sans aucune garantie. © 2026 nujabesk-prog et Jouldi. L'app contient aussi [des bibliothèques et des polices](third_party_licenses) publiées sous leurs propres licences.":
+    "[Free software](license) under the AGPL-3.0 license, without any warranty. © 2026 nujabesk-prog and Jouldi. The app also contains [libraries and fonts](third_party_licenses) published under their own licenses.",
 
   // last.fm
   "last.fm : {name}":

@@ -195,3 +195,17 @@ cargo test --lib --manifest-path src-tauri/Cargo.toml
 ```
 
 The interface is in `src/` (React, TypeScript). The audio engine and networking are in `src-tauri/src/` (Rust, Iroh).
+
+After adding or updating a dependency, rebuild the licenses file:
+
+```bash
+npm run licenses
+```
+
+## License
+
+© 2026 [nujabesk-prog](https://github.com/nujabesk-prog) and [Jouldi](https://github.com/Jouldi).
+
+Free software under the [GNU AGPL, version 3 or later](LICENSE), without any warranty. You can use it, change it and share it. If you distribute a modified version, or offer it online, you must also publish its code under this license.
+
+The libraries and fonts shipped with the app keep their own licenses, gathered in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
