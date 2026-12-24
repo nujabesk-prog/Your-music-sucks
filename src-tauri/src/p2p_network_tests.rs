@@ -668,3 +668,69 @@ async fn released_tracks_are_erased_from_both_session_stores() {
         assert!(matches!(status(hashes[1]).await, BlobStatus::Complete { .. }));
     }
 }
+
+/// Le son se lit pendant la réception, à l'octet près, et une lecture en attente s'interrompt.
+#[tokio::test(flavor = "multi_thread")]
+async fn incoming_file_is_read_before_the_transfer_ends() {
+    use crate::audio_decode::verify_incoming_audio;
+    use std::io::{Read, Seek, SeekFrom};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let net = TestNet::new();
+    let host = net.host(room_with_tracks(0), None).await;
+    let (guest, joined) = net.join(&host.ticket, None).await;
+    joined.expect("entrée");
+    let source = net.root.join("source.wav");
+    let content = wav_bytes(3_000_000);
+    std::fs::write(&source, &content).expect("écriture");
+    let hash = Hash::new(&content).to_string();
+
+    let transfers = guest.transfers().expect("session");
+    let (arrival, arrived) = tokio::sync::watch::channel(Arrival::default());
+    assert!(transfers.incoming_file(&hash, Some("ogg"), arrived.clone()).is_none());
+    let file = transfers.incoming_file(&hash, Some("wav"), arrived.clone()).expect("format");
+
+    // Ouvert avant que l'hôte ne partage quoi que ce soit.
+    let mut reader = file.open(Arc::default());
+    let reading = tokio::task::spawn_blocking(move || {
+        let mut copy = Vec::new();
+        reader.read_to_end(&mut copy).expect("lecture");
+        reader.seek(SeekFrom::Start(1_000_000)).expect("retour");
+        let mut again = [0; 64];
+        reader.read_exact(&mut again).expect("relecture");
+        (copy, again)
+    });
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut waiting = file.open(Arc::clone(&stop));
+    let stopped = tokio::task::spawn_blocking(move || waiting.read(&mut [0; 16]).is_err());
+    stop.store(true, Ordering::Relaxed);
+    assert!(timeout(WAIT, stopped).await.expect("lecture bloquée").expect("fil"));
+
+    host.manager
+        .transfers()
+        .expect("session")
+        .share_file(&source)
+        .await
+        .expect("partage");
+    let provider = vec![guest.host_endpoint_id().expect("hôte")];
+    let cache = net.root.join("cache");
+    let download =
+        transfers.download_blob_to_file(&hash, provider, &cache, Uuid::new_v4(), Some("wav"), None);
+    let (path, ()) = tokio::join!(download, transfers.follow(&hash, &arrival));
+    path.expect("téléchargement");
+    assert!(file.arrival().is_complete());
+    let (copy, again) = timeout(WAIT, reading).await.expect("lecture bloquée").expect("fil");
+    assert!(copy == content);
+    assert_eq!(again, content[1_000_000..1_000_064]);
+
+    // L'en-tête et le contrôle du contenu n'ont pas besoin de la fin du fichier.
+    let (_partial, arrived) = tokio::sync::watch::channel(Arrival {
+        available: 400_000,
+        size: content.len() as u64,
+        failed: false,
+    });
+    let file = transfers.incoming_file(&hash, Some("wav"), arrived).expect("format");
+    let checked =
+        tokio::task::spawn_blocking(move || verify_incoming_audio(&file, Arc::default()));
+    timeout(WAIT, checked).await.expect("contrôle bloqué").expect("fil").expect("audio");
+}

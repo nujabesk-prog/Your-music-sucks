@@ -44,6 +44,7 @@ use crate::storage::{
     UserSettings, COVER_CACHE_MAX_BYTES,
 };
 use crate::track_budget::{take_tracks_over_budget, StoredTrack, ROOM_TRACKS_MAX_BYTES};
+use crate::track_downloads::TrackDownload;
 use crate::track_export::{save_track_file, save_track_list, ListFormat};
 use crate::ytdlp::{classify_query, MediaResolver, YtDlpStatus};
 
@@ -87,6 +88,13 @@ impl PlaybackTracker {
         self.loaded == Some(id)
     }
 
+    /// Le son de `id` manque : il reste voulu, mais ne doit plus être lancé pour l'instant.
+    pub fn mark_waiting(&mut self, id: Uuid) {
+        if self.is_loaded(id) {
+            self.loaded = None;
+        }
+    }
+
     /// Abandonne `id` (échec) pour qu'une prochaine synchronisation puisse réessayer.
     pub fn abandon(&mut self, id: Uuid) {
         if self.is_wanted(id) {
@@ -114,6 +122,8 @@ pub struct AppState {
     pub ticket: tokio::sync::Mutex<Option<String>>,
     /// Associe chaque `TrackId` à son chemin local sur disque (local, cache yt-dlp ou blob Iroh).
     pub track_files: tokio::sync::Mutex<HashMap<Uuid, PathBuf>>,
+    /// Morceaux en cours de réception.
+    downloads: std::sync::Mutex<HashMap<Uuid, TrackDownload>>,
     /// Morceaux du salon présents sur le disque, du plus ancien au plus récent.
     stored_tracks: tokio::sync::Mutex<Vec<StoredTrack>>,
     /// Associe chaque `TrackId` à sa pochette validée dans le cache confiné.
@@ -158,6 +168,7 @@ impl AppState {
             storage,
             ticket: tokio::sync::Mutex::default(),
             track_files: tokio::sync::Mutex::default(),
+            downloads: std::sync::Mutex::default(),
             stored_tracks: tokio::sync::Mutex::default(),
             track_covers: tokio::sync::Mutex::default(),
             in_flight_covers: tokio::sync::Mutex::default(),
@@ -187,6 +198,13 @@ impl AppState {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Réceptions en cours (section critique courte, jamais tenue pendant un `await`).
+    pub fn downloads(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, TrackDownload>> {
+        self.downloads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Annule tout départ planifié et retourne le jeton du nouveau départ éventuel.
     pub fn next_play_epoch(&self) -> u64 {
         self.play_epoch.fetch_add(1, Ordering::SeqCst) + 1
@@ -208,6 +226,7 @@ impl AppState {
     /// Les fichiers locaux ajoutés par l'utilisateur ne sont pas touchés.
     pub async fn forget_session_tracks(&self) {
         self.live.forget();
+        self.downloads().clear();
         self.track_files.lock().await.clear();
         self.stored_tracks.lock().await.clear();
         let storage = self.storage.clone();

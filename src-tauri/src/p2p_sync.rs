@@ -17,7 +17,11 @@ use serde::{Deserialize, Serialize};
 use crate::room::{PlaybackState, PlaybackStatus};
 
 const TICKET_PREFIX: &str = "vinyl1:";
-const MAX_CLOCK_SAMPLES: usize = 5;
+/// Environ 10 minutes de mesures : pendant un gros transfert, les nouvelles sont toutes faussées
+/// par l'attente dans le relais, et une mesure prise au calme reste la meilleure.
+const MAX_CLOCK_SAMPLES: usize = 40;
+/// Écart entre deux mesures, en plus de leur incertitude, qui trahit une horloge arrêtée (veille).
+const CLOCK_JUMP_MS: u64 = 50;
 pub const HEARTBEAT_DRIFT_THRESHOLD_MS: u64 = 100;
 pub const PUBLIC_DIRECTORY_TTL_SECS: u64 = 30;
 /// Nombre maximal de salons publics conservés simultanément dans l'annuaire local.
@@ -316,6 +320,14 @@ impl MonotonicClockSync {
         let offset_ms = (d1 + d2) / 2;
 
         let sample = ClockSample { rtt_ms, offset_ms };
+        // L'erreur d'une mesure ne dépasse jamais la moitié de son aller-retour.
+        let jumped = self.best_sample().is_some_and(|best| {
+            let uncertainty = (best.rtt_ms + rtt_ms) / 2 + CLOCK_JUMP_MS;
+            best.offset_ms.abs_diff(offset_ms) > uncertainty
+        });
+        if jumped {
+            self.samples.clear();
+        }
         if self.samples.len() >= MAX_CLOCK_SAMPLES {
             self.samples.pop_front();
         }
@@ -587,6 +599,22 @@ mod tests {
         assert_eq!(best.rtt_ms, 20);
         assert_eq!(best.offset_ms, 5000);
         assert_eq!(clock.estimated_offset_ms(), 5000);
+    }
+
+    #[test]
+    fn a_calm_measure_survives_a_long_transfer_but_not_a_clock_jump() {
+        let mut clock = MonotonicClockSync::new();
+        clock.record_pong(1_000, 6_010, 6_010, 1_020);
+        // Transfert en cours : 2 secondes d'attente dans un seul sens.
+        for i in 1..=20 {
+            let sent = 1_000 + i * 15_000;
+            clock.record_pong(sent, sent + 5_010, sent + 5_010, sent + 2_020);
+        }
+        assert_eq!(clock.estimated_offset_ms(), 5_000);
+
+        // Un des deux ordinateurs s'est mis en veille : seules les nouvelles mesures comptent.
+        clock.record_pong(400_000, 465_010, 465_010, 400_020);
+        assert_eq!(clock.estimated_offset_ms(), 65_000);
     }
 
     #[test]

@@ -16,10 +16,11 @@ use iroh::endpoint::presets;
 use iroh::protocol::Router;
 use iroh::{Endpoint, EndpointId, RelayMode, SecretKey};
 use iroh_blobs::api::blobs::BlobStatus;
-use iroh_blobs::api::downloader::DownloadProgressItem;
+use iroh_blobs::api::downloader::{DownloadProgressItem, Downloader};
 use iroh_blobs::store::fs::options::Options as FsStoreOptions;
 use iroh_blobs::store::fs::FsStore;
 use iroh_blobs::store::{GcConfig, ProtectOutcome};
+use iroh_blobs::util::connection_pool::Options as PoolOptions;
 use iroh_blobs::{BlobsProtocol, Hash};
 use iroh_gossip::{Gossip, GossipReceiver, GossipSender, TopicId};
 use serde::{Deserialize, Serialize};
@@ -34,6 +35,7 @@ use crate::cover_art::{
 use crate::join_gate::{JOIN_ALPN, JoinGate, RoomSnapshot, request_join};
 use crate::live::{LIVE_ALPN, LiveBroadcaster};
 use crate::p2p_code::{DEFAULT_DIRECTORY, HostedRoom, OWN_ROOM_ERROR, RoomCode, RoomInvite};
+use crate::incoming::{follow_arrival, Arrival, IncomingFile};
 use crate::p2p_guards::MAX_GOSSIP_PAYLOAD_BYTES;
 use crate::p2p_sync::{MonotonicClockSync, RoomTicket, public_directory_topic_id};
 use crate::room::{GossipMessage, PeerId, RoomState};
@@ -312,6 +314,16 @@ impl BlobTransfers {
         Ok(tag.hash().to_string())
     }
 
+    /// Prépare un transfert. `iroh-blobs` abandonne une connexion au bout d'une seconde, trop peu
+    /// quand un relai chargé achemine encore le morceau précédent.
+    fn new_downloader(&self) -> Downloader {
+        let mut options = PoolOptions::default();
+        options.connect_timeout = TRANSFER_STALL_TIMEOUT;
+        Downloader::builder(&self.store, &self.endpoint)
+            .pool_options(options)
+            .build()
+    }
+
     /// Reçoit `hash` dans le stockage de session, en reprenant ce qui s'y trouve déjà.
     async fn fetch_blob(
         &self,
@@ -322,8 +334,7 @@ impl BlobTransfers {
         let interrupted = |reason: String| FetchError::Interrupted(anyhow!(reason));
         // Un nouveau `downloader` à chaque essai : il ne réutilise pas une connexion morte.
         let mut events = self
-            .store
-            .downloader(&self.endpoint)
+            .new_downloader()
             .download(hash, providers)
             .stream()
             .await
@@ -357,6 +368,25 @@ impl BlobTransfers {
             }
         }
         Ok(())
+    }
+
+    /// Lecture de `hash_str` pendant sa réception, suivie par [`Self::follow`].
+    pub fn incoming_file(
+        &self,
+        hash_str: &str,
+        file_ext: Option<&str>,
+        arrival: tokio::sync::watch::Receiver<Arrival>,
+    ) -> Option<IncomingFile> {
+        let hash = Hash::from_str(hash_str).ok()?;
+        let ext = sanitize_audio_ext(file_ext?).ok()?;
+        IncomingFile::new(self.store.clone(), hash, ext, arrival)
+    }
+
+    /// Tient `arrival` à jour pendant la réception de `hash_str`.
+    pub async fn follow(&self, hash_str: &str, arrival: &tokio::sync::watch::Sender<Arrival>) {
+        if let Ok(hash) = Hash::from_str(hash_str) {
+            follow_arrival(&self.store, hash, arrival).await;
+        }
     }
 
     /// Télécharge un blob bit-exact depuis les pairs fournisseurs et l'exporte dans `cache_dir`
@@ -490,7 +520,7 @@ impl BlobTransfers {
         }
         self.keep(hash)?;
 
-        let downloader = self.store.downloader(&self.endpoint);
+        let downloader = self.new_downloader();
         let mut progress = downloader
             .download(hash, providers)
             .stream()

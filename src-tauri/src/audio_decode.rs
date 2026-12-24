@@ -25,11 +25,12 @@ use symphonia::core::codecs::{
 };
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::{MetadataOptions, StandardTagKey};
 use symphonia::core::probe::Hint;
 use symphonia::core::units::{Time, TimeBase};
 
+use crate::incoming::IncomingFile;
 use crate::room::{AudioFormat, AudioQuality};
 use crate::song_names::Song;
 
@@ -364,10 +365,58 @@ pub fn new_resampler(
         .map_err(|e| anyhow!("Initialisation resampler rubato échouée: {e}"))
 }
 
+/// Fichier ouvert pour le décodeur.
+pub struct MediaInput {
+    source: Box<dyn MediaSource>,
+    ext: Option<String>,
+    /// Fichier en cours de réception : à passer à vrai une fois l'en-tête lu.
+    seekable: Option<Arc<AtomicBool>>,
+}
+
+impl MediaInput {
+    pub fn file(path: &Path) -> Result<Self> {
+        let file = File::open(path).with_context(|| format!("Ouverture audio {}", path.display()))?;
+        Ok(Self {
+            source: Box::new(file),
+            ext: path.extension().and_then(|e| e.to_str()).map(str::to_string),
+            seekable: None,
+        })
+    }
+
+    pub fn incoming(file: &IncomingFile, stop: Arc<AtomicBool>) -> Self {
+        let reader = file.open(stop);
+        Self {
+            seekable: Some(reader.seekable()),
+            ext: Some(file.ext().to_string()),
+            source: Box::new(reader),
+        }
+    }
+
+    fn probe(self) -> Result<Box<dyn FormatReader>> {
+        let mut hint = Hint::new();
+        if let Some(ext) = &self.ext {
+            hint.with_extension(ext);
+        }
+        let format = symphonia::default::get_probe()
+            .format(
+                &hint,
+                MediaSourceStream::new(self.source, Default::default()),
+                &FormatOptions::default(),
+                &MetadataOptions::default(),
+            )
+            .map_err(|e| anyhow!("Format audio non reconnu : {e}"))?
+            .format;
+        if let Some(seekable) = self.seekable {
+            seekable.store(true, Ordering::Relaxed);
+        }
+        Ok(format)
+    }
+}
+
 /// Lance la boucle de décodage `symphonia` (+ rééchantillonnage `rubato` si nécessaire)
 /// qui alimente le `HeapProd<f32>` consommé par le callback temps réel `cpal`.
 pub fn run_decode_loop(
-    path: &Path,
+    input: MediaInput,
     target_sample_rate: u32,
     target_channels: usize,
     initial_position_ms: u64,
@@ -376,24 +425,8 @@ pub fn run_decode_loop(
     stop_flag: Arc<AtomicBool>,
     signals: Arc<DecodeSignals>,
 ) -> Result<()> {
-    let file = File::open(path).with_context(|| format!("Ouverture audio {}", path.display()))?;
-    let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(ext);
-    }
-
-    let mss = MediaSourceStream::new(Box::new(file), Default::default());
-    let mut probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        )
-        .map_err(|e| anyhow!("Probing symphonia échoué: {e}"))?;
-
-    let track = probed
-        .format
+    let mut format = input.probe()?;
+    let track = format
         .default_track()
         .ok_or_else(|| anyhow!("Aucune piste audio par défaut"))?;
     let track_id = track.id;
@@ -410,7 +443,7 @@ pub fn run_decode_loop(
     let mut skip_frames: usize = 0;
     if initial_position_ms > 0 {
         skip_frames = seek_reader(
-            probed.format.as_mut(),
+            format.as_mut(),
             track_id,
             time_base,
             src_sr,
@@ -449,7 +482,7 @@ pub fn run_decode_loop(
 
         if let Some(seek) = pending_seek.take() {
             skip_frames = seek_reader(
-                probed.format.as_mut(),
+                format.as_mut(),
                 track_id,
                 time_base,
                 src_sr,
@@ -467,7 +500,7 @@ pub fn run_decode_loop(
             signals.seek_done.store(seek.seq, Ordering::Release);
         }
 
-        let packet = match probed.format.next_packet() {
+        let packet = match format.next_packet() {
             Ok(pkt) => pkt,
             Err(SymphoniaError::IoError(err))
                 if err.kind() == std::io::ErrorKind::UnexpectedEof =>
@@ -599,26 +632,26 @@ const VERIFY_PACKETS: usize = 64;
 /// l'extension annoncée. Reconnaître l'en-tête ne suffit pas : le lecteur MP3 trouve de faux
 /// débuts de trame dans n'importe quelles données, d'où le décodage des premiers paquets.
 pub fn verify_audio_content(path: &Path, ext: &str) -> Result<()> {
-    let (good, bad) = count_decodable_packets(path, ext)?;
+    let mut input = MediaInput::file(path)?;
+    input.ext = Some(ext.to_string());
+    verify_audio_input(input)
+}
+
+/// Même contrôle sur le début d'un fichier en cours de réception.
+pub fn verify_incoming_audio(file: &IncomingFile, stop: Arc<AtomicBool>) -> Result<()> {
+    verify_audio_input(MediaInput::incoming(file, stop))
+}
+
+fn verify_audio_input(input: MediaInput) -> Result<()> {
+    let (good, bad) = count_decodable_packets(input)?;
     if good == 0 || bad * 4 > good {
         return Err(anyhow!("Contenu non audio ({good} paquets valides, {bad} invalides)."));
     }
     Ok(())
 }
 
-fn count_decodable_packets(path: &Path, ext: &str) -> Result<(usize, usize)> {
-    let mut hint = Hint::new();
-    hint.with_extension(ext);
-    let stream = MediaSourceStream::new(Box::new(File::open(path)?), Default::default());
-    let mut format = symphonia::default::get_probe()
-        .format(
-            &hint,
-            stream,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        )
-        .map_err(|e| anyhow!("Format audio non reconnu : {e}"))?
-        .format;
+fn count_decodable_packets(input: MediaInput) -> Result<(usize, usize)> {
+    let mut format = input.probe()?;
     let track = format
         .default_track()
         .ok_or_else(|| anyhow!("Aucune piste audio trouvée."))?;

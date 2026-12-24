@@ -311,6 +311,10 @@ pub struct PlaybackState {
     /// Membres qui reçoivent encore le morceau actif.
     #[serde(default)]
     pub downloads: BTreeMap<PeerId, DownloadProgress>,
+    /// Vrai si un membre prêt reçoit encore le morceau : les messages lui arrivent en retard.
+    /// Ne concerne que l'hôte.
+    #[serde(skip)]
+    pub ready_while_receiving: bool,
     /// Temps restant avant le début d'un live. Calculé pour l'interface, 0 sur le réseau.
     #[serde(default)]
     pub starts_in_ms: u64,
@@ -513,6 +517,9 @@ pub enum GossipMessage {
     ReadyForTrack {
         peer_id: PeerId,
         track_id: TrackId,
+        /// Prêt grâce à une avance suffisante : la réception continue.
+        #[serde(default)]
+        receiving: bool,
     },
     /// Envoyé chaque seconde par un membre qui reçoit le morceau actif : l'hôte l'attend.
     TrackProgress {
@@ -844,6 +851,14 @@ impl RoomManager {
         true
     }
 
+    /// Un membre s'est dit prêt alors qu'il reçoit encore le morceau actif.
+    pub fn note_ready_while_receiving(&mut self, track_id: TrackId) {
+        let playback = &mut self.state.playback;
+        if playback.current_track.as_ref().is_some_and(|t| t.id == track_id) {
+            playback.ready_while_receiving = true;
+        }
+    }
+
     /// Note l'avancement d'un membre qui reçoit le morceau actif. Retourne `true` s'il a changé.
     pub fn note_download(
         &mut self,
@@ -1039,6 +1054,7 @@ impl RoomManager {
             host_start_at_ms: None,
             ready_peers: HashSet::new(),
             downloads: BTreeMap::new(),
+            ready_while_receiving: false,
             starts_in_ms: 0,
         };
         self.state.skip_vote_track_id = Some(track_id);

@@ -5,7 +5,9 @@
 //! - Heartbeat Sync toutes les 5 secondes avec recalage silencieux (> 100 ms)
 
 use std::convert::Infallible;
+use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,34 +19,48 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::audio::compute_normalization_gain;
+use crate::audio_decode::verify_incoming_audio;
 use crate::commands::{
     AppState, ChatEntry, ChatEntryKind, EVENT_CHAT_MESSAGE, EVENT_COVER_READY, EVENT_P2P_STATUS,
     announce_tools_download, emit_room_state, emit_system_chat,
 };
 use crate::cover_art::store_validated_cover;
 use crate::cover_lookup::CoverLookupQuery;
+use crate::incoming::{IncomingFile, Pace};
 use crate::live_runtime;
-use crate::p2p::{build_safe_cache_track_path, P2pStatus, NOT_AUDIO_ERROR};
+use crate::p2p::{P2pStatus, NOT_AUDIO_ERROR};
 use crate::p2p_directory::spawn_public_room_announcer;
 use crate::p2p_guards::{
     decode_gossip_payload, is_authorized_play_request, sanitize_cover_url_option, ReadyWait,
 };
-use crate::p2p_sync::{compute_heartbeat_correction, position_at_host_time};
+use crate::p2p_sync::{compute_heartbeat_correction, displayed_position_ms, position_at_host_time};
 use crate::room::{
     DisconnectOutcome, DownloadProgress, GossipMessage, PlaybackStatus, QueueEdit, QueueMode, RoomManager,
     SkipOutcome, Track,
 };
 use crate::storage::{COVER_CACHE_MAX_BYTES, enforce_lru_cache_limit};
+use crate::track_downloads::{start_download, TrackDownload};
 use crate::ytdlp::classify_query;
 
 /// Marge laissée à un invité en retard pour se placer avant de démarrer.
 const CATCH_UP_MARGIN_MS: u64 = 400;
 /// Attente maximale (x 100 ms) d'une première mesure de l'horloge de l'hôte.
 const CLOCK_WAIT_ATTEMPTS: u32 = 50;
+/// Délai de départ quand un membre reçoit encore le morceau : l'annonce attend derrière lui dans
+/// le relais, 2 secondes d'après les mesures.
+const BUSY_START_DELAY_MS: u64 = 3_000;
+/// Retard d'un ordre de départ au-delà duquel un invité vise la position actuelle du salon.
+const LATE_START_MS: u64 = 100;
 /// Délai maximal accepté pour un départ planifié.
 const MAX_START_DELAY_MS: u64 = 5_000;
 /// Rythme auquel un membre annonce l'avancement de sa réception.
 const DOWNLOAD_REPORT_INTERVAL: Duration = Duration::from_secs(1);
+/// Rythme auquel l'avance d'un morceau en cours de réception est mesurée.
+const HEAD_START_CHECK: Duration = Duration::from_millis(250);
+/// Rythme auquel un morceau joué pendant sa réception vérifie que le son ne manque pas.
+const STARVATION_CHECK: Duration = Duration::from_millis(200);
+/// Contrôles de suite sans son : un déplacement normal n'en dure qu'un.
+const STARVATION_CHECKS: u32 = 2;
 /// Attente maximale de l'ouverture de la sortie audio avant de se dire prêt.
 const OUTPUT_OPEN_TIMEOUT: Duration = Duration::from_secs(3);
 /// Longueur maximale d'un pseudo reçu d'un pair.
@@ -109,6 +125,13 @@ pub fn schedule_local_play(app: AppHandle, host_start_at_ms: u64, seek_pos_ms: O
         let Some(track_id) = track_id else {
             return;
         };
+
+        let host_now = host_now_ms(&state, is_host).await;
+        let is_late = host_now.is_some_and(|now| now > host_start_at_ms.saturating_add(LATE_START_MS));
+        if is_late && !is_host && state.is_current_epoch(epoch) {
+            catch_up_if_playing(&app, track_id).await;
+            return;
+        }
 
         // Le déplacement se fait tout de suite, en silence : le tampon est prêt à l'heure dite.
         if let Some(pos) = seek_pos_ms {
@@ -303,10 +326,14 @@ pub async fn host_maybe_launch_track(app: &AppHandle, track_id: Uuid, force_time
     if !state.tracker().is_loaded(track_id) {
         return;
     }
-    let host_start_at_ms = host_scheduled_start_ms(&state).await;
+    let mut host_start_at_ms = host_scheduled_start_ms(&state).await;
+    let busy_start_at_ms = host_now_ms(&state, true).await.unwrap_or(0) + BUSY_START_DELAY_MS;
     let snapshot = {
         let mut room = state.room.lock().await;
         let rs = room.state();
+        if rs.playback.ready_while_receiving {
+            host_start_at_ms = host_start_at_ms.max(busy_start_at_ms);
+        }
         let should_start = rs.is_host
             && rs.playback.status == PlaybackStatus::Buffering
             && (force_timeout || rs.all_peers_ready());
@@ -334,14 +361,23 @@ pub async fn host_maybe_launch_track(app: &AppHandle, track_id: Uuid, force_time
 pub fn prefetch_next_queued_track(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
-        let next_track = {
-            let room = state.room.lock().await;
-            room.state().queue.front().cloned()
+        // Le morceau en cours passe d'abord : précharger le suivant ralentirait sa réception.
+        let next_track = loop {
+            let (current, next) = {
+                let room = state.room.lock().await;
+                let rs = room.state();
+                let current = rs.playback.current_track.as_ref().map(|t| t.id);
+                (current, rs.queue.front().cloned())
+            };
+            let receiving = current.and_then(|id| state.downloads().get(&id).cloned());
+            match receiving {
+                Some(mut download) => {
+                    let _ = download.finished().await;
+                }
+                None => break next,
+            }
         };
-        let Some(track) = next_track else {
-            return;
-        };
-        let Some(ref hash_str) = track.blob_hash else {
+        let Some(track) = next_track.filter(|t| t.blob_hash.is_some()) else {
             return;
         };
 
@@ -354,49 +390,13 @@ pub fn prefetch_next_queued_track(app: AppHandle) {
         if already_cached {
             return;
         }
-
-        let cache_dir = state.storage.blobs_cache_dir();
-        if let Err(err) =
-            build_safe_cache_track_path(&cache_dir, track.id, track.file_ext.as_deref())
-        {
-            tracing::warn!(
-                "Prefetch ignoré pour {} (extension invalide) : {err}",
-                track.id
-            );
-            return;
-        }
-
-        let mut providers = Vec::new();
-        if let Ok(ep) = EndpointId::from_str(&track.added_by) {
-            providers.push(ep);
-        }
-        if let Some(host_ep) = state.p2p.lock().await.host_endpoint_id() {
-            if !providers.contains(&host_ep) {
-                providers.push(host_ep);
-            }
-        }
-
-        let Ok(transfers) = state.transfers().await else {
-            return;
+        let received = match start_download(&app, &track).await {
+            Ok(mut download) => download.finished().await,
+            Err(err) => Err(err),
         };
-        match transfers
-            .download_blob_to_file(
-                hash_str,
-                providers,
-                &cache_dir,
-                track.id,
-                track.file_ext.as_deref(),
-                None,
-            )
-            .await
-        {
-            Ok(path) => {
-                tracing::debug!("Prefetch terminé pour queue[0] : {}", track.title);
-                state.remember_track_file(&track, path).await;
-            }
-            Err(err) => {
-                tracing::debug!("Prefetch queue[0] ignoré ({}): {err}", track.title);
-            }
+        match received {
+            Ok(_) => tracing::debug!("Préchargement terminé : {}", track.title),
+            Err(err) => tracing::debug!("Préchargement ignoré ({}) : {err}", track.title),
         }
     });
 }
@@ -624,6 +624,155 @@ async fn report_download(
     }
 }
 
+/// Morceau prêt à être joué.
+enum ReadyAudio {
+    Complete(PathBuf),
+    /// Assez d'avance pour jouer pendant que la réception continue.
+    Incoming(TrackDownload, IncomingFile),
+}
+
+/// Reçoit `track` jusqu'à pouvoir le jouer, en annonçant l'avancement au salon.
+async fn receive_until_playable(app: &AppHandle, track: &Track) -> Result<ReadyAudio, String> {
+    let mut download = start_download(app, track).await?;
+    let progress = download.progress.clone();
+    let file = download.file.clone();
+    tokio::select! {
+        received = download.finished() => received.map(ReadyAudio::Complete),
+        file = playable_early(app, track, file) => Ok(ReadyAudio::Incoming(download.clone(), file)),
+        never = report_download(app, track.id, progress) => match never {},
+    }
+}
+
+/// Attend que le début de `file` soit reconnu comme de l'audio et que l'avance suffise.
+/// Ne se termine jamais si le fichier doit être reçu en entier.
+async fn playable_early(app: &AppHandle, track: &Track, file: Option<IncomingFile>) -> IncomingFile {
+    let Some(file) = file else {
+        return std::future::pending().await;
+    };
+    let checked = file.clone();
+    let verdict = tokio::task::spawn_blocking(move || {
+        verify_incoming_audio(&checked, Arc::new(AtomicBool::new(false)))
+    })
+    .await;
+    // Un refus n'est prononcé que sur le fichier complet, par le contrôle de réception.
+    if !matches!(verdict, Ok(Ok(()))) || !wait_for_head_start(app, track, &file).await {
+        return std::future::pending().await;
+    }
+    file
+}
+
+/// Attend une avance suffisante à la position du salon. Faux si le transfert a échoué.
+async fn wait_for_head_start(app: &AppHandle, track: &Track, file: &IncomingFile) -> bool {
+    let state = app.state::<AppState>();
+    let mut pace = Pace::default();
+    loop {
+        if file.arrival().failed {
+            return false;
+        }
+        let playback = state.room.lock().await.state().playback.clone();
+        let host_now = host_now_ms(&state, is_local_host(&state).await).await;
+        let position_ms = displayed_position_ms(&playback, host_now);
+        if file.has_head_start(&mut pace, track.duration_ms, position_ms) {
+            return true;
+        }
+        tokio::time::sleep(HEAD_START_CHECK).await;
+    }
+}
+
+fn report_download_error(app: &AppHandle, track_id: Uuid, err: &str) {
+    tracing::error!("Réception échouée pour {track_id}: {err}");
+    let known = ["Fichier trop volumineux.", "Fichier audio non pris en charge.", NOT_AUDIO_ERROR];
+    let text = known
+        .into_iter()
+        .find(|text| err == *text)
+        .unwrap_or("Impossible de récupérer le fichier audio.");
+    emit_system_chat(app, ChatEntryKind::System, text.to_string(), None);
+}
+
+/// Suit un morceau joué pendant sa réception, jusqu'à la fin du transfert. Si le son vient à
+/// manquer, ce poste se tait, refait son avance puis rejoint le salon à la bonne position.
+fn watch_incoming_playback(
+    app: AppHandle,
+    track: Track,
+    mut download: TrackDownload,
+    file: IncomingFile,
+) {
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let mut missing = 0;
+        loop {
+            let received = tokio::time::timeout(STARVATION_CHECK, download.finished()).await.ok();
+            if !state.tracker().is_wanted(track.id) {
+                return;
+            }
+            if let Some(Err(err)) = &received {
+                abandon_playback(&app, track.id, err).await;
+                return;
+            }
+            let starved = {
+                let audio = state.audio.lock().await;
+                state.tracker().is_loaded(track.id) && audio.take_starved() && audio.is_playing()
+            };
+            missing = if starved { missing + 1 } else { 0 };
+            if missing >= STARVATION_CHECKS || (starved && received.is_some()) {
+                missing = 0;
+                {
+                    let audio = state.audio.lock().await;
+                    if !state.tracker().is_loaded(track.id) {
+                        continue;
+                    }
+                    state.tracker().mark_waiting(track.id);
+                    state.next_play_epoch();
+                    audio.pause();
+                }
+                tracing::info!("Réception trop lente : nouvelle avance avant de rejoindre le salon.");
+                if wait_for_head_start(&app, &track, &file).await {
+                    state.tracker().mark_loaded(track.id);
+                    rejoin_playback(&app, track.id).await;
+                }
+            }
+            if received.is_some() {
+                keep_played_track(app.clone(), &track);
+                return;
+            }
+        }
+    });
+}
+
+/// La réception du morceau en cours a échoué pour de bon.
+async fn abandon_playback(app: &AppHandle, track_id: Uuid, err: &str) {
+    let state = app.state::<AppState>();
+    {
+        let audio = state.audio.lock().await;
+        if !state.tracker().is_wanted(track_id) {
+            return;
+        }
+        state.next_play_epoch();
+        state.tracker().abandon(track_id);
+        audio.stop();
+    }
+    report_download_error(app, track_id, err);
+    // Sans effet chez un invité.
+    host_advance_from(app, track_id).await;
+}
+
+/// Se replace sur la position du salon, en lecture comme en pause.
+async fn rejoin_playback(app: &AppHandle, track_id: Uuid) {
+    let state = app.state::<AppState>();
+    let paused_at = {
+        let room = state.room.lock().await;
+        let playback = &room.state().playback;
+        (playback.status == PlaybackStatus::Paused).then_some(playback.position_ms)
+    };
+    if let Some(position_ms) = paused_at {
+        let audio = state.audio.lock().await;
+        if state.tracker().is_loaded(track_id) {
+            audio.seek(position_ms);
+        }
+    }
+    catch_up_if_playing(app, track_id).await;
+}
+
 /// Prépare un morceau actif (téléchargement `iroh-blobs` si nécessaire, chargement en pause
 /// dans `AudioManager`, envoi de `ReadyForTrack`, puis attente des membres côté hôte).
 ///
@@ -651,105 +800,42 @@ pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
             return;
         }
 
-        // 1. Vérifie si le fichier existe déjà localement, sinon télécharge via iroh-blobs
+        // 1. Fichier déjà présent, ou reçu par iroh-blobs : la lecture n'attend que quelques
+        //    secondes d'avance quand le format et le débit le permettent.
         let existing = state.track_files.lock().await.get(&track_id).cloned();
-        let file_path = match existing {
-            Some(p) if p.is_file() => Some(p),
-            _ => {
-                if let Some(ref hash_str) = track.blob_hash {
-                    let cache_dir = state.storage.blobs_cache_dir();
-                    if let Err(err) =
-                        build_safe_cache_track_path(&cache_dir, track_id, track.file_ext.as_deref())
-                    {
-                        tracing::warn!(
-                            "Téléchargement blob rejeté pour {track_id} (extension invalide) : {err}"
-                        );
-                        emit_system_chat(
-                            &app,
-                            ChatEntryKind::System,
-                            "Fichier audio non pris en charge.".to_string(),
-                            None,
-                        );
-                        None
-                    } else {
-                        let mut providers = Vec::new();
-                        if let Ok(ep) = EndpointId::from_str(&track.added_by) {
-                            providers.push(ep);
-                        }
-                        if let Some(host_ep) = state.p2p.lock().await.host_endpoint_id() {
-                            if !providers.contains(&host_ep) {
-                                providers.push(host_ep);
-                            }
-                        }
-
-                        let res = match state.transfers().await {
-                            Ok(transfers) => {
-                                let (progress, received) = watch::channel(Default::default());
-                                let download = transfers.download_blob_to_file(
-                                    hash_str,
-                                    providers,
-                                    &cache_dir,
-                                    track_id,
-                                    track.file_ext.as_deref(),
-                                    Some(&progress),
-                                );
-                                tokio::select! {
-                                    res = download => res,
-                                    never = report_download(&app, track_id, received) => match never {},
-                                }
-                            }
-                            Err(err) => Err(err),
-                        };
-                        match res {
-                            Ok(path) => {
-                                state.remember_track_file(&track, path.clone()).await;
-                                Some(path)
-                            }
-                            // Salon quitté ou morceau passé pendant le téléchargement.
-                            Err(_) if !state.tracker().is_wanted(track_id) => return,
-                            Err(err) => {
-                                tracing::error!("Téléchargement blob échoué pour {track_id}: {err}");
-                                let user_msg = if err.to_string().contains("Fichier trop volumineux.") {
-                                    "Fichier trop volumineux.".to_string()
-                                } else if err.to_string() == NOT_AUDIO_ERROR {
-                                    NOT_AUDIO_ERROR.to_string()
-                                } else {
-                                    "Impossible de récupérer le fichier audio.".to_string()
-                                };
-                                emit_system_chat(
-                                    &app,
-                                    ChatEntryKind::System,
-                                    user_msg,
-                                    None,
-                                );
-                                None
-                            }
-                        }
-                    }
-                } else {
+        let ready = match existing.filter(|path| path.is_file()) {
+            Some(path) => Some(ReadyAudio::Complete(path)),
+            None if track.blob_hash.is_none() => None,
+            None => match receive_until_playable(&app, &track).await {
+                Ok(ready) => Some(ready),
+                // Salon quitté ou morceau passé pendant le téléchargement.
+                Err(_) if !state.tracker().is_wanted(track_id) => return,
+                Err(err) => {
+                    report_download_error(&app, track_id, &err);
                     None
                 }
-            }
+            },
         };
 
         // 2. Applique la normalisation audio et prépare le décodeur Symphonia en pause
         let norm_enabled = state.storage.load_settings().audio_normalization;
         let norm_gain = compute_normalization_gain(norm_enabled, &track.source);
-        let loaded = file_path.is_some();
+        let loaded = ready.is_some();
+        let receiving = matches!(ready, Some(ReadyAudio::Incoming(..)));
         let opened = {
             let audio = state.audio.lock().await;
             if !state.tracker().is_wanted(track_id) {
                 return;
             }
-            match file_path {
-                Some(path) => {
-                    audio.set_normalization_gain(norm_gain);
-                    Some(audio.load_file(path, false, 0))
-                }
-                None => {
-                    state.tracker().abandon(track_id);
-                    None
-                }
+            if loaded {
+                audio.set_normalization_gain(norm_gain);
+            } else {
+                state.tracker().abandon(track_id);
+            }
+            match &ready {
+                Some(ReadyAudio::Complete(path)) => Some(audio.load_file(path.clone())),
+                Some(ReadyAudio::Incoming(_, file)) => Some(audio.load_incoming(file.clone())),
+                None => None,
             }
         };
         if let Some(opened) = opened {
@@ -764,8 +850,12 @@ pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
             drop(audio);
         }
 
-        if loaded {
-            keep_played_track(app.clone(), &track);
+        match ready {
+            Some(ReadyAudio::Complete(_)) => keep_played_track(app.clone(), &track),
+            Some(ReadyAudio::Incoming(download, file)) => {
+                watch_incoming_playback(app.clone(), track.clone(), download, file);
+            }
+            None => {}
         }
 
         // Met à jour MPRIS / SMTC / macOS Now Playing
@@ -790,6 +880,7 @@ pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
             &GossipMessage::ReadyForTrack {
                 peer_id: local_id,
                 track_id,
+                receiving,
             },
         )
         .await;
@@ -806,15 +897,7 @@ pub fn prepare_track_for_playback(app: AppHandle, track: Track) {
             spawn_ready_wait(app.clone(), track_id);
         } else if loaded {
             // Le salon a pu démarrer sans nous pendant le téléchargement.
-            let paused_at = {
-                let room = state.room.lock().await;
-                let playback = &room.state().playback;
-                (playback.status == PlaybackStatus::Paused).then_some(playback.position_ms)
-            };
-            if let Some(position_ms) = paused_at {
-                state.audio.lock().await.seek(position_ms);
-            }
-            catch_up_if_playing(&app, track_id).await;
+            rejoin_playback(&app, track_id).await;
         }
     });
 }
@@ -1437,11 +1520,17 @@ async fn handle_gossip_message(app: &AppHandle, delivered_from: EndpointId, msg:
             schedule_local_play(app.clone(), host_start_at_ms, Some(position_ms));
         }
 
-        GossipMessage::ReadyForTrack { peer_id, track_id } => {
+        GossipMessage::ReadyForTrack {
+            peer_id,
+            track_id,
+            receiving,
+        } => {
             let (is_host, changed) = {
                 let mut room = state.room.lock().await;
                 let was_receiving = room.state().playback.downloads.contains_key(&peer_id);
-                room.mark_peer_ready(&peer_id, track_id);
+                if room.mark_peer_ready(&peer_id, track_id) && receiving {
+                    room.note_ready_while_receiving(track_id);
+                }
                 (room.state().is_host, was_receiving.then(|| room.state().clone()))
             };
             if let Some(snapshot) = changed {

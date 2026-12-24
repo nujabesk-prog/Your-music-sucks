@@ -20,7 +20,8 @@ use ringbuf::{HeapCons, HeapRb};
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
-use crate::audio_decode::{run_decode_loop, DecodeControl, DecodeSignals};
+use crate::audio_decode::{run_decode_loop, DecodeControl, DecodeSignals, MediaInput};
+use crate::incoming::IncomingFile;
 pub use crate::audio_decode::{probe_audio_metadata, ProbedAudioMetadata};
 use crate::live_playback::{run_live_loop, LiveFeed, LIVE_BUFFER_MS};
 use crate::room::TrackSource;
@@ -45,10 +46,11 @@ pub struct AudioDeviceInfo {
     pub is_default: bool,
 }
 
-/// Ce que joue le moteur : un fichier, ou un direct reçu du réseau.
+/// Ce que joue le moteur : un fichier, complet ou en cours de réception, ou un direct.
 #[derive(Clone)]
 enum AudioSource {
     File(PathBuf),
+    Incoming(IncomingFile),
     Live(LiveFeed),
 }
 
@@ -85,6 +87,8 @@ struct SharedAudioAtomics {
     callbacks: AtomicU64,
     /// Le morceau est terminé et tout son contenu a été joué.
     playback_ended: AtomicBool,
+    /// Le son demandé n'était pas encore décodé : transfert ou disque trop lent.
+    starved: AtomicBool,
 }
 
 impl SharedAudioAtomics {
@@ -98,6 +102,7 @@ impl SharedAudioAtomics {
             stream_failed: AtomicBool::new(false),
             callbacks: AtomicU64::new(0),
             playback_ended: AtomicBool::new(false),
+            starved: AtomicBool::new(false),
         }
     }
 
@@ -138,6 +143,8 @@ impl OutputFeeder {
         let seeking = self.signals.seek_requested.load(Ordering::Acquire)
             != self.signals.seek_done.load(Ordering::Acquire);
         if seeking {
+            // Compté comme un manque : la position voulue n'est peut-être pas encore reçue.
+            self.atomics.starved.store(true, Ordering::Relaxed);
             out.fill(silence);
             return;
         }
@@ -179,8 +186,9 @@ impl OutputFeeder {
                 .played_frames
                 .fetch_add((read / self.channels) as u64, Ordering::Relaxed);
         }
-        if finished && read < out.len() {
-            self.atomics.playback_ended.store(true, Ordering::Release);
+        if read < out.len() {
+            let flag = if finished { &self.atomics.playback_ended } else { &self.atomics.starved };
+            flag.store(true, Ordering::Release);
         }
     }
 }
@@ -340,7 +348,7 @@ fn spawn_pipeline(
     let device_name = device.name().ok();
     let capacity = match &source {
         // ~1.5 seconde de tampon lock-free à 48kHz stéréo
-        AudioSource::File(_) => 48_000 * 2 * 2,
+        AudioSource::File(_) | AudioSource::Incoming(_) => 48_000 * 2 * 2,
         AudioSource::Live(_) => live_buffer_len(&device)?,
     };
     let rb = HeapRb::<f32>::new(capacity);
@@ -348,6 +356,7 @@ fn spawn_pipeline(
 
     atomics.is_playing.store(false, Ordering::Relaxed);
     atomics.playback_ended.store(false, Ordering::Relaxed);
+    atomics.starved.store(false, Ordering::Relaxed);
 
     let signals = Arc::new(DecodeSignals::default());
     let (stream, sample_rate, channels) =
@@ -364,23 +373,28 @@ fn spawn_pipeline(
     let handle = thread::Builder::new()
         .name("vinyl-audio-decode".to_string())
         .spawn(move || {
-            let path = match source {
-                AudioSource::File(path) => path,
+            let input = match source {
+                AudioSource::File(path) => MediaInput::file(&path),
+                AudioSource::Incoming(file) => {
+                    Ok(MediaInput::incoming(&file, Arc::clone(&thread_stop)))
+                }
                 AudioSource::Live(feed) => {
                     run_live_loop(&feed, sample_rate, channels, prod, &thread_stop, &thread_signals);
                     return;
                 }
             };
-            let res = run_decode_loop(
-                &path,
-                sample_rate,
-                channels,
-                initial_pos_ms,
-                prod,
-                ctrl_rx,
-                thread_stop,
-                Arc::clone(&thread_signals),
-            );
+            let res = input.and_then(|input| {
+                run_decode_loop(
+                    input,
+                    sample_rate,
+                    channels,
+                    initial_pos_ms,
+                    prod,
+                    ctrl_rx,
+                    thread_stop,
+                    Arc::clone(&thread_signals),
+                )
+            });
             if let Err(err) = res {
                 tracing::error!("Erreur thread de décodage audio: {err}");
             }
@@ -656,18 +670,28 @@ impl AudioManager {
         self.atomics.playback_ended.load(Ordering::Acquire)
     }
 
-    /// Charge un fichier. Le récepteur retourné est prévenu quand la sortie audio est prête.
-    pub fn load_file(
-        &self,
-        path: PathBuf,
-        start_playing: bool,
-        initial_pos_ms: u64,
-    ) -> oneshot::Receiver<()> {
+    /// Vrai si le son a manqué depuis l'appel précédent, avant la fin du morceau.
+    pub fn take_starved(&self) -> bool {
+        self.atomics.starved.swap(false, Ordering::AcqRel)
+    }
+
+    /// Charge un fichier en pause. Le récepteur retourné est prévenu quand la sortie audio est
+    /// prête.
+    pub fn load_file(&self, path: PathBuf) -> oneshot::Receiver<()> {
+        self.load(AudioSource::File(path))
+    }
+
+    /// Charge en pause un fichier dont la réception continue.
+    pub fn load_incoming(&self, file: IncomingFile) -> oneshot::Receiver<()> {
+        self.load(AudioSource::Incoming(file))
+    }
+
+    fn load(&self, source: AudioSource) -> oneshot::Receiver<()> {
         let (opened, ready) = oneshot::channel();
         let _ = self.tx.send(EngineCmd::Load {
-            source: AudioSource::File(path),
-            start_playing,
-            initial_pos_ms,
+            source,
+            start_playing: false,
+            initial_pos_ms: 0,
             opened,
         });
         ready
@@ -781,7 +805,7 @@ mod tests {
         let thread_signals = Arc::clone(&signals);
         let thread = thread::spawn(move || {
             run_decode_loop(
-                &path,
+                MediaInput::file(&path).expect("ouverture"),
                 sample_rate,
                 2,
                 0,
