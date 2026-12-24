@@ -27,7 +27,7 @@ use crate::live_runtime;
 use crate::p2p::{build_safe_cache_track_path, P2pStatus, NOT_AUDIO_ERROR};
 use crate::p2p_directory::spawn_public_room_announcer;
 use crate::p2p_guards::{
-    decode_gossip_payload, is_authorized_play_request, ready_wait_is_over, sanitize_cover_url_option,
+    decode_gossip_payload, is_authorized_play_request, sanitize_cover_url_option, ReadyWait,
 };
 use crate::p2p_sync::{compute_heartbeat_correction, position_at_host_time};
 use crate::room::{
@@ -573,6 +573,7 @@ fn spawn_ready_wait(app: AppHandle, track_id: Uuid) {
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
         let since = Instant::now();
+        let mut wait = ReadyWait::default();
         loop {
             tokio::time::sleep(Duration::from_millis(500)).await;
             let over = {
@@ -583,7 +584,7 @@ fn spawn_ready_wait(app: AppHandle, track_id: Uuid) {
                 if !still_waiting {
                     return;
                 }
-                ready_wait_is_over(playback, since.elapsed())
+                wait.is_over(playback, since.elapsed())
             };
             // Sans effet tant que l'hôte lui-même n'a pas le morceau.
             host_maybe_launch_track(&app, track_id, over).await;

@@ -14,12 +14,38 @@ use crate::room::{GossipMessage, PeerId, PeerInfo, PlaybackState};
 
 /// Temps laissé à chacun pour se dire prêt ou annoncer qu'il reçoit le morceau.
 const READY_GRACE: Duration = Duration::from_secs(5);
-/// Attente maximale : une connexion bloquée ne doit pas figer tout le salon.
-const READY_MAX_WAIT: Duration = Duration::from_secs(15);
+/// Attente de ceux qui reçoivent, même si leur réception n'avance pas.
+const READY_WAIT: Duration = Duration::from_secs(15);
+/// Attente maximale, tant qu'une réception avance (gros fichier, connexion moyenne).
+const READY_MAX_WAIT: Duration = Duration::from_secs(30);
+/// Sans nouvel octet pendant cette durée, une réception n'avance plus.
+const READY_STALL: Duration = Duration::from_secs(5);
 
-/// Vrai si l'hôte, après `waited`, doit lancer le morceau sans attendre davantage.
-pub fn ready_wait_is_over(playback: &PlaybackState, waited: Duration) -> bool {
-    waited >= READY_MAX_WAIT || (waited >= READY_GRACE && playback.downloads.is_empty())
+/// Attente, côté hôte, des membres qui reçoivent encore le morceau actif.
+#[derive(Default)]
+pub struct ReadyWait {
+    received: BTreeMap<PeerId, u64>,
+    advanced_at: Duration,
+}
+
+impl ReadyWait {
+    /// Vrai si l'hôte, après `waited`, doit lancer le morceau sans attendre davantage.
+    /// À appeler régulièrement : l'avancement se mesure d'un appel à l'autre.
+    pub fn is_over(&mut self, playback: &PlaybackState, waited: Duration) -> bool {
+        for (peer_id, progress) in &playback.downloads {
+            let known = self.received.entry(peer_id.clone()).or_default();
+            // Une réception reprise après une coupure peut recompter depuis zéro.
+            if progress.received_bytes != *known {
+                *known = progress.received_bytes;
+                self.advanced_at = waited;
+            }
+        }
+        if playback.downloads.is_empty() {
+            return waited >= READY_GRACE;
+        }
+        let advancing = waited.saturating_sub(self.advanced_at) < READY_STALL;
+        waited >= READY_MAX_WAIT || (waited >= READY_WAIT && !advancing)
+    }
 }
 
 /// Longueur maximale autorisée pour une URL de pochette (`cover_url`).
@@ -328,14 +354,50 @@ mod tests {
         let secs = Duration::from_secs;
         // Personne ne reçoit : 5 secondes, comme avec un membre en 0.2.0.
         let nobody = PlaybackState::default();
-        assert!(!ready_wait_is_over(&nobody, secs(4)));
-        assert!(ready_wait_is_over(&nobody, secs(5)));
+        assert!(!ReadyWait::default().is_over(&nobody, secs(4)));
+        assert!(ReadyWait::default().is_over(&nobody, secs(5)));
 
-        let receiving = PlaybackState {
-            downloads: BTreeMap::from([("ami".to_string(), DownloadProgress::default())]),
+        // Rien n'arrive : 15 secondes.
+        let mut wait = ReadyWait::default();
+        assert!(!wait.is_over(&receiving(&[("ami", 0)]), secs(14)));
+        assert!(wait.is_over(&receiving(&[("ami", 0)]), secs(15)));
+    }
+
+    #[test]
+    fn host_waits_up_to_30_seconds_while_a_transfer_advances() {
+        let mut wait = ReadyWait::default();
+        for second in 1..30 {
+            let playback = receiving(&[("ami", second * 1_000_000), ("bloqué", 5)]);
+            assert!(!wait.is_over(&playback, Duration::from_secs(second)), "{second} s");
+        }
+        let playback = receiving(&[("ami", 30_000_000), ("bloqué", 5)]);
+        assert!(wait.is_over(&playback, Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn host_stops_waiting_when_the_transfer_stalls() {
+        let secs = Duration::from_secs;
+        let mut wait = ReadyWait::default();
+        assert!(!wait.is_over(&receiving(&[("ami", 10)]), secs(17)));
+        assert!(!wait.is_over(&receiving(&[("ami", 10)]), secs(21)));
+        assert!(wait.is_over(&receiving(&[("ami", 10)]), secs(22)));
+
+        // Coupée puis reprise depuis zéro : elle avance.
+        let mut wait = ReadyWait::default();
+        assert!(!wait.is_over(&receiving(&[("ami", 900)]), secs(10)));
+        assert!(!wait.is_over(&receiving(&[("ami", 20)]), secs(16)));
+
+        // Le dernier à recevoir a fini, ou est parti : plus personne à attendre.
+        let mut wait = ReadyWait::default();
+        assert!(!wait.is_over(&receiving(&[("ami", 10)]), secs(17)));
+        assert!(wait.is_over(&receiving(&[]), secs(18)));
+    }
+
+    fn receiving(members: &[(&str, u64)]) -> PlaybackState {
+        let progress = |received_bytes| DownloadProgress { received_bytes, total_bytes: 0 };
+        PlaybackState {
+            downloads: members.iter().map(|(id, n)| (id.to_string(), progress(*n))).collect(),
             ..PlaybackState::default()
-        };
-        assert!(!ready_wait_is_over(&receiving, secs(14)));
-        assert!(ready_wait_is_over(&receiving, secs(15)));
+        }
     }
 }
